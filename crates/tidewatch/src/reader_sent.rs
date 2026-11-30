@@ -103,6 +103,15 @@ fn distance(record: &Record, at: Option<i64>) -> i64 {
     at.map_or(WINDOW_MS, |at| (at - record.at_ms).abs())
 }
 
+/// A message sent to all is the owner's own: it has both a record and a queued copy, and the one
+/// transcript line settles both.
+fn labels_a_queued_copy(records: &[Record], claims: &HashMap<u64, usize>, seq: u64) -> bool {
+    claims
+        .get(&seq)
+        .and_then(|index| records.get(*index))
+        .is_some_and(|record| record.reason == Reason::Broadcast)
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Sent {
     records: Vec<Record>,
@@ -173,6 +182,7 @@ impl Sent {
                 self.fresh.push((record.id, seq));
             }
         }
+        taken.retain(|seq| !labels_a_queued_copy(&self.records, &self.claims, *seq));
         self.queued.retain(|queued| {
             let found = lines.iter().find(|(seq, seen, at)| {
                 !taken.contains(seq)
@@ -401,6 +411,30 @@ mod tests {
         assert_eq!(waiting, ["and then this"]);
         sent.settle(&lines(&[("do the thing", Some(5_000)), ("and  then this", Some(6_000))]));
         assert_eq!(sent.waiting_len(), 0);
+    }
+
+    #[test]
+    fn a_message_sent_to_all_leaves_the_queue_when_its_record_claims_the_line() {
+        let to_all = |at_ms| Record {
+            at_ms,
+            ..Record::new(Reason::Broadcast, "sent to all", "resume", None)
+        };
+        let mut sent = sent_with(vec![to_all(1_000), to_all(2_000)]);
+        sent.queue("resume", 1_000);
+        sent.queue("resume", 2_000);
+        sent.settle(&lines(&[("resume", Some(3_000))]));
+        assert_eq!(sent.waiting_len(), 1, "one line is one copy");
+        assert_eq!(sent.said_for(0).map(|said| said.reason), Some(Reason::Broadcast));
+        sent.settle(&lines(&[("resume", Some(3_000)), ("resume", Some(4_000))]));
+        assert_eq!(sent.waiting_len(), 0);
+    }
+
+    #[test]
+    fn a_line_another_sender_claimed_does_not_clear_the_owners_queued_copy() {
+        let mut sent = sent_with(vec![record("resume", 1_000)]);
+        sent.queue("resume", 1_000);
+        sent.settle(&lines(&[("resume", Some(1_100))]));
+        assert_eq!(sent.waiting_len(), 1);
     }
 
     #[test]

@@ -1794,6 +1794,22 @@ mod tests {
     }
 
     #[test]
+    fn a_broadcast_copy_stops_reading_queued_once_the_transcript_has_it() {
+        use tidewatch_core::transcript::{Entry, Role};
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Done);
+        reply_all(&mut tabs, &mut flow, &[id], "resume", (&Context::default(), 1.0));
+        assert_eq!(queued(&mut tabs, id), 1);
+        tabs.agent_mut(id).unwrap().reader.rows.push(Entry {
+            role: Role::User,
+            text: "resume".into(),
+            tool: None,
+            ts: Some(now_ms()),
+            images: Vec::new(),
+        });
+        assert_eq!(queued(&mut tabs, id), 0);
+    }
+
+    #[test]
     fn a_broadcast_leaves_a_tab_that_was_not_ticked_alone() {
         let (mut tabs, [first, second], mut flow) =
             two_agents(AgentStatus::Done, AgentStatus::Done);
