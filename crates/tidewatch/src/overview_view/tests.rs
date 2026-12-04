@@ -469,7 +469,7 @@ fn the_overview_has_no_checklist() {
 }
 
 #[test]
-fn an_ask_for_the_owner_from_the_rail_moves_to_the_inbox_and_its_open_button_opens_its_row() {
+fn an_ask_for_the_owner_from_the_rail_is_a_folded_to_do_whose_open_button_opens_its_row() {
     let mut screen = Screen::new(two_repos());
     screen.agenda = vec![
         day(
@@ -482,6 +482,9 @@ fn an_ask_for_the_owner_from_the_rail_moves_to_the_inbox_and_its_open_button_ope
         ),
         day("TODAY \u{b7} MON 26", true, vec![item(5, "Dated chore", "acme-web", Mark::Plain)]),
     ];
+    let texts = screen.texts();
+    assert!(!has(&texts, "Install the bot") && has(&texts, "To-dos \u{b7} 1"), "{texts:?}");
+    screen.click("Show");
     let texts = screen.texts();
     assert_eq!(texts.iter().filter(|text| *text == "Install the bot").count(), 1, "{texts:?}");
     assert!(!has(&texts, "Decide") && !has(&texts, "NO DATE"), "{texts:?}");
@@ -671,12 +674,15 @@ fn main_panel(boxes: &[Rect]) -> Rect {
 }
 
 #[test]
-fn the_owner_shaped_overview_has_one_inbox_row_for_the_shared_ask_and_a_row_per_agent() {
+fn the_owner_shaped_overview_asks_only_the_questions_and_folds_the_shared_chore_into_to_dos() {
     let mut screen = Screen::new(owner_like());
     let texts = screen.texts();
+    assert!(has(&texts, "Needs you \u{b7} 2"), "the two questions only: {texts:?}");
+    assert!(has(&texts, "To-dos \u{b7} 1") && !has(&texts, MAC), "folded: {texts:?}");
+    screen.click("Show");
+    let texts = screen.texts();
     assert_eq!(texts.iter().filter(|text| *text == MAC).count(), 1, "{texts:?}");
-    assert!(has(&texts, "Needs you \u{b7} 3"), "the shared ask and two questions: {texts:?}");
-    assert!(has(&texts, "2 agents \u{b7} waiting 10m"), "{texts:?}");
+    assert!(has(&texts, "2 agents"), "a to-do has no age: {texts:?}");
     for name in ["fix-login-redirect", "album-covers", "import-backfill"] {
         assert!(has(&texts, name), "{name}");
     }

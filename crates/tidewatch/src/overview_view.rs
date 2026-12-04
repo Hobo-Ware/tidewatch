@@ -19,7 +19,7 @@ use crate::mascot::{self, Pose};
 use crate::overview::{Board, Overview, PoofedRow, RepoChip, WORKING_CAP, capped, repo_ink};
 use crate::overview_agents::{Density, Lane, density, finished_shown, finished_today};
 use crate::overview_agents_view::{self, Group};
-use crate::overview_inbox::{self, Entry};
+use crate::overview_inbox::{self, Inbox};
 use crate::overview_inbox_view;
 use crate::overview_rail;
 use crate::progress_view::flow;
@@ -131,6 +131,8 @@ pub(crate) enum Fold {
     Finished,
     Events,
     Parked,
+    Todos,
+    FinishedTodos,
 }
 
 /// What the Overview keeps while the app runs, and forgets with it: nothing is saved.
@@ -197,7 +199,7 @@ pub(crate) fn show(
         .filter(|row| state.repo.as_deref().is_none_or(|repo| row.place == repo))
         .cloned()
         .collect();
-    let entries = overview_inbox::build(&board, &agenda);
+    let inbox = overview_inbox::build(&board, &agenda);
     let rail = agenda::rail(&agenda);
     let zone = TimeZone::system();
     let mut out = Out::default();
@@ -223,7 +225,7 @@ pub(crate) fn show(
         main_column(
             &mut main,
             (main_w, body.height()),
-            (&board, &entries),
+            (&board, &inbox),
             (state, (sections.now_secs, &zone)),
             &mut out,
         );
@@ -431,19 +433,31 @@ fn empty(ui: &mut Ui) {
 fn main_column(
     ui: &mut Ui,
     (width, viewport): (f32, f32),
-    (board, entries): (&Board, &[Entry]),
+    (board, inbox): (&Board, &Inbox),
     (state, when): (&mut State, (i64, &TimeZone)),
     out: &mut Out,
 ) {
-    if board.total() == 0 && entries.is_empty() {
+    if board.total() == 0 && inbox == &Inbox::default() {
         empty(ui);
         return;
     }
     let mut used = 0.0;
-    if !entries.is_empty() {
-        overview_inbox_view::show(ui, width, entries, board, out);
-        used += overview_inbox_view::height(entries.len()) + SECTION_GAP;
+    if !inbox.now.is_empty() {
+        overview_inbox_view::show(ui, width, &inbox.now, board, out);
+        used += overview_inbox_view::height(inbox.now.len()) + SECTION_GAP;
         ui.add_space(SECTION_GAP);
+    }
+    if !inbox.todos.is_empty() || !inbox.finished.is_empty() {
+        let open = (state.is_open(Fold::Todos), state.is_open(Fold::FinishedTodos));
+        let drawn = overview_inbox_view::todos(ui, width, inbox, open, board, out);
+        used += drawn.height + SECTION_GAP;
+        ui.add_space(SECTION_GAP);
+        if drawn.toggled_todos {
+            state.toggle(Fold::Todos);
+        }
+        if drawn.toggled_finished {
+            state.toggle(Fold::FinishedTodos);
+        }
     }
     if board.total() == 0 {
         return;

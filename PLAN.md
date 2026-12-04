@@ -593,6 +593,8 @@ Steps:
    Runnable: CPU and memory with the pane closed, open on a page, and hidden, written to LEDGER.md; idle CPU stays 0% with the pane closed.
 10. **Markdown inputs.** Fix every FAIL from the visual test in `~/Documents/tidewatch/markdown-check/report.md` (if present) with a test per case.
 
+Progress (2026-12-04, branch `phase-11-1-honest-inbox`): step 1 built. Needs you lists only open questions of agents that need the owner and failures; owner steps and the rail's owner items are a To-dos panel, folded by default, with finished tabs' to-dos folded apart; held-up counts only Needs and Blocked; near-duplicate texts merge. Deferred to step 7 (Today screen): the Done, Not mine and Snooze buttons (each needs an outbox sender and a `Reason`), and saving folds per repo. Verified: the replay test (`the_saved_reports_replay_gives_three_needs_you_rows`: 3 Needs you rows from 47 owner steps), the Overview tests, a `TIDEWATCH_FAKE_OVERVIEW=triage` screenshot.
+
 Exit: every screen on the board exists in the app; the replay gives 3 Needs you rows; a usage limit shows Paused; long jobs show a percent and an ETA everywhere; two accounts run at once; the preview pane opens HTML, images and PDF; all gates green; README, site and `docs/layout.md` updated.
 
 ## 6. Risks and mitigations
