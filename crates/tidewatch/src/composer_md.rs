@@ -216,6 +216,27 @@ fn mark_edges(cells: &mut [Cell], frame: &Frame) {
     flag(cells, &(tail_start..frame.range.end), Flags::MARK);
 }
 
+/// Whether the `*` or `_` marks of an emphasis run are text as typed: a `*` pair with a digit on
+/// each side of a mark (`2*3*4`) is a product, and a `__` pair around one identifier (`__init__`)
+/// is a name, not bold.
+fn literal_marks(text: &str, range: &Range<usize>, tag: &Tag) -> bool {
+    let width = if matches!(tag, Tag::Strong) { 2 } else { 1 };
+    let bytes = text.as_bytes();
+    let digit = |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(u8::is_ascii_digit);
+    let (open, close) = (range.start, range.end - width);
+    let between_digits = |at: usize| digit(at.checked_sub(1)) && digit(Some(at + width));
+    match bytes[open] {
+        b'*' => between_digits(open) || between_digits(close),
+        b'_' => {
+            let inner = &text[open + width..close];
+            width == 2
+                && inner.chars().all(|c| c.is_alphanumeric() || c == '_')
+                && !inner.is_empty()
+        }
+        _ => false,
+    }
+}
+
 fn fence_of(line: &str) -> Option<(char, usize)> {
     let rest = line.trim_start_matches(' ');
     if line.len() - rest.len() > 3 {
@@ -313,6 +334,7 @@ fn compute(text: &str) -> Parsed {
                         paint(&mut cells, &range, |cell| cell.heading = level as u8);
                         Edges::Marked
                     }
+                    Tag::Emphasis | Tag::Strong if literal_marks(text, &range, &tag) => Edges::Open,
                     Tag::Emphasis => {
                         flag(&mut cells, &range, Flags::ITALIC);
                         Edges::Marked

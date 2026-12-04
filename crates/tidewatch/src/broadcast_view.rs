@@ -127,7 +127,8 @@ fn compose(ui: &mut Ui, sheet: &mut Sheet) -> Option<String> {
         .inner_margin(Margin::symmetric(SIDE as i8, SIDE as i8))
         .show(ui, |ui| {
             let width = ui.available_width();
-            let height = composer::answer_box_height(ui, &sheet.draft, (width, BOX_CAP));
+            let height =
+                composer::answer_box_height(ui, composer_id(), &sheet.draft, (width, BOX_CAP));
             let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
             let draft = Draft { text: &mut sheet.draft, focus: &mut sheet.focus, recall: None };

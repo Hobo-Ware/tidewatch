@@ -622,7 +622,7 @@ pub(crate) fn show(
     } else if card_open {
         0.0
     } else {
-        composer::height_with_stop(ui, &state.reply, rect, facts.working)
+        composer::height_with_stop(ui, reply_id(), &state.reply, rect, facts.working)
     };
     let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - input_h), rect.max);
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
@@ -3785,7 +3785,7 @@ mod tests {
         let mut heights = Vec::new();
         let _ = ctx.run_ui(RawInput::default(), |ui| {
             for text in ["", "one", "one\ntwo", "one\ntwo\nthree", &"row\n".repeat(200)] {
-                heights.push(composer::height(ui, text, column));
+                heights.push(composer::height(ui, reply_id(), text, column));
             }
         });
         assert_eq!(heights[0], INPUT_H);

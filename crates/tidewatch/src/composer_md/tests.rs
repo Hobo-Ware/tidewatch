@@ -53,6 +53,40 @@ fn every_construct_gets_its_style_and_its_marks() {
 }
 
 #[test]
+fn emphasis_inside_a_word_or_between_digits_and_dunder_names_stay_plain() {
+    let plain = [
+        "__init__",
+        "x.__init__()",
+        "__init__ and __main__",
+        "__a_b__",
+        "2*3*4",
+        "2**3**4",
+        "12*34*56",
+        "snake_case_name",
+        "a_b_c",
+        "a * b * c",
+        "2 * 3 * 4",
+    ];
+    for text in plain {
+        runs(text, &[]);
+    }
+}
+
+#[test]
+fn emphasis_at_word_edges_keeps_its_style() {
+    runs("**b**", &[("**", "bold mark"), ("b", "bold"), ("**", "bold mark")]);
+    runs("__a b__", &[("__", "bold mark"), ("a b", "bold"), ("__", "bold mark")]);
+    runs("__a_b c__", &[("__", "bold mark"), ("a_b c", "bold"), ("__", "bold mark")]);
+    runs("*3*", &[("*", "italic mark"), ("3", "italic"), ("*", "italic mark")]);
+    runs("x *3* y", &[("*", "italic mark"), ("3", "italic"), ("*", "italic mark")]);
+    runs("2 *b* 4", &[("*", "italic mark"), ("b", "italic"), ("*", "italic mark")]);
+    runs("2*b*", &[("*", "italic mark"), ("b", "italic"), ("*", "italic mark")]);
+    runs("a*b*c", &[("*", "italic mark"), ("b", "italic"), ("*", "italic mark")]);
+    runs("**2**", &[("**", "bold mark"), ("2", "bold"), ("**", "bold mark")]);
+    runs("**__init__**", &[("**", "bold mark"), ("__init__", "bold"), ("**", "bold mark")]);
+}
+
+#[test]
 fn bold_italic_nests_and_a_heading_holds_inline_styles() {
     runs(
         "***b***",

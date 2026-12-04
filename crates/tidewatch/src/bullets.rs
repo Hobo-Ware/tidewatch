@@ -1,9 +1,9 @@
-//! Live lists in a message box: a line that starts with `- `, `* ` or a number and a dot (`1. `),
-//! at any indent, is drawn as a list item while it is typed: a marker in the gutter, its text 30 pt
-//! in from the level's edge and every wrapped row under that text. The text itself never changes,
-//! so what is sent, copied and edited is exactly what was typed. The indent, marker and space of an
-//! item are zero-width glyphs in the drawn text, so every cursor position of the real text is a
-//! valid position in the drawn one.
+//! Live lists in a message box: a line that starts with `- `, `* `, `+ ` or a number and a dot
+//! (`1. `), at any indent, is drawn as a list item while it is typed: a marker in the gutter, its
+//! text 30 pt in from the level's edge and every wrapped row under that text. The text itself never
+//! changes, so what is sent, copied and edited is exactly what was typed. The indent, marker and
+//! space of an item are zero-width glyphs in the drawn text, so every cursor position of the real
+//! text is a valid position in the drawn one.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -49,7 +49,7 @@ fn marked(line: &str) -> Option<(Kind, usize, usize)> {
     let rest = &line[indent..];
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     let (kind, marker) = match rest.as_bytes().first()? {
-        b'-' | b'*' => (Kind::Bullet, 1),
+        b'-' | b'*' | b'+' => (Kind::Bullet, 1),
         b'0'..=b'9' if digits <= MAX_DIGITS && rest[digits..].starts_with('.') => {
             (Kind::Number, digits + 1)
         }
@@ -377,10 +377,16 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_is_a_dash_star_or_number_and_a_space_after_any_indent() {
+    fn a_marker_is_a_dash_star_plus_or_number_and_a_space_after_any_indent() {
         let cases = [
             ("- a", Some((Kind::Bullet, 0, 1))),
             ("* a", Some((Kind::Bullet, 0, 1))),
+            ("+ a", Some((Kind::Bullet, 0, 1))),
+            ("  + a", Some((Kind::Bullet, 2, 1))),
+            ("+ ", Some((Kind::Bullet, 0, 1))),
+            ("+a", None),
+            ("a + b", None),
+            ("++ a", None),
             ("- ", Some((Kind::Bullet, 0, 1))),
             ("1. a", Some((Kind::Number, 0, 2))),
             ("12. a", Some((Kind::Number, 0, 3))),
@@ -582,6 +588,18 @@ mod tests {
     }
 
     #[test]
+    fn a_plus_item_is_drawn_like_a_dash_or_star_item() {
+        with_ui(|ui| {
+            let xs = |text: &str| {
+                laid(ui, text, 300.0).rows.iter().map(|row| row.pos.x).collect::<Vec<_>>()
+            };
+            assert_eq!(xs("+ a\n  + b"), [30.0, 60.0]);
+            assert_eq!(xs("+ a\n  + b"), xs("- a\n  - b"));
+            assert_eq!(xs("+a"), [0.0]);
+        });
+    }
+
+    #[test]
     fn text_without_items_lays_out_as_one_plain_galley() {
         with_ui(|ui| {
             let galley = laid(ui, "hello\nworld", 300.0);
@@ -602,6 +620,8 @@ mod tests {
         let cases = [
             ("- one", 5, "- one\n- ", 8),
             ("* one", 5, "* one\n* ", 8),
+            ("+ one", 5, "+ one\n+ ", 8),
+            ("  + deep", 8, "  + deep\n  + ", 13),
             ("* split here", 7, "* split\n*  here", 10),
             ("    - deep", 10, "    - deep\n    - ", 17),
             ("\t- tab", 6, "\t- tab\n\t- ", 10),
@@ -627,6 +647,8 @@ mod tests {
             ("1. one\n2. ", 10, "1. one\n", 7),
             ("- a\n    - b\n    - ", 18, "- a\n    - b\n", 12),
             ("- a\n\t* ", 7, "- a\n", 4),
+            ("+ one\n+ ", 8, "+ one\n", 6),
+            ("+ ", 2, "", 0),
         ];
         for (start, cursor, want, at) in cases {
             assert_eq!(entered(start, cursor), (Enter::Ended, at, want.to_owned()), "{start:?}");

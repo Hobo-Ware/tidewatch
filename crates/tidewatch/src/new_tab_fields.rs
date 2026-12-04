@@ -175,7 +175,8 @@ pub(crate) fn text_box(
     let mut text = state.text().to_owned();
     let width = ui.available_width();
     let origin = ui.cursor().min;
-    let wanted = composer::field_height(ui, &text, (width + 2.0 * OUTLINE, height - OUTLINE));
+    let wanted =
+        composer::field_height(ui, text_id(), &text, (width + 2.0 * OUTLINE, height - OUTLINE));
     let drawn =
         Rect::from_min_size(origin - vec2(OUTLINE, 0.0), vec2(width + 2.0 * OUTLINE, wanted));
     let mut child = ui.new_child(UiBuilder::new().max_rect(drawn));
