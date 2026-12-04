@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use stdusk_core::terminal::GridSnap;
 use tidewatch_core::background::{Launch, Signal, Watch};
+use tidewatch_core::clock::SleepClock;
 use tidewatch_core::job::{Agent, JobBoard, JobState, Report, next_second_at};
 use tidewatch_core::job_feed::Feed;
 use tidewatch_core::job_store;
@@ -54,6 +55,7 @@ pub(crate) struct Host {
     fake: bool,
     fake_agent: Option<Agent>,
     told: Vec<(u64, Report)>,
+    clock: SleepClock,
 }
 
 impl Host {
@@ -65,6 +67,7 @@ impl Host {
             fake,
             fake_agent: None,
             told: Vec::new(),
+            clock: SleepClock::default(),
         }
     }
 
@@ -125,6 +128,19 @@ impl Host {
         tab.watch.silent(tab.last_report_ms, now_ms).into_iter().cloned().collect()
     }
 
+    /// Moves every board past a stretch the Mac slept through, so elapsed times, rates and the
+    /// stall clock count only time awake. The app calls it before `tick` with the wall clock.
+    pub(crate) fn skip_sleep(&mut self, now_ms: i64) {
+        let slept = self.clock.slept_ms(now_ms);
+        if slept == 0 {
+            return;
+        }
+        for tab in self.tabs.values_mut() {
+            tab.board.shift(slept);
+            tab.dirty = true;
+        }
+    }
+
     pub(crate) fn tick(
         &mut self,
         tabs: &[Facts<'_>],
@@ -132,7 +148,23 @@ impl Host {
         ctx: &egui::Context,
         now_ms: i64,
     ) -> Option<i64> {
-        self.tabs.retain(|id, _| tabs.iter().any(|facts| facts.id == *id));
+        let closed: Vec<u64> = self
+            .tabs
+            .keys()
+            .filter(|id| !tabs.iter().any(|facts| facts.id == **id))
+            .copied()
+            .collect();
+        for id in closed {
+            let Some(tab) = self.tabs.remove(&id) else { continue };
+            if let (true, true, Some(files)) = (tab.dirty, self.writable, tab.files) {
+                let board = tab.board;
+                self.jobs.spawn(ctx, move || {
+                    let _ = job_store::save(&files.jobs, &board);
+                    Done::Saved
+                });
+            }
+        }
+
         for done in self.jobs.drain() {
             if let Done::Loaded { tab, board, feed } = done {
                 self.loaded(tab, board.map(|board| *board), feed, now_ms);
@@ -159,6 +191,7 @@ impl Host {
                     tab.last_report_ms = Some(now_ms);
                     tab.dirty |= tab.board.report(&report, now_ms);
                 }
+                tab.board.feed_offset = Some(tab.feed.offset());
             }
             let agent = fake_agent.unwrap_or_else(|| {
                 agents.iter().find(|(tab, _)| tab == id).map_or(Agent::Working, |(_, agent)| *agent)
@@ -206,8 +239,11 @@ impl Host {
             let (id, jobs_file, feed_file) = (facts.id, files.jobs.clone(), files.feed.clone());
             self.jobs.spawn(ctx, move || {
                 let board = job_store::load(&jobs_file);
-                let feed =
-                    if board.is_some() { Feed::from_end(&feed_file) } else { Feed::default() };
+                let feed = match board.as_ref().map(|board| board.feed_offset) {
+                    Some(Some(offset)) => Feed::at(offset),
+                    Some(None) => Feed::from_end(&feed_file),
+                    None => Feed::default(),
+                };
                 Done::Loaded { tab: id, board: board.map(Box::new), feed }
             });
         }
@@ -239,7 +275,7 @@ pub(crate) fn screen_rows(snap: &GridSnap) -> Vec<String> {
 
 pub(crate) fn fake_board(now_ms: i64) -> JobBoard {
     let mut board = JobBoard::default();
-    let rates = [300.0, 340.0, 330.0, 370.0, 360.0, 400.0, 390.0, 420.0, 410.0, 430.0, 424.0];
+    let rates = [350.0, 380.0, 390.0, 400.0, 410.0, 420.0, 430.0, 440.0, 458.0, 465.6, 465.6];
     let mut done = 0.0;
     let start = now_ms - 30 * MIN_MS;
     for (index, rate) in rates.iter().enumerate() {
@@ -286,6 +322,7 @@ pub(crate) fn fake_board(now_ms: i64) -> JobBoard {
         now_ms - 4 * MIN_MS,
     );
     board.report(&Report::named("Worktree setup"), now_ms - 2 * MIN_MS);
+    board.report(&Report::named("Worktree setup"), now_ms - MIN_MS / 2);
     board.report(
         &Report { eta_s: Some(1_200), ..Report::named("Deploy staging") },
         now_ms - 6 * MIN_MS,

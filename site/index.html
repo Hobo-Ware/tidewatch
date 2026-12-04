@@ -177,6 +177,10 @@
       <h3>Pull request news, straight to the agent</h3><p>When a pull request or issue the agent works on changes (checks, a review, a conflict, a comment, a merge), Tidewatch writes it to an events file the agent watches, from GitHub's webhooks or its own lookups. You stop relaying "CI is red" by hand.</p>
     </div>
     <div class="card">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
+      <h3>Long jobs with a percent and time left</h3><p>A script writes JSON lines to <span class="mono">$TIDEWATCH_PROGRESS</span>, or the agent calls <span class="mono">report_job</span>, and the job shows its percent and time left in the Progress panel, the Now block and the agent's Overview line. The time left follows the last 15 seconds and moves smoothly; a job that stands still for two minutes says stuck instead of guessing.</p>
+    </div>
+    <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
       <h3>Plan limits that count down</h3><p>Two small meters in the status bar show your Claude plan limits and turn orange at 80%. The five-hour one reads the time left until it resets, such as 1h 16m. Save mode holds Tidewatch's own sends while a limit runs high.</p>
     </div>

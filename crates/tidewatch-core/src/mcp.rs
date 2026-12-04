@@ -365,7 +365,8 @@ fn call_tool(
         return Ok(tool_result(&text, is_error));
     }
     if name == job_mcp::REPORT_TOOL {
-        let (text, is_error) = job_mcp::report(args, emit);
+        let jobs_file = crate::paths::jobs_file_beside(ctx.notes_file);
+        let (text, is_error) = job_mcp::report(args, &jobs_file, emit);
         return Ok(tool_result(&text, is_error));
     }
     if name == question::TOOL_NAME {

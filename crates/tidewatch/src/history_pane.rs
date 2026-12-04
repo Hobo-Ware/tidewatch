@@ -537,6 +537,7 @@ mod tests {
                     open: &[],
                     stale,
                     jobs: &[],
+                    lead_job: None,
                     now_ms: 0,
                     time: 0.0,
                     animate: false,

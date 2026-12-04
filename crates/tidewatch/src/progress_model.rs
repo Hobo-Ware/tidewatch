@@ -9,7 +9,7 @@ use tidewatch_core::progress::{
 use tidewatch_core::progress_report::{StageKind, WaitingOn};
 use tidewatch_core::stages::{self, Group, Stage};
 
-use crate::job_model::{BarCard, Card};
+use crate::job_model::{self, BarCard, Card};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
@@ -380,7 +380,9 @@ fn lead_bar<'a>(ledger: &Ledger, jobs: &'a [Card], kept: Option<u64>) -> Option<
 }
 
 fn eta_of(bar: &BarCard) -> Option<&str> {
-    bar.detail.split(" \u{b7} ").find(|part| part.starts_with("about "))
+    bar.stats
+        .split(" \u{b7} ")
+        .find(|part| part.ends_with(" left") || *part == job_model::ESTIMATING)
 }
 
 /// What the agent waits on, for the line under the Now block.
@@ -1126,6 +1128,11 @@ mod tests {
         })
     }
 
+    fn with_stats(card: Card, stats: &str) -> Card {
+        let Card::Bar(bar) = card else { return card };
+        Card::Bar(BarCard { stats: stats.to_owned(), ..bar })
+    }
+
     fn waiting_on(job: &str) -> Ledger {
         let mut ledger =
             ledger("# Goal\nx\n\n## Status\nstate: waiting\nnote: Backfill step 2 is running\n");
@@ -1141,11 +1148,14 @@ mod tests {
     fn the_now_line_takes_the_job_the_report_waits_on_with_its_percent_and_time_left() {
         let jobs = [
             bar(1, "checks", "50%", 0.5, "3 of 5"),
-            bar(2, "Recap-Backfill", "4%", 0.04, "12 of 300 rows \u{b7} about 9h 46m left"),
+            with_stats(
+                bar(2, "Recap-Backfill", "4%", 0.04, "12 of 300 rows"),
+                "45/min \u{b7} 9h 46m left \u{b7} 3m 00s elapsed",
+            ),
         ];
         let now = now_line(&waiting_on("recap-backfill"), Tone::Waiting, &jobs, false, None);
         assert_eq!((now.tone, now.text.as_str()), (Tone::Waiting, "Backfill step 2 is running"));
-        assert_eq!(job_of(&now), Some((2, Some("4% \u{b7} about 9h 46m left"), 0.04)));
+        assert_eq!(job_of(&now), Some((2, Some("4% \u{b7} 9h 46m left"), 0.04)));
         assert_eq!(now.job.map(|job| job.name), Some("Recap-Backfill".to_owned()));
     }
 

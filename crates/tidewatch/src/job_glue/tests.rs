@@ -138,12 +138,14 @@ fn a_running_job_wakes_the_frame_for_the_next_look_and_the_stall_moment() {
 }
 
 #[test]
-fn five_quiet_minutes_stall_the_job() {
+fn two_quiet_minutes_stall_the_job() {
     let fx = Fx::new();
     let mut host = Host::new(true, false);
     fx.until_loaded(&mut host, 1, NOW);
     host.report(1, reading("orders", 5.0, 10.0), NOW);
-    fx.tick(&mut host, &[1], NOW + 5 * MIN_MS);
+    fx.tick(&mut host, &[1], NOW + 2 * MIN_MS - 1);
+    assert_eq!(host.board(1).unwrap().jobs[0].state, JobState::Running);
+    fx.tick(&mut host, &[1], NOW + 2 * MIN_MS);
     assert_eq!(host.board(1).unwrap().jobs[0].state, JobState::Stalled);
 }
 
@@ -403,4 +405,44 @@ fn a_reading_for_a_tab_that_is_not_open_is_not_told() {
     let mut host = Host::new(false, false);
     host.report(9, reading("orders", 5.0, 10.0), NOW);
     assert_eq!(host.take_told().len(), 0);
+}
+
+fn wait_for(what: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !what() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    what()
+}
+
+#[test]
+fn closing_a_tab_saves_its_board_at_once() {
+    let fx = Fx::new();
+    let mut host = Host::new(true, false);
+    fx.until_loaded(&mut host, 1, NOW);
+    host.report(1, reading("orders", 5.0, 10.0), NOW);
+    fx.tick(&mut host, &[1], NOW + 10);
+    let jobs = jobs_file_beside(&fx.notes());
+    assert!(!jobs.exists(), "the throttled save waits three seconds");
+    fx.tick(&mut host, &[], NOW + 20);
+    assert!(wait_for(|| job_store::load(&jobs).is_some_and(|board| board.jobs.len() == 1)));
+}
+
+#[test]
+fn a_reopened_tab_reads_on_from_where_the_feed_was_read() {
+    let fx = Fx::new();
+    let mut host = Host::new(true, false);
+    fx.until_loaded(&mut host, 1, NOW);
+    fx.append("{\"name\":\"crawl\",\"done\":1,\"total\":10}\n");
+    fx.tick(&mut host, &[1], NOW + 1_000);
+    fx.tick(&mut host, &[], NOW + 1_010);
+    let jobs = jobs_file_beside(&fx.notes());
+    assert!(wait_for(|| job_store::load(&jobs).is_some_and(|board| board.feed_offset.is_some())));
+    fx.append("{\"name\":\"crawl\",\"done\":4,\"total\":10}\n");
+    let mut again = Host::new(true, false);
+    fx.until_loaded(&mut again, 1, NOW + 2_000);
+    fx.tick(&mut again, &[1], NOW + 3_000);
+    let board = again.board(1).unwrap();
+    assert_eq!(board.jobs[0].done, 4.0, "the line written while it was closed is read");
+    assert!(again.take_told().iter().all(|(_, report)| report.done == Some(4.0)));
 }

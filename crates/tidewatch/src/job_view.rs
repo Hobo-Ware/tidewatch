@@ -220,7 +220,8 @@ fn two_part_line(
 fn quiet_line(ui: &mut Ui, width: f32, stack: bool, line: &QuietLine) {
     two_part_line(ui, width, stack, (&line.name, &line.elapsed), |painter, first| {
         let inner = row_inner(first);
-        painter.circle_filled(pos2(inner.left() + 3.0, first.center().y), 3.0, brand::faint());
+        let dot = if line.no_total { brand::orange() } else { brand::faint() };
+        painter.circle_filled(pos2(inner.left() + 3.0, first.center().y), 3.0, dot);
     });
 }
 

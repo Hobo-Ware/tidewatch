@@ -262,6 +262,7 @@ fn a_quiet_line_with_no_room_for_both_stacks_its_elapsed_time_and_keeps_the_name
         id: 2,
         name: "deploy-the-staging-environment".to_owned(),
         elapsed: "3m".to_owned(),
+        no_total: false,
     });
     let narrow = Frame::new(vec![line], 140.0);
     let (_, name) = narrow.texts.iter().find(|(t, _)| t.starts_with("deploy")).unwrap();

@@ -52,6 +52,18 @@ impl Feed {
         Self { offset, partial: Vec::new() }
     }
 
+    /// A reader that goes on from `offset`, where an earlier run stopped.
+    #[must_use]
+    pub fn at(offset: u64) -> Self {
+        Self { offset, partial: Vec::new() }
+    }
+
+    /// How far the file has been read.
+    #[must_use]
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
     pub fn poll(&mut self, file: &Path) -> Vec<Report> {
         let Ok(meta) = std::fs::metadata(file) else { return Vec::new() };
         if meta.len() < self.offset {
@@ -167,6 +179,55 @@ mod tests {
         let again = feed.poll(&file);
         assert_eq!(again.len(), 1);
         assert_eq!(again[0].done, Some(9.0));
+    }
+
+    #[test]
+    fn a_tail_goes_on_from_a_saved_offset_and_starts_over_when_the_file_is_shorter() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("feed.jsonl");
+        std::fs::write(&file, "{\"name\":\"a\",\"done\":1}\n{\"name\":\"a\",\"done\":2}\n")
+            .unwrap();
+        let mut first = Feed::default();
+        assert_eq!(first.poll(&file).len(), 2);
+        let saved = first.offset();
+        let mut file_handle = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        std::io::Write::write_all(&mut file_handle, b"{\"name\":\"a\",\"done\":3}\n").unwrap();
+        let read: Vec<_> = Feed::at(saved).poll(&file).into_iter().map(|r| r.done).collect();
+        assert_eq!(read, [Some(3.0)], "lines written while the app was closed are read once");
+        std::fs::write(&file, "{\"name\":\"b\"}\n").unwrap();
+        assert_eq!(Feed::at(saved).poll(&file).len(), 1);
+    }
+
+    #[test]
+    fn splitting_the_feed_at_any_byte_gives_the_same_board() {
+        let text = concat!(
+            "{\"name\":\"orders\",\"done\":1,\"total\":10,\"unit\":\"rows\"}\n",
+            "noise\n",
+            "{\"job\":\"orders\",\"done\":\"4\"}\n",
+            "{\"name\":\"checks\",\"done\":2,\"total\":5,\"phase\":\"caf\u{e9} \u{2713}\"}\n",
+            "{\"name\":\"orders\",\"done\":10,\"state\":\"done\"}\n",
+        )
+        .as_bytes();
+        let board_of = |reports: Vec<Report>| {
+            let mut board = crate::job::JobBoard::default();
+            for (at, report) in reports.iter().enumerate() {
+                board.report(report, i64::try_from(at).unwrap() * 1000);
+            }
+            board
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("feed.jsonl");
+        std::fs::write(&file, text).unwrap();
+        let whole = board_of(Feed::default().poll(&file));
+        assert_eq!(whole.jobs.len(), 2);
+        for cut in 0..=text.len() {
+            std::fs::write(&file, &text[..cut]).unwrap();
+            let mut feed = Feed::default();
+            let mut reports = feed.poll(&file);
+            std::fs::write(&file, text).unwrap();
+            reports.extend(feed.poll(&file));
+            assert_eq!(board_of(reports), whole, "cut at {cut}");
+        }
     }
 
     #[test]
