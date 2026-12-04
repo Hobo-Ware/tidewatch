@@ -589,7 +589,7 @@ impl Tidewatch {
         let question = ask_model::question_of(entry);
         let said = spoken(&reply, &question);
         let (text, closes) = ask_model::ledger_message(&question, total, reply);
-        if !self.send_ready_answer(tab, text, ctx, now) {
+        if !text.trim().is_empty() && !self.send_ready_answer(tab, text, ctx, now) {
             return;
         }
         self.note_answer(tab, Some(&question.text), &said);

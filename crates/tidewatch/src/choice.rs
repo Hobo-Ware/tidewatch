@@ -2,22 +2,14 @@
 //! Claude's menu, a held `ask_user` call or a Needs you line of the progress report, carries a
 //! `Route`, and `deliver` turns an answer into what is sent along that route.
 
-use tidewatch_core::question::{Question, Reply, answer_line, late_answer_text};
+use tidewatch_core::question::{self, Question, Reply, answer_line, late_answer_text};
 
 use crate::reader_keys;
 use crate::reader_rows::Origin;
 
-/// What "Let's chat about this" sends in the owner's voice.
-pub(crate) const CHAT_TEXT: &str = "Let's chat about this first. Don't give me another set of options until I ask for one; answer in plain text and we'll talk it through.";
-
-/// What the summary card says the owner answered when they chose to chat.
+/// The button that closes a choice so the owner can answer in their own words, and what the
+/// summary card says when they sent none on the card.
 pub(crate) const CHAT_LABEL: &str = "Let's chat about this";
-
-/// The chat message, with the owner's note from the card after a blank line.
-pub(crate) fn chat_message(note: &str) -> String {
-    let note = note.trim();
-    if note.is_empty() { CHAT_TEXT.to_owned() } else { format!("{CHAT_TEXT}\n\n{note}") }
-}
 
 /// How an answer to a choice gets to the agent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +36,8 @@ impl Route {
 pub(crate) enum Delivery {
     /// Key presses into Claude's menu, one chunk each.
     Keys(Vec<Vec<u8>>),
+    /// Nothing goes to the agent: the card just closes.
+    Nothing,
     /// Esc to close Claude's menu, then this message.
     EscThen(String),
     /// The held call takes `reply`; `fallback` is typed instead when the call already ended.
@@ -67,6 +61,9 @@ pub(crate) fn deliver(
             }
         }
         (Route::ClaudeMenu, Reply::Skipped) => Delivery::EscThen(skip_text.to_owned()),
+        (Route::ClaudeMenu, Reply::Chat(text)) if text.trim().is_empty() => {
+            Delivery::Keys(vec![reader_keys::CLAUDE_MENU_ESCAPE.to_vec()])
+        }
         (Route::ClaudeMenu, Reply::Chat(text)) => Delivery::EscThen(text),
         (Route::HeldCall, Reply::Answered(given)) => {
             let fallback = late_answer_text(questions, &given);
@@ -75,9 +72,14 @@ pub(crate) fn deliver(
         (Route::HeldCall, Reply::Skipped) => {
             Delivery::Held { reply: Reply::Skipped, fallback: skip_text.to_owned() }
         }
+        (Route::HeldCall, Reply::Chat(text)) if text.trim().is_empty() => Delivery::Held {
+            reply: Reply::Chat(question::CHAT_INSTEAD_TEXT.to_owned()),
+            fallback: String::new(),
+        },
         (Route::HeldCall, Reply::Chat(text)) => {
             Delivery::Held { fallback: text.clone(), reply: Reply::Chat(text) }
         }
+        (Route::Chat, Reply::Chat(text)) if text.trim().is_empty() => Delivery::Nothing,
         (Route::Chat, reply) => Delivery::Typed(typed_message(questions, reply, skip_text)),
     }
 }
@@ -97,9 +99,11 @@ pub(crate) fn typed_message(questions: &[Question], reply: Reply, skip_text: &st
     }
 }
 
-/// The pairs the summary card shows for a chat: every question with the chat label.
-pub(crate) fn chat_pairs(questions: &[Question]) -> Vec<(String, String)> {
-    questions.iter().map(|question| (question.text.clone(), CHAT_LABEL.to_owned())).collect()
+/// The pairs the summary card shows for a chat: every question with the owner's words, or the
+/// chat label when they sent none on the card.
+pub(crate) fn chat_pairs(questions: &[Question], text: &str) -> Vec<(String, String)> {
+    let said = if text.trim().is_empty() { CHAT_LABEL } else { text.trim() };
+    questions.iter().map(|question| (question.text.clone(), said.to_owned())).collect()
 }
 
 #[cfg(test)]
@@ -155,9 +159,8 @@ mod tests {
     }
 
     #[test]
-    fn the_chat_message_goes_along_every_route() {
-        let text = chat_message("");
-        assert_eq!(text, CHAT_TEXT);
+    fn the_owners_own_words_go_along_every_route_exactly_as_typed() {
+        let text = "We'll just test live.".to_owned();
         let cases = [
             (Route::ClaudeMenu, Delivery::EscThen(text.clone())),
             (
@@ -172,16 +175,31 @@ mod tests {
     }
 
     #[test]
-    fn a_note_follows_the_chat_text_after_a_blank_line() {
-        assert_eq!(
-            chat_message("  I want to see the diff first "),
-            format!("{CHAT_TEXT}\n\nI want to see the diff first")
-        );
-        assert_eq!(chat_message("   "), CHAT_TEXT);
+    fn a_chat_with_no_words_sends_no_words_for_the_owner() {
+        let cases = [
+            (Route::ClaudeMenu, Delivery::Keys(vec![b"\x1b".to_vec()])),
+            (
+                Route::HeldCall,
+                Delivery::Held {
+                    reply: Reply::Chat(question::CHAT_INSTEAD_TEXT.to_owned()),
+                    fallback: String::new(),
+                },
+            ),
+            (Route::Chat, Delivery::Nothing),
+        ];
+        for (route, want) in cases {
+            for empty in ["", "   "] {
+                assert_eq!(deliver(route, &asked(), Reply::Chat(empty.into()), "skip"), want);
+            }
+        }
     }
 
     #[test]
-    fn a_chat_shows_the_chat_label_as_the_answer() {
-        assert_eq!(chat_pairs(&asked()), [("Where?".to_owned(), CHAT_LABEL.to_owned())]);
+    fn a_chat_shows_the_owners_words_as_the_answer_or_the_label_when_there_were_none() {
+        assert_eq!(chat_pairs(&asked(), ""), [("Where?".to_owned(), CHAT_LABEL.to_owned())]);
+        assert_eq!(
+            chat_pairs(&asked(), " Not yet "),
+            [("Where?".to_owned(), "Not yet".to_owned())]
+        );
     }
 }

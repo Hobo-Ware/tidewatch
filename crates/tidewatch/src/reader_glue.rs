@@ -999,7 +999,7 @@ fn answer_question_saying<T: ShowsScreen>(
     let agent = pane.agent.as_mut()?;
     let state = |answered: Vec<(String, String)>| match (&reply, route) {
         (Reply::Skipped, _) => Asked::Declined,
-        (Reply::Chat(_), _) => Asked::Answered(choice::chat_pairs(&asked.questions)),
+        (Reply::Chat(text), _) => Asked::Answered(choice::chat_pairs(&asked.questions, text)),
         (Reply::Answered(_), Route::ClaudeMenu) => Asked::Sent(answered),
         (Reply::Answered(_), Route::HeldCall | Route::Chat) => Asked::Answered(answered),
     };
@@ -1021,9 +1021,11 @@ fn answer_question_saying<T: ShowsScreen>(
         }
         Delivery::Held { reply, fallback } => match &asked.origin {
             Origin::Tidewatch(held) if held.send(reply) => Vec::new(),
+            Origin::Claude | Origin::Tidewatch(_) if fallback.is_empty() => Vec::new(),
             Origin::Claude | Origin::Tidewatch(_) => reply_steps(fallback, 0.0),
         },
         Delivery::Typed(text) => reply_steps(text, 0.0),
+        Delivery::Nothing => Vec::new(),
     };
     agent.reader.rows.set_asked(seq, state);
     if matches!(asked.origin, Origin::Claude) {
@@ -1496,7 +1498,7 @@ mod tests {
 
     #[test]
     fn the_chat_button_ends_the_choice_along_each_route() {
-        let text = choice::chat_message("");
+        let text = "We'll just test live.".to_owned();
         let (mut menu, seq) = pane(Origin::Claude);
         assert_eq!(answer_question(&mut menu, seq, Reply::Chat(text.clone()), 100.0), None);
         let typed_menu = typed(&mut menu);
@@ -1520,10 +1522,33 @@ mod tests {
     }
 
     #[test]
+    fn the_chat_button_with_no_words_only_closes_the_menu_and_types_nothing() {
+        let (mut menu, seq) = pane(Origin::Claude);
+        assert_eq!(answer_question(&mut menu, seq, Reply::Chat(String::new()), 100.0), None);
+        assert_eq!(steps_only(typed(&mut menu)), [Step::Keys(b"\x1b".to_vec())]);
+        assert!(matches!(asked_of(&menu, seq), Asked::Answered(_)));
+
+        let (sender, receiver) = channel();
+        let (mut held, seq) = pane(Origin::Tidewatch(AskReply::new(sender)));
+        assert_eq!(answer_question(&mut held, seq, Reply::Chat(String::new()), 100.0), None);
+        assert_eq!(
+            receiver.recv().unwrap(),
+            Reply::Chat(tidewatch_core::question::CHAT_INSTEAD_TEXT.to_owned())
+        );
+        assert_eq!(typed(&mut held), Vec::new());
+
+        let (sender, receiver) = channel();
+        drop(receiver);
+        let (mut dead, seq) = pane(Origin::Tidewatch(AskReply::new(sender)));
+        answer_question(&mut dead, seq, Reply::Chat(String::new()), 100.0);
+        assert_eq!(typed(&mut dead), Vec::new(), "a closed call types nothing either");
+    }
+
+    #[test]
     fn a_chat_is_refused_by_a_claude_menu_the_screen_shows_is_gone() {
         let (mut pane, seq) = pane(Origin::Claude);
         with_screen(&mut pane, &["> ", "Where? is what I asked"]);
-        let refused = answer_question(&mut pane, seq, Reply::Chat(choice::chat_message("")), 100.0);
+        let refused = answer_question(&mut pane, seq, Reply::Chat(String::new()), 100.0);
         assert_eq!(refused, Some(MENU_GONE));
         assert_eq!(typed(&mut pane), Vec::new());
     }
