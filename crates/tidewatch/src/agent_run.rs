@@ -380,6 +380,7 @@ impl AgentRun {
             | TabEvent::MeeseeksDone { .. }
             | TabEvent::TabName { .. }
             | TabEvent::Ask { .. }
+            | TabEvent::Permission { .. }
             | TabEvent::Services(_) => {}
         }
     }

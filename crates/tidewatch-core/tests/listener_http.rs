@@ -886,6 +886,91 @@ fn an_ask_user_call_whose_client_hung_up_stops_waiting() {
     assert!(!reply.send(Answer::Skipped), "the listener never noticed the hang-up");
 }
 
+fn permission_in_background(
+    h: &Harness,
+    token: &str,
+    agent: &str,
+    payload: &Value,
+) -> std::thread::JoinHandle<Reply> {
+    let (addr, token, path, body) =
+        (h.addr(), token.to_owned(), format!("/hook/{agent}"), payload.to_string());
+    std::thread::spawn(move || Client::connect(addr).request("POST", &path, Some(&token), &body))
+}
+
+fn question_request() -> Value {
+    json!({"session_id": "s", "hook_event_name": "PermissionRequest", "transcript_path": "/t/s.jsonl",
+        "tool_name": "AskUserQuestion", "permission_suggestions": [],
+        "tool_input": {"questions": [{"question": "Where?", "multiSelect": false,
+            "options": [{"label": "Stage"}, {"label": "Live"}]}]}})
+}
+
+#[test]
+fn a_held_claude_permission_request_answers_with_what_the_owner_decided() {
+    use tidewatch_core::permission_answer::Decision;
+    use tidewatch_core::question::Given;
+    let h = Harness::start();
+    let hook = h.register(21, "tab-perm");
+    let waiting = permission_in_background(&h, &hook.token, "claude", &question_request());
+    let status = h.next_event();
+    let TabEvent::Hook(status) = status.event else { panic!("the status comes first") };
+    assert!(matches!(status.kind, HookKind::ToolPermission(_)));
+    let TabEvent::Permission { key, tool, input, reply } = h.next_event().event else {
+        panic!("not a held permission")
+    };
+    assert_eq!(tool, "AskUserQuestion");
+    assert!(key.starts_with("AskUserQuestion\n"));
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(!waiting.is_finished(), "the hook is held until the owner decides");
+    assert!(reply.send(Decision::Answer(vec![Given { picked: vec![1], other: None }])));
+    let answered = waiting.join().unwrap();
+    assert_eq!(answered.status, 200);
+    let decision = &answered.json()["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["behavior"], "allow");
+    assert_eq!(decision["updatedInput"]["answers"], json!({"Where?": "Live"}));
+    assert_eq!(decision["updatedInput"]["questions"], input["questions"]);
+    assert!(!reply.send(Decision::Allow), "the request is over");
+}
+
+#[test]
+fn a_held_permission_request_nobody_answers_leaves_claudes_dialog_to_decide() {
+    use tidewatch_core::permission_answer::Decision;
+    let h = Harness::start();
+    h.listener.set_ask_timeout(Duration::from_millis(600));
+    let hook = h.register(22, "tab-perm-late");
+    let bash = json!({"session_id": "s", "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash", "tool_input": {"command": "rm -rf build"}});
+    let waiting = permission_in_background(&h, &hook.token, "claude", &bash);
+    let _status = h.next_event();
+    let TabEvent::Permission { reply, .. } = h.next_event().event else { panic!("not held") };
+    let timed_out = waiting.join().unwrap();
+    assert_eq!((timed_out.status, timed_out.body.as_str()), (200, "{}"));
+    assert!(!reply.send(Decision::Allow), "the app falls back to the keys");
+}
+
+#[test]
+fn a_permission_request_the_tab_lets_go_of_answers_at_once() {
+    let h = Harness::start();
+    let hook = h.register(23, "tab-perm-drop");
+    let waiting = permission_in_background(&h, &hook.token, "claude", &question_request());
+    let _status = h.next_event();
+    let TabEvent::Permission { reply, .. } = h.next_event().event else { panic!("not held") };
+    drop(reply);
+    let dropped = waiting.join().unwrap();
+    assert_eq!((dropped.status, dropped.body.as_str()), (200, "{}"));
+}
+
+#[test]
+fn only_claudes_permission_request_is_held() {
+    let h = Harness::start();
+    let hook = h.register_agent(24, "tab-codex", 0, (TabRole::Agent, "codex"));
+    let bash = json!({"session_id": "s", "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let reply = h.client().request("POST", "/hook/codex", Some(&hook.token), &bash.to_string());
+    assert_eq!((reply.status, reply.body.as_str()), (200, "{}"));
+    let TabEvent::Hook(_) = h.next_event().event else { panic!("only the status") };
+    h.no_more_events();
+}
+
 #[test]
 fn each_roles_token_lists_its_own_tools_and_a_hidden_call_says_where_it_works() {
     let h = Harness::start();

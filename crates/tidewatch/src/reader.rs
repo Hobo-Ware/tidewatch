@@ -13,11 +13,13 @@ use tidewatch_core::link_scan;
 use tidewatch_core::question::{AskReply, Question};
 use tidewatch_core::restore::codex_session_id;
 use tidewatch_core::sent::{self, Record};
+use tidewatch_core::status::HookKind;
 use tidewatch_core::token_usage::{self, Share, Tally};
 use tidewatch_core::transcript::{Entry, Role, Source};
 use tidewatch_core::transcript_facts::Timed;
 use tidewatch_core::transcript_locate::Locator;
 
+use crate::choice::HeldPermission;
 use crate::commands::Command;
 
 /// What the screen showed of the pending Claude question's menu. Only a menu once seen can be gone:
@@ -181,6 +183,7 @@ pub(crate) struct Reader {
     pub(crate) view: ViewState,
     pub(crate) store: ReplyStore,
     pub(crate) menu_watch: MenuWatch,
+    permission: Option<HeldPermission>,
     sent_file: Option<PathBuf>,
     sent_len: u64,
     sent_looked: f64,
@@ -224,6 +227,7 @@ impl Reader {
             view: ViewState::started_at(started_ms),
             store: ReplyStore::default(),
             menu_watch: MenuWatch::Unseen,
+            permission: None,
             sent_file: None,
             sent_len: 0,
             sent_looked: f64::NEG_INFINITY,
@@ -359,6 +363,41 @@ impl Reader {
 
     pub(crate) fn prompt_answered(&self) -> bool {
         self.answered
+    }
+
+    /// Claude's permission request for the prompt on screen, held until the card answers it.
+    pub(crate) fn hold_permission(&mut self, held: HeldPermission) {
+        self.permission = Some(held);
+    }
+
+    pub(crate) fn held_permission(&self) -> Option<&HeldPermission> {
+        self.permission.as_ref()
+    }
+
+    pub(crate) fn let_go_permission(&mut self) {
+        self.permission = None;
+    }
+
+    /// Lets go of the held permission request once Claude is past it: its tool started or ended,
+    /// or the turn ended or began again.
+    pub(crate) fn permission_hook(&mut self, kind: &HookKind) {
+        let past = match kind {
+            HookKind::ToolStarted { key, .. } | HookKind::ToolFinished { key, .. } => {
+                self.permission.as_ref().is_some_and(|held| &held.key == key)
+            }
+            HookKind::TurnStarted
+            | HookKind::TurnDone
+            | HookKind::TurnFailed(_)
+            | HookKind::SessionEnd => true,
+            HookKind::SessionStart
+            | HookKind::PermissionNeeded
+            | HookKind::ToolPermission(_)
+            | HookKind::QuestionAsked
+            | HookKind::IdleWaiting => false,
+        };
+        if past {
+            self.permission = None;
+        }
     }
 
     /// The agent called `ask_user`: its questions wait in the Reader for an answer.

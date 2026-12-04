@@ -16,6 +16,7 @@ use tidewatch_core::status::{HookKind, Scheduled};
 use tidewatch_core::transcript::Source;
 
 use crate::agent_run::{Change, Finding, Settle, TermSnapshot};
+use crate::choice::HeldPermission;
 use crate::notify::Notifier;
 use crate::outbox::Screen;
 use crate::pane::{Body, Pane};
@@ -153,9 +154,19 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
         TabEvent::Services(call) => {
             Some(Follow::Services { tab: message.tab_id, call: call.clone() })
         }
+        TabEvent::Permission { key, tool, input, reply } => {
+            agent.reader.hold_permission(HeldPermission::new(
+                key.clone(),
+                tool,
+                input,
+                reply.clone(),
+            ));
+            None
+        }
         TabEvent::Hook(_) => None,
     };
     if let TabEvent::Hook(hook) = &message.event {
+        agent.reader.permission_hook(&hook.kind);
         agent.reader.hook(hook.transcript_path.clone());
         if matches!(hook.kind, HookKind::TurnDone)
             && let Some(meeseeks) = agent.meeseeks.as_mut()
@@ -347,6 +358,33 @@ mod tests {
         assert_eq!(status(&tabs), AgentStatus::NeedsYou(Reason::Quiet));
         assert_eq!(settle_restarts(&mut tabs, |_| Screen::Free, quiet_at + 2.0), None);
         assert_eq!(status(&tabs), AgentStatus::Done);
+    }
+
+    #[test]
+    fn a_held_permission_request_waits_on_the_tab_until_its_tool_runs() {
+        let (mut tabs, id) = tabs_with_agent();
+        let key = "Bash\nls".to_owned();
+        route(&mut tabs, hook(id, HookKind::ToolPermission(key.clone()), None), 1.0);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let message = TabMessage {
+            tab_id: id,
+            generation: 0,
+            event: TabEvent::Permission {
+                key: key.clone(),
+                tool: "Bash".into(),
+                input: serde_json::json!({"command": "ls"}),
+                reply: tidewatch_core::question::Held::new(sender),
+            },
+        };
+        assert_eq!(route(&mut tabs, message, 2.0), None);
+        let held = |tabs: &Tabs<Pane<u32>>| {
+            tabs.get(id).unwrap().pane.agent.as_ref().unwrap().reader.held_permission().is_some()
+        };
+        assert!(held(&tabs));
+        route(&mut tabs, hook(id, HookKind::ToolStarted { key, id: None }, None), 3.0);
+        assert!(!held(&tabs));
+        drop(tabs);
+        assert!(receiver.recv().is_err(), "the listener sees the tab let go");
     }
 
     #[test]

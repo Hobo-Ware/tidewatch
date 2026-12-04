@@ -36,7 +36,7 @@ use crate::question_bulk;
 use crate::question_screen::{Look, ShowsScreen, menu_look};
 use crate::reader::{MenuWatch, Note, Shown, Step};
 use crate::reader_keys;
-use crate::reader_rows::{Asked, Kind, Origin};
+use crate::reader_rows::{Asked, Kind, Origin, QuestionRow};
 use crate::reader_view::{self, Action, Blocked, Facts, Prompt, Turn};
 use crate::recall::Recall;
 use crate::review::ReviewFacts;
@@ -167,8 +167,12 @@ fn drop_keys_for_a_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
 /// while: it was answered or closed in the terminal, and the card would wait for ever.
 fn close_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
     let (Body::Shell(term), Some(agent)) = (&pane.body, pane.agent.as_mut()) else { return };
+    let held = agent.reader.held_permission();
     let waiting = agent.reader.rows.pending_question().and_then(|row| match &row.kind {
-        Kind::Question(q) if matches!(q.origin, Origin::Claude) => {
+        Kind::Question(q)
+            if matches!(q.origin, Origin::Claude)
+                && !held.is_some_and(|held| held.asks(&q.questions)) =>
+        {
             Some((row.seq, menu_look(term, &q.questions)))
         }
         _ => None,
@@ -550,6 +554,17 @@ pub(crate) fn apply(
         let source = found.pane.agent.as_ref().and_then(|agent| agent.reader.source());
         match action {
             Action::Answer(answer) => {
+                if let Some(agent) = found.pane.agent.as_mut()
+                    && permission_by_hook(agent, answer, now)
+                {
+                    continue;
+                }
+                if source == Some(Source::Claude) {
+                    eprintln!(
+                        "tidewatch: no held permission request, {} goes as keys",
+                        answer.label()
+                    );
+                }
                 match (&mut found.pane.body, reader_keys::bytes(source, answer)) {
                     (Body::Shell(term), Some(keys)) => {
                         term.send(keys);
@@ -961,7 +976,10 @@ pub(crate) fn answer_while_away<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) ->
     let Some(agent) = pane.agent.as_ref() else { return false };
     let Some(row) = agent.reader.rows.pending_question() else { return false };
     let Kind::Question(asked) = &row.kind else { return false };
-    if !matches!(asked.origin, Origin::Claude) || menu_look(term, &asked.questions) != Look::Open {
+    let by_hook = agent.reader.held_permission().is_some_and(|held| held.asks(&asked.questions));
+    if !matches!(asked.origin, Origin::Claude)
+        || (!by_hook && menu_look(term, &asked.questions) != Look::Open)
+    {
         return false;
     }
     let seq = row.seq;
@@ -988,26 +1006,22 @@ fn answer_question_saying<T: ShowsScreen>(
     let agent = pane.agent.as_ref()?;
     let asked = agent.reader.rows.question_of(seq).cloned()?;
     let route = Route::of(&asked.origin);
-    let gone =
-        matches!(&pane.body, Body::Shell(term) if menu_look(term, &asked.questions) == Look::Gone);
     if matches!(asked.origin, Origin::Claude) && asked.asked != Asked::Pending {
         return Some(ALREADY_ANSWERED);
     }
+    if matches!(asked.origin, Origin::Claude) {
+        if question_by_hook(pane.agent.as_mut()?, seq, &asked, &reply, skip_text) {
+            return None;
+        }
+        eprintln!("tidewatch: no held permission request for the question, it goes as keys");
+    }
+    let gone =
+        matches!(&pane.body, Body::Shell(term) if menu_look(term, &asked.questions) == Look::Gone);
     if matches!(asked.origin, Origin::Claude) && gone {
         return Some(MENU_GONE);
     }
     let agent = pane.agent.as_mut()?;
-    let state = |answered: Vec<(String, String)>| match (&reply, route) {
-        (Reply::Skipped, _) => Asked::Declined,
-        (Reply::Chat(text), _) => Asked::Answered(choice::chat_pairs(&asked.questions, text)),
-        (Reply::Answered(_), Route::ClaudeMenu) => Asked::Sent(answered),
-        (Reply::Answered(_), Route::HeldCall | Route::Chat) => Asked::Answered(answered),
-    };
-    let answered = match &reply {
-        Reply::Answered(given) => question::pairs(&asked.questions, given),
-        Reply::Skipped | Reply::Chat(_) => Vec::new(),
-    };
-    let state = state(answered);
+    let state = asked_state(&asked.questions, &reply, route);
     let steps = match choice::deliver(route, &asked.questions, reply, skip_text) {
         Delivery::Keys(keys) => keys
             .into_iter()
@@ -1040,13 +1054,68 @@ fn answer_question_saying<T: ShowsScreen>(
     None
 }
 
+/// What the card shows once `reply` went along `route`.
+fn asked_state(questions: &[question::Question], reply: &Reply, route: Route) -> Asked {
+    let answered = match reply {
+        Reply::Answered(given) => question::pairs(questions, given),
+        Reply::Skipped | Reply::Chat(_) => Vec::new(),
+    };
+    match (reply, route) {
+        (Reply::Skipped, _) => Asked::Declined,
+        (Reply::Chat(text), _) => Asked::Answered(choice::chat_pairs(questions, text)),
+        (Reply::Answered(_), Route::ClaudeMenu) => Asked::Sent(answered),
+        (Reply::Answered(_), Route::HeldCall | Route::Chat) => Asked::Answered(answered),
+    }
+}
+
+/// Answers a Claude menu through its held `PermissionRequest` hook. False when no request of these
+/// questions is held or Claude stopped waiting for it: the keys go instead.
+fn question_by_hook(
+    agent: &mut AgentTab,
+    seq: u64,
+    asked: &QuestionRow,
+    reply: &Reply,
+    skip_text: &str,
+) -> bool {
+    let sent = agent
+        .reader
+        .held_permission()
+        .filter(|held| held.asks(&asked.questions))
+        .is_some_and(|held| held.send(choice::hook_decision(reply.clone(), skip_text)));
+    if sent {
+        agent.reader.let_go_permission();
+        agent.reader.rows.set_asked(seq, asked_state(&asked.questions, reply, Route::ClaudeMenu));
+        refresh_asking(agent);
+        agent.reader.mark_answered();
+    }
+    sent
+}
+
+/// Answers Claude's permission prompt through its held hook. False when none is held or Claude
+/// stopped waiting for it: the keys go instead.
+fn permission_by_hook(agent: &mut AgentTab, answer: reader_keys::Answer, now: f64) -> bool {
+    let sent = agent
+        .reader
+        .held_permission()
+        .filter(|held| !held.is_question())
+        .is_some_and(|held| held.send(choice::permission_decision(answer)));
+    if sent {
+        agent.reader.let_go_permission();
+        agent.reader.mark_answered();
+        agent.run.permission_answered(now);
+    }
+    sent
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
-    use tidewatch_core::question::{AskReply, Given, QuestionOption, Select};
+    use tidewatch_core::permission_answer::{DENIED_TEXT, Decision, QUESTION_TOOL};
+    use tidewatch_core::question::{AskReply, Given, Held, QuestionOption, Select};
 
     use crate::agent_run::AgentRun;
+    use crate::choice::HeldPermission;
 
     #[derive(Default)]
     struct Fake(Vec<String>);
@@ -2217,6 +2286,154 @@ mod tests {
         again.agent_mut(id2).unwrap().run.notes_file = Some(notes);
         drain(&mut again, &mut flow2, &ctx, 1.0);
         assert_eq!(again.agent_mut(id2).unwrap().reader.view.reply, "check the totals in");
+    }
+
+    fn question_input() -> serde_json::Value {
+        serde_json::json!({"questions": [
+            {"question": "Where?", "multiSelect": false,
+             "options": [{"label": "Stage"}, {"label": "Run"}]},
+            {"question": "Which?", "multiSelect": true,
+             "options": [{"label": "Unit"}, {"label": "Lints"}]}
+        ]})
+    }
+
+    fn hold<T>(
+        pane: &mut Pane<T>,
+        tool: &str,
+        input: &serde_json::Value,
+    ) -> std::sync::mpsc::Receiver<Decision> {
+        let (sender, receiver) = channel();
+        let held = HeldPermission::new(format!("{tool}\nkey"), tool, input, Held::new(sender));
+        pane.agent.as_mut().unwrap().reader.hold_permission(held);
+        receiver
+    }
+
+    fn still_held<T>(pane: &Pane<T>) -> bool {
+        pane.agent.as_ref().unwrap().reader.held_permission().is_some()
+    }
+
+    #[test]
+    fn a_claude_question_with_a_held_hook_is_answered_through_it_and_nothing_is_typed() {
+        let (mut pane, seq) = pane(Origin::Claude);
+        let decisions = hold(&mut pane, QUESTION_TOOL, &question_input());
+        assert_eq!(answer_question(&mut pane, seq, Reply::Answered(answered()), 100.0), None);
+        assert_eq!(decisions.recv().unwrap(), Decision::Answer(answered()));
+        assert!(typed_nothing(&mut pane));
+        assert!(matches!(asked_of(&pane, seq), Asked::Sent(pairs) if pairs[0].1 == "Run"));
+        assert!(!still_held(&pane));
+        let again = answer_question(&mut pane, seq, Reply::Answered(answered()), 101.0);
+        assert_eq!(again, Some(ALREADY_ANSWERED));
+    }
+
+    #[test]
+    fn a_skip_or_a_chat_denies_the_held_hook_with_the_skip_text_or_the_owners_own_words() {
+        let deny = |message: &str| Decision::Deny { message: message.into(), interrupt: false };
+        let cases = [
+            (Reply::Skipped, deny(question_words::SKIP_REPLY), Asked::Declined),
+            (
+                Reply::Chat("We'll just test live.".into()),
+                deny("We'll just test live."),
+                Asked::Answered(choice::chat_pairs(&questions(), "We'll just test live.")),
+            ),
+            (
+                Reply::Chat(String::new()),
+                deny(question::CHAT_INSTEAD_TEXT),
+                Asked::Answered(choice::chat_pairs(&questions(), "")),
+            ),
+        ];
+        for (reply, want, state) in cases {
+            let (mut pane, seq) = pane(Origin::Claude);
+            with_screen(&mut pane, &["> ", "Where? is what I asked"]);
+            let decisions = hold(&mut pane, QUESTION_TOOL, &question_input());
+            assert_eq!(answer_question(&mut pane, seq, reply.clone(), 100.0), None, "{reply:?}");
+            assert_eq!(decisions.recv().unwrap(), want, "{reply:?}");
+            assert!(typed_nothing(&mut pane), "{reply:?}");
+            assert_eq!(asked_of(&pane, seq), state, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn a_hook_claude_stopped_waiting_for_or_one_of_other_questions_leaves_the_keys() {
+        let (mut ended, seq) = pane(Origin::Claude);
+        drop(hold(&mut ended, QUESTION_TOOL, &question_input()));
+        assert_eq!(answer_question(&mut ended, seq, Reply::Answered(answered()), 100.0), None);
+        assert_eq!(typed(&mut ended).len(), 5);
+
+        let (mut other, seq) = pane(Origin::Claude);
+        let input = serde_json::json!({"questions": [{"question": "When?",
+            "options": [{"label": "Now"}, {"label": "Later"}]}]});
+        let decisions = hold(&mut other, QUESTION_TOOL, &input);
+        assert_eq!(answer_question(&mut other, seq, Reply::Answered(answered()), 100.0), None);
+        assert_eq!(typed(&mut other).len(), 5);
+        assert!(decisions.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_held_question_is_answered_while_away_and_its_card_kept_without_reading_the_screen() {
+        let (mut pane, seq) = claude_menu_pane(&["> ", "Where? is what I asked"]);
+        let decisions = hold(&mut pane, QUESTION_TOOL, &question_input());
+        close_gone_menu(&mut pane, 10.0);
+        close_gone_menu(&mut pane, 10.0 + 10.0 * MENU_GONE_AFTER_S);
+        assert_eq!(asked_of(&pane, seq), Asked::Pending);
+        assert!(answer_while_away(&mut pane, 100.0));
+        let away = Decision::Deny { message: question::AWAY_TEXT.into(), interrupt: false };
+        assert_eq!(decisions.recv().unwrap(), away);
+        assert!(typed_nothing(&mut pane));
+        assert_eq!(asked_of(&pane, seq), Asked::Declined);
+    }
+
+    #[test]
+    fn allow_and_deny_go_to_a_held_permission_hook_and_nothing_else_takes_them() {
+        use crate::reader_keys::Answer;
+        let bash = serde_json::json!({"command": "rm -rf build"});
+        for (answer, want) in [
+            (Answer::Allow, Decision::Allow),
+            (Answer::Deny, Decision::Deny { message: DENIED_TEXT.into(), interrupt: true }),
+        ] {
+            let (mut tabs, id, mut flow) = agent_in(AgentStatus::NeedsYou(Reason::Permission));
+            let decisions = hold(&mut tabs.get_mut(id).unwrap().pane, "Bash", &bash);
+            let ctx = Context::default();
+            assert_eq!(
+                apply(vec![Action::Answer(answer)], &mut tabs, id, &mut flow, &ctx, 5.0),
+                None
+            );
+            assert_eq!(decisions.recv().unwrap(), want);
+            let agent = tabs.agent_mut(id).unwrap();
+            assert!(agent.reader.prompt_answered());
+            assert!(agent.reader.held_permission().is_none());
+        }
+        let (mut tabs, id, _) = agent_in(AgentStatus::NeedsYou(Reason::Permission));
+        let pane = &mut tabs.get_mut(id).unwrap().pane;
+        assert!(!permission_by_hook(pane.agent.as_mut().unwrap(), Answer::Allow, 5.0));
+        let questions = hold(pane, QUESTION_TOOL, &question_input());
+        assert!(!permission_by_hook(pane.agent.as_mut().unwrap(), Answer::Allow, 5.0));
+        assert!(questions.try_recv().is_err(), "a question is never allowed blind");
+        drop(hold(pane, "Bash", &bash));
+        assert!(!permission_by_hook(pane.agent.as_mut().unwrap(), Answer::Allow, 5.0));
+    }
+
+    #[test]
+    fn the_held_permission_is_let_go_once_claude_is_past_it() {
+        use tidewatch_core::status::HookKind;
+        let started = |key: &str| HookKind::ToolStarted { key: key.into(), id: None };
+        let finished = |key: &str| HookKind::ToolFinished { key: key.into(), id: None };
+        let cases = [
+            (started("Bash\nkey"), false),
+            (finished("Bash\nkey"), false),
+            (finished("Bash\nother"), true),
+            (HookKind::TurnDone, false),
+            (HookKind::TurnStarted, false),
+            (HookKind::TurnFailed("x".into()), false),
+            (HookKind::SessionEnd, false),
+            (HookKind::ToolPermission("Bash\nkey".into()), true),
+            (HookKind::PermissionNeeded, true),
+        ];
+        for (kind, kept) in cases {
+            let (mut pane, _) = pane(Origin::Claude);
+            let _decisions = hold(&mut pane, "Bash", &serde_json::json!({}));
+            pane.agent.as_mut().unwrap().reader.permission_hook(&kind);
+            assert_eq!(still_held(&pane), kept, "{kind:?}");
+        }
     }
 
     fn claude_menu_pane(screen: &[&str]) -> (Pane<Fake>, u64) {

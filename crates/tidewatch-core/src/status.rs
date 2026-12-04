@@ -269,6 +269,12 @@ pub fn scheduled_from_hook(agent: &str, payload: &Value) -> Option<Scheduled> {
 }
 
 /// A shell call is keyed by its command alone: Codex's prompt carries a description its `PostToolUse` lacks.
+/// The key a hook payload's tool call goes by in [`HookKind`].
+#[must_use]
+pub fn tool_key_of(payload: &Value) -> Option<String> {
+    tool_key(payload.as_object()?)
+}
+
 fn tool_key(object: &serde_json::Map<String, Value>) -> Option<String> {
     let tool = text(object.get("tool_name"))?;
     let input = object.get("tool_input").unwrap_or(&Value::Null);
