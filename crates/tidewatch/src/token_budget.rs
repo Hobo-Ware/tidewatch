@@ -84,6 +84,20 @@ pub(crate) fn next_label_change_ms(limits: Option<PlanLimits>, now_ms: i64) -> O
     Some((left - 1) % MINUTE_MS + 1)
 }
 
+/// When a paused agent goes on, in the local zone: `continues 23:00` today, `continues Thu 14:00`
+/// on a later day. `None` when no window says.
+pub(crate) fn continues_at(
+    limits: Option<PlanLimits>,
+    now_ms: i64,
+    zone: &TimeZone,
+) -> Option<String> {
+    let at = limits?.paused_until(now_ms)?;
+    let when = jiff::Timestamp::from_millisecond(at).ok()?.to_zoned(zone.clone());
+    let now = jiff::Timestamp::from_millisecond(now_ms).ok()?.to_zoned(zone.clone());
+    let format = if when.date() == now.date() { "%H:%M" } else { "%a %H:%M" };
+    Some(format!("continues {}", when.strftime(format)))
+}
+
 /// `Thu 14:00` in the local zone.
 fn resets_on(resets_at_ms: i64, zone: &TimeZone) -> Option<String> {
     let at = jiff::Timestamp::from_millisecond(resets_at_ms).ok()?.to_zoned(zone.clone());
@@ -452,5 +466,32 @@ mod tests {
         let alone = bar_mark(None, None, Some(fill)).unwrap();
         assert_eq!(alone.text, "38% context");
         assert_eq!(alone.tip, "Context 38% full \u{b7} 380k of 1M tokens");
+    }
+
+    #[test]
+    fn a_paused_agent_continues_at_the_full_windows_reset_said_with_a_day_only_when_not_today() {
+        let utc = TimeZone::UTC;
+        let full_five = PlanLimits {
+            five_hour: Some(Window { used_pct: 100.0, resets_at_ms: Some(NOW + 2 * HOUR) }),
+            week: Some(Window { used_pct: 40.0, resets_at_ms: Some(NOW + 3 * 24 * HOUR) }),
+        };
+        let full_week = PlanLimits {
+            five_hour: Some(Window { used_pct: 100.0, resets_at_ms: Some(NOW + 2 * HOUR) }),
+            week: Some(Window { used_pct: 100.0, resets_at_ms: Some(NOW + 25 * HOUR) }),
+        };
+        let none_full = PlanLimits {
+            five_hour: Some(Window { used_pct: 80.0, resets_at_ms: Some(NOW + HOUR) }),
+            week: None,
+        };
+        let cases = [
+            (Some(full_five), Some("continues 09:33")),
+            (Some(full_week), Some("continues Tue 08:33")),
+            (Some(none_full), Some("continues 08:33")),
+            (Some(PlanLimits::default()), None),
+            (None, None),
+        ];
+        for (limits, want) in cases {
+            assert_eq!(continues_at(limits, NOW, &utc).as_deref(), want, "{limits:?}");
+        }
     }
 }

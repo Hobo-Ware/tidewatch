@@ -38,11 +38,11 @@ impl State {
 }
 
 /// Whether one tab keeps the computer awake. A tab that exited (done or failed) never does, whatever
-/// its job board still says.
+/// its job board still says. A paused one does: its agent goes on by itself when the limit resets.
 #[must_use]
 pub fn keeps_awake(status: &AgentStatus, job_running: bool) -> bool {
     match status {
-        AgentStatus::Working | AgentStatus::NeedsYou(Reason::Quiet) => true,
+        AgentStatus::Working | AgentStatus::NeedsYou(Reason::Quiet) | AgentStatus::Paused => true,
         AgentStatus::NeedsYou(_) | AgentStatus::SettingUp => job_running,
         AgentStatus::Done | AgentStatus::Failed(_) | AgentStatus::Stopped | AgentStatus::Shell => {
             false

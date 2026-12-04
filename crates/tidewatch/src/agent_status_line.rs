@@ -24,6 +24,8 @@ const CHEVRON_W: f32 = 12.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
     pub(crate) label: &'static str,
+    /// Said after the label in a quieter color: when a paused agent goes on.
+    pub(crate) note: Option<String>,
     pub(crate) tone: Tone,
     pub(crate) ready: bool,
     pub(crate) who: String,
@@ -74,6 +76,7 @@ pub(crate) fn line_of<T>(
         .join(" \u{b7} ");
     Some(Line {
         label: label_of(agent, ready, tone),
+        note: None,
         tone,
         ready,
         who,
@@ -89,10 +92,13 @@ pub(crate) fn line_of<T>(
 }
 
 const UNREPORTED: &str = "Quiet since the restart, auto-sends wait";
+pub(crate) const PAUSED: &str = "Paused, usage limit";
 
 fn label_of(agent: &AgentTab, ready: bool, tone: Tone) -> &'static str {
     if ready {
         "Ready"
+    } else if *agent.run.status() == AgentStatus::Paused {
+        PAUSED
     } else if agent.run.unreported() && *agent.run.status() == AgentStatus::NeedsYou(Reason::Quiet)
     {
         UNREPORTED
@@ -150,6 +156,9 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
         *x += width + 10.0;
     };
     text(&mut x, line.label, 14.0, brand::text());
+    if let Some(note) = &line.note {
+        text(&mut x, note, 13.0, brand::muted());
+    }
     let change = who_chip(ui, &painter, pos2(x, y), &line.who, text_right - 8.0);
     Out { choice: switch.clicked.map(|index| choices[index]), change, remote }
 }

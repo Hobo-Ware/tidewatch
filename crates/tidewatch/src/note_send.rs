@@ -16,6 +16,7 @@ pub(crate) const ENTER_DELAY_SECS: f64 = 0.3;
 pub(crate) enum Gate {
     Ready,
     WaitingOnYou,
+    Paused,
     NoAgent,
 }
 
@@ -25,6 +26,7 @@ pub(crate) fn gate(status: Option<&AgentStatus>) -> Gate {
     match status {
         Some(AgentStatus::Working | AgentStatus::Done) => Gate::Ready,
         Some(AgentStatus::NeedsYou(_)) => Gate::WaitingOnYou,
+        Some(AgentStatus::Paused) => Gate::Paused,
         Some(
             AgentStatus::SettingUp
             | AgentStatus::Failed(_)
@@ -42,6 +44,7 @@ pub(crate) fn gate_reason(gate: Gate) -> Option<&'static str> {
     match gate {
         Gate::Ready => None,
         Gate::WaitingOnYou => Some("The agent is waiting on you. Answer it first"),
+        Gate::Paused => Some("The agent is paused until its usage limit resets"),
         Gate::NoAgent => Some(NO_AGENT),
     }
 }
@@ -58,7 +61,9 @@ pub(crate) enum ReviewGate {
 pub(crate) fn review_gate(status: Option<&AgentStatus>) -> ReviewGate {
     match status {
         Some(AgentStatus::Done) => ReviewGate::Now,
-        Some(AgentStatus::Working | AgentStatus::NeedsYou(_)) => ReviewGate::WhenIdle,
+        Some(AgentStatus::Working | AgentStatus::NeedsYou(_) | AgentStatus::Paused) => {
+            ReviewGate::WhenIdle
+        }
         Some(
             AgentStatus::SettingUp
             | AgentStatus::Failed(_)
@@ -230,6 +235,7 @@ mod tests {
             (Some(AgentStatus::Done), Gate::Ready),
             (Some(AgentStatus::NeedsYou(Reason::Permission)), Gate::WaitingOnYou),
             (Some(AgentStatus::NeedsYou(Reason::Quiet)), Gate::WaitingOnYou),
+            (Some(AgentStatus::Paused), Gate::Paused),
             (Some(AgentStatus::SettingUp), Gate::NoAgent),
             (Some(AgentStatus::Failed("x".into())), Gate::NoAgent),
             (Some(AgentStatus::Stopped), Gate::NoAgent),
@@ -241,6 +247,10 @@ mod tests {
         }
         assert_eq!(gate_reason(Gate::Ready), None);
         assert!(gate_reason(Gate::WaitingOnYou).is_some());
+        assert_eq!(
+            gate_reason(Gate::Paused),
+            Some("The agent is paused until its usage limit resets")
+        );
     }
 
     #[test]
@@ -250,6 +260,7 @@ mod tests {
             (Some(AgentStatus::Working), ReviewGate::WhenIdle),
             (Some(AgentStatus::NeedsYou(Reason::Permission)), ReviewGate::WhenIdle),
             (Some(AgentStatus::NeedsYou(Reason::Question)), ReviewGate::WhenIdle),
+            (Some(AgentStatus::Paused), ReviewGate::WhenIdle),
             (Some(AgentStatus::SettingUp), ReviewGate::Refused(NO_AGENT)),
             (Some(AgentStatus::Failed("x".into())), ReviewGate::Refused(NO_AGENT)),
             (Some(AgentStatus::Shell), ReviewGate::Refused(NO_AGENT)),

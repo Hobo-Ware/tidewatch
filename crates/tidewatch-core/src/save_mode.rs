@@ -26,6 +26,9 @@ impl Which {
     }
 }
 
+/// A window at this use has nothing left until it resets.
+const FULL_PCT: f64 = 99.5;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     pub used_pct: f64,
@@ -52,6 +55,19 @@ impl PlanLimits {
             .into_iter()
             .filter_map(|(which, window)| Some((which, window.filter(|w| w.live(now_ms))?)))
             .collect()
+    }
+
+    /// When a paused agent goes on: the latest reset of the windows that are full, else the soonest
+    /// reset of any current window.
+    #[must_use]
+    pub fn paused_until(self, now_ms: i64) -> Option<i64> {
+        let current = self.current(now_ms);
+        let full = current
+            .iter()
+            .filter(|(_, window)| window.used_pct >= FULL_PCT)
+            .filter_map(|(_, window)| window.resets_at_ms)
+            .max();
+        full.or_else(|| current.iter().filter_map(|(_, window)| window.resets_at_ms).min())
     }
 
     /// The fullest current window at or above the threshold.

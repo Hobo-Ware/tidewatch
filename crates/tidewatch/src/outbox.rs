@@ -183,7 +183,7 @@ fn decide(status: Option<&AgentStatus>, kind: Kind, held: bool) -> Offer {
         Some(AgentStatus::NeedsYou(_)) if kind.origin == Origin::Hand => {
             Offer::Refuse(WAITING_ON_YOU)
         }
-        Some(AgentStatus::Working | AgentStatus::NeedsYou(_)) => Offer::Wait,
+        Some(AgentStatus::Working | AgentStatus::NeedsYou(_) | AgentStatus::Paused) => Offer::Wait,
         Some(
             AgentStatus::SettingUp
             | AgentStatus::Failed(_)
@@ -399,6 +399,8 @@ mod tests {
             (Some(AgentStatus::Working), Origin::Hand, Offer::Go),
             (Some(AgentStatus::NeedsYou(Why::Permission)), Origin::Auto, Offer::Wait),
             (Some(AgentStatus::NeedsYou(Why::Quiet)), Origin::Hand, Offer::Refuse(WAITING_ON_YOU)),
+            (Some(AgentStatus::Paused), Origin::Hand, Offer::Wait),
+            (Some(AgentStatus::Paused), Origin::Auto, Offer::Wait),
             (Some(AgentStatus::SettingUp), Origin::Auto, Offer::Refuse(NO_AGENT)),
             (Some(AgentStatus::Failed("x".into())), Origin::Hand, Offer::Refuse(NO_AGENT)),
             (Some(AgentStatus::Stopped), Origin::Auto, Offer::Refuse(NO_AGENT)),
