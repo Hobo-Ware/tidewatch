@@ -40,6 +40,9 @@ pub const TIMED_OUT_TEXT: &str = "The user has not answered yet. Do not pick for
 /// What the tool result says while the owner is away: the question is not shown.
 pub const AWAY_TEXT: &str = "The user is away. Decide yourself, write the decision and why under Decisions in your progress report, and carry on.";
 /// What the tool result says when the question went away unanswered (the tab was closed).
+pub const CHAT_INSTEAD_TEXT: &str =
+    "The user closed the question to answer in their own words. Their message follows in the chat.";
+
 pub const CLOSED_TEXT: &str = "The question could not be answered because its tab was closed. Proceed with your best judgment.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

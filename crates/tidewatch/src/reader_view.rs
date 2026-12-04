@@ -2629,7 +2629,8 @@ mod tests {
     }
 
     #[test]
-    fn chatting_about_the_reports_question_asks_the_app_to_close_it_with_the_chat_message() {
+    fn chatting_about_the_reports_question_with_no_words_asks_the_app_to_close_it_and_say_nothing()
+    {
         let (rows, ask) = (said_rows(), report_question());
         let facts = Facts { ask: Some(&ask), ..facts(None, Turn::Finished) };
         let mut card = CardRun::new();
@@ -2637,10 +2638,7 @@ mod tests {
         card.state.live.as_mut().expect("the card").open();
         card.settle(&rows, &facts);
         card.click(&rows, &facts, CHAT);
-        assert_eq!(
-            card.actions,
-            [Action::Ledger(Reply::Chat(crate::choice::CHAT_TEXT.to_owned()))]
-        );
+        assert_eq!(card.actions, [Action::Ledger(Reply::Chat(String::new()))]);
     }
 
     #[test]
@@ -2672,10 +2670,7 @@ mod tests {
         card.settle(&rows, &facts);
         assert!(card.has("Where?") && !card.has("Post the follow-up?"), "{:?}", card.texts);
         card.click(&rows, &facts, CHAT);
-        assert_eq!(
-            card.actions,
-            [Action::Ask(0, Reply::Chat(crate::choice::CHAT_TEXT.to_owned()))]
-        );
+        assert_eq!(card.actions, [Action::Ask(0, Reply::Chat(String::new()))]);
     }
 
     #[test]
@@ -2700,10 +2695,7 @@ mod tests {
         card.state.live.as_mut().expect("the card").open();
         card.settle(&rows, &facts);
         card.click(&rows, &facts, CHAT);
-        assert_eq!(
-            card.actions,
-            [Action::Ask(0, Reply::Chat(crate::choice::CHAT_TEXT.to_owned()))]
-        );
+        assert_eq!(card.actions, [Action::Ask(0, Reply::Chat(String::new()))]);
     }
 
     #[test]

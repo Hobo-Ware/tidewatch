@@ -9,7 +9,6 @@ use super::Tidewatch;
 use super::frame::FrameIntent;
 use super::repos::RepoCommand;
 use super::terminal::TerminalGrid;
-use crate::choice::chat_message;
 use crate::coming_up::{Row as Scheduled, coming_up, with_extra};
 use crate::commands::Command;
 use crate::pane::FirstPrompt;
@@ -227,8 +226,9 @@ impl Tidewatch {
                 self.answer_choice(tab, Reply::Answered(vec![given]), ctx, ctx.input(|i| i.time));
             }
             Some((tab, Click::Chat)) => {
-                let reply = Reply::Chat(chat_message(""));
-                self.answer_choice(tab, reply, ctx, ctx.input(|i| i.time));
+                self.answer_choice(tab, Reply::Chat(String::new()), ctx, ctx.input(|i| i.time));
+                self.open_reply_box_of(tab);
+                jump = Some(tab);
             }
             Some((tab, Click::Open)) => {
                 self.open_reply_box_of(tab);

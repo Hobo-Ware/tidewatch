@@ -42,7 +42,7 @@ Tidewatch shows your work to the user. This repo's own rules (CLAUDE.md, AGENTS.
 const ASKING: &str = "\
 ## Asking the user
 
-Use your question tool, or `ask_user` if you have none. Tidewatch shows it as a card with buttons, so give two or three options and mark your top pick. Don't ask in plain chat. When the user says \"Let's chat about this\", answer in plain text and do not ask with your question tool or needs_you again until they ask for options.
+Use your question tool, or `ask_user` if you have none. Tidewatch shows it as a card with buttons, so give two or three options and mark your top pick. Don't ask in plain chat. When the user answers a question in their own words instead of an option, reply in plain text and do not ask with your question tool or needs_you again until they ask for options.
 ";
 
 const JOBS: &str = "\
@@ -690,9 +690,10 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_request_tells_the_agent_to_stop_asking_until_options_are_wanted() {
+    fn an_answer_in_the_owners_own_words_tells_the_agent_to_stop_asking_until_options_are_wanted() {
         let text = compose("be brief", None);
-        assert_eq!(text.matches("Let's chat about this").count(), 1);
+        assert_eq!(text.matches("Let's chat about this").count(), 0, "the button sends no phrase");
+        assert!(text.contains("answers a question in their own words instead of an option"));
         assert!(text.contains(
             "do not ask with your question tool or needs_you again until they ask for options"
         ));

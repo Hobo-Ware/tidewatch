@@ -271,7 +271,7 @@ mod tests {
         });
         let run = || Reply::Answered(vec![Given { picked: vec![1], other: None }]);
         let typed = Reply::Answered(vec![Given { picked: Vec::new(), other: Some("Both".into()) }]);
-        let chat = choice::chat_message("later");
+        let chat = "later".to_owned();
         let cases = [
             ("a lone answer", 1, run(), ("Run".to_owned(), false)),
             ("one of two", 2, run(), ("Q: Where?\nA: Run".to_owned(), false)),

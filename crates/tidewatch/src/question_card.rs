@@ -193,11 +193,11 @@ impl Card {
         )
     }
 
-    /// "Let's chat about this": the chat message with the note typed into "Something else", if any.
+    /// "Let's chat about this": only the words typed into "Something else", exactly, or none.
     pub(crate) fn chat(&self) -> Effect {
         let slot = &self.slots[self.step];
-        let note = if slot.other == Other::On { slot.typed.as_str() } else { "" };
-        Effect::Chat(crate::choice::chat_message(note))
+        let note = if slot.other == Other::On { slot.typed.trim() } else { "" };
+        Effect::Chat(crate::tokens::sendable(note))
     }
 
     pub(crate) fn key(&mut self, key: CardKey) -> Effect {
@@ -436,15 +436,18 @@ mod tests {
     }
 
     #[test]
-    fn chatting_sends_the_chat_message_and_adds_the_typed_note_only_while_something_else_is_on() {
-        use crate::choice::{CHAT_TEXT, chat_message};
+    fn chatting_sends_only_the_words_typed_in_something_else_and_nothing_else() {
         let mut card = card();
-        assert_eq!(card.chat(), Effect::Chat(CHAT_TEXT.to_owned()));
+        assert_eq!(
+            card.chat(),
+            Effect::Chat(String::new()),
+            "no words, nothing in the owner's name"
+        );
         card.choose(Row::Other);
-        card.typed_mut().push_str(" the diff first ");
-        assert_eq!(card.chat(), Effect::Chat(chat_message("the diff first")));
+        card.typed_mut().push_str(" We'll just test live. ");
+        assert_eq!(card.chat(), Effect::Chat("We'll just test live.".to_owned()));
         card.choose(Row::Option(0));
-        assert_eq!(card.chat(), Effect::Chat(CHAT_TEXT.to_owned()), "the kept note is not sent");
+        assert_eq!(card.chat(), Effect::Chat(String::new()), "the kept note is not sent");
     }
 
     #[test]

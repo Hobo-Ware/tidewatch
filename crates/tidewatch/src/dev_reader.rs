@@ -102,6 +102,7 @@ enum CardStep {
     Type(String),
     Send,
     Skip,
+    Chat,
 }
 
 fn scroll_of(text: &str) -> Option<(f32, f64)> {
@@ -126,6 +127,7 @@ fn card_steps(text: &str) -> VecDeque<CardStep> {
                 "fold" => Some(CardStep::Fold),
                 "send" => Some(CardStep::Send),
                 "skip" => Some(CardStep::Skip),
+                "chat" => Some(CardStep::Chat),
                 other => other
                     .strip_prefix("type:")
                     .map(|text| CardStep::Type(text.replace("\\n", "\n"))),
@@ -420,6 +422,7 @@ impl DevReader {
             }
             CardStep::Send => live.card.send(),
             CardStep::Skip => Effect::Skip,
+            CardStep::Chat => live.card.chat(),
         };
         match effect {
             Effect::Send(given) => Some(Action::Ask(seq, Reply::Answered(given))),
