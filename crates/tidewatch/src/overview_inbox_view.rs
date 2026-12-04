@@ -1,5 +1,7 @@
 //! Draws the Needs you inbox of the Overview: a panel with one 60 point row per ask (a colored left
 //! edge, a tile for its kind, the ask over who waits and for how long) and its answer at the right.
+//! The owner's to-dos follow in a quiet panel, folded until its head is clicked, with the to-dos of
+//! finished tabs folded once more below them.
 //! A lone question shows its options as buttons that answer through the question card's function;
 //! every other ask opens its tab.
 
@@ -12,9 +14,9 @@ use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::choice::CHAT_LABEL;
 use crate::overview::{Board, Row, fmt_elapsed};
-use crate::overview_inbox::{Answer, Entry, Go, Kind, summary};
+use crate::overview_inbox::{Answer, Entry, Go, Inbox, Kind, summary};
 use crate::overview_view::{
-    HEAD_GAP, Head, Out, SECTION_HEAD_H, SECTION_PAD, in_rect, section_frame, section_head,
+    HEAD_GAP, Head, Out, SECTION_HEAD_H, SECTION_PAD, ghost, in_rect, section_frame, section_head,
 };
 use crate::question_compact::Click;
 use crate::reader_view::ellipsized;
@@ -38,8 +40,7 @@ const CHAT: &str = "Chat";
 const MIN_ANSWER_ROOM: f32 = 200.0;
 
 pub(crate) fn height(count: usize) -> f32 {
-    let rows = count as f32 * ROW_H + count.saturating_sub(1) as f32 * ROW_GAP;
-    SECTION_PAD * 2.0 + SECTION_HEAD_H + HEAD_GAP + rows
+    SECTION_PAD * 2.0 + SECTION_HEAD_H + HEAD_GAP + rows_h(count)
 }
 
 fn ink_of(kind: Kind) -> Color32 {
@@ -74,18 +75,121 @@ pub(crate) fn show(ui: &mut Ui, width: f32, entries: &[Entry], board: &Board, ou
             ink: brand::needs(),
         },
     );
+    let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
+    rows(ui, &painter, (rect, top), (0, entries), board, out);
+}
+
+/// Draws `entries` one under the other from `top`, their ids counted from `first`; returns the y
+/// under the last row.
+fn rows(
+    ui: &mut Ui,
+    painter: &Painter,
+    (rect, top): (Rect, f32),
+    (first, entries): (usize, &[Entry]),
+    board: &Board,
+    out: &mut Out,
+) -> f32 {
+    if entries.is_empty() {
+        return top;
+    }
     let clip_rect = ui.clip_rect();
-    let mut y = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
+    let mut y = top;
     for (index, entry) in entries.iter().enumerate() {
         let row = Rect::from_min_size(
             pos2(rect.left() + SECTION_PAD, y),
-            vec2(width - SECTION_PAD * 2.0, ROW_H),
+            vec2(rect.width() - SECTION_PAD * 2.0, ROW_H),
         );
         y += ROW_H + ROW_GAP;
         if row.intersects(clip_rect) {
-            entry_row(ui, &painter, row, (index, entry), board, out);
+            entry_row(ui, painter, row, (first + index, entry), board, out);
         }
     }
+    y - ROW_GAP
+}
+
+fn rows_h(count: usize) -> f32 {
+    count as f32 * ROW_H + count.saturating_sub(1) as f32 * ROW_GAP
+}
+
+/// What the to-dos panel did this frame.
+pub(crate) struct Drawn {
+    pub(crate) height: f32,
+    pub(crate) toggled_todos: bool,
+    pub(crate) toggled_finished: bool,
+}
+
+/// The height of the to-dos panel: its head alone when folded, else its rows and the line that
+/// folds the finished tabs' to-dos, and their rows when that is open too.
+pub(crate) fn todos_height(inbox: &Inbox, (open, finished_open): (bool, bool)) -> f32 {
+    let head = SECTION_PAD * 2.0 + SECTION_HEAD_H;
+    if !open {
+        return head;
+    }
+    let mut body = rows_h(inbox.todos.len());
+    if !inbox.finished.is_empty() {
+        body += if inbox.todos.is_empty() { 0.0 } else { ROW_GAP } + Size::Compact.height();
+        if finished_open {
+            body += ROW_GAP + rows_h(inbox.finished.len());
+        }
+    }
+    head + HEAD_GAP + body
+}
+
+/// The to-dos head: `To-dos · 4`, and how many come from finished work.
+pub(crate) fn todos_title(inbox: &Inbox) -> (String, String) {
+    let caption = if inbox.finished.is_empty() {
+        String::new()
+    } else {
+        format!("{} from finished work", inbox.finished.len())
+    };
+    (format!("To-dos \u{b7} {}", inbox.todos.len()), caption)
+}
+
+pub(crate) fn todos(
+    ui: &mut Ui,
+    width: f32,
+    inbox: &Inbox,
+    (open, finished_open): (bool, bool),
+    board: &Board,
+    out: &mut Out,
+) -> Drawn {
+    let height = todos_height(inbox, (open, finished_open));
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter_at(rect);
+    section_frame(&painter, rect, false);
+    let (title, caption) = todos_title(inbox);
+    let fold = if open { "Hide" } else { "Show" };
+    section_head(
+        &painter,
+        rect,
+        &Head { title: &title, caption: &caption, count: fold, dot: None, ink: brand::text() },
+    );
+    let head = Rect::from_min_size(rect.min, vec2(width, SECTION_PAD * 2.0 + SECTION_HEAD_H));
+    let toggled_todos = ui
+        .interact(head, ui.id().with("todos-head"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
+    let mut toggled_finished = false;
+    if open {
+        let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
+        let mut y = rows(ui, &painter, (rect, top), (1000, &inbox.todos), board, out);
+        if !inbox.finished.is_empty() {
+            if !inbox.todos.is_empty() {
+                y += ROW_GAP;
+            }
+            let label = if finished_open {
+                "Hide finished work".to_owned()
+            } else {
+                format!("From finished work \u{b7} {}", inbox.finished.len())
+            };
+            toggled_finished = ghost(ui, pos2(rect.left() + SECTION_PAD, y), &label);
+            if finished_open {
+                let top = y + Size::Compact.height() + ROW_GAP;
+                rows(ui, &painter, (rect, top), (2000, &inbox.finished), board, out);
+            }
+        }
+    }
+    Drawn { height, toggled_todos, toggled_finished }
 }
 
 fn entry_row(
@@ -309,4 +413,54 @@ fn inline_buttons(ui: &Ui, options: &[tidewatch_core::progress::Choice], room: f
         tip: Some(CHAT_LABEL.to_owned()),
     });
     buttons
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(text: &str) -> Entry {
+        Entry {
+            kind: Kind::DoThis,
+            text: text.into(),
+            who: Vec::new(),
+            waited: None,
+            answer: Answer::Open { label: "Open", go: Go::Tab(1) },
+        }
+    }
+
+    #[test]
+    fn the_to_dos_panel_is_its_head_alone_until_opened_and_grows_by_what_is_open() {
+        let inbox = Inbox {
+            now: Vec::new(),
+            todos: vec![entry("a"), entry("b")],
+            finished: vec![entry("c")],
+        };
+        let head = SECTION_PAD * 2.0 + SECTION_HEAD_H;
+        let fold_line = Size::Compact.height();
+        let cases = [
+            ((false, true), head),
+            ((true, false), head + HEAD_GAP + rows_h(2) + ROW_GAP + fold_line),
+            ((true, true), head + HEAD_GAP + rows_h(2) + ROW_GAP + fold_line + ROW_GAP + rows_h(1)),
+        ];
+        for (open, want) in cases {
+            assert!((todos_height(&inbox, open) - want).abs() < 0.01, "{open:?}");
+        }
+        let only_finished = Inbox { todos: Vec::new(), ..inbox.clone() };
+        assert!(
+            (todos_height(&only_finished, (true, false)) - (head + HEAD_GAP + fold_line)).abs()
+                < 0.01
+        );
+    }
+
+    #[test]
+    fn the_to_dos_title_counts_open_ones_and_names_finished_work_only_when_there_is_some() {
+        let inbox = Inbox { now: Vec::new(), todos: vec![entry("a")], finished: vec![entry("b")] };
+        assert_eq!(
+            todos_title(&inbox),
+            ("To-dos \u{b7} 1".to_owned(), "1 from finished work".to_owned())
+        );
+        let none = Inbox { finished: Vec::new(), ..inbox };
+        assert_eq!(todos_title(&none).1, "");
+    }
 }
