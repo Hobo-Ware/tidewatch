@@ -179,11 +179,17 @@ fn prepare_with(
     let mut notes = Vec::new();
     let paths = input.paths;
     let wiring = input.agent.wiring;
+    let account = account_env(input, profile, &mut notes);
     if input.worktree_tab
         && let (Some(grant), Some(cli)) = (input.trust, TrustCli::from_wiring(wiring))
-        && let Outcome::Failed(why) = grant.trust_worktree(cli, input.dir)
     {
-        notes.push(format!("folder trust: {why}"));
+        let grant = match &account {
+            Some((_, dir)) => grant.in_folder(cli, Path::new(dir)),
+            None => grant.clone(),
+        };
+        if let Outcome::Failed(why) = grant.trust_worktree(cli, input.dir) {
+            notes.push(format!("folder trust: {why}"));
+        }
     }
 
     let mut soft = |what: &str, result: std::io::Result<PathBuf>| match result {
@@ -296,6 +302,10 @@ fn prepare_with(
     let mut env = merge_env(&ctx.env, &launch.env);
     env.extend(feed_env);
     env.extend(events_env);
+    if let Some((var, dir)) = account {
+        env.retain(|(key, _)| *key != var);
+        env.push((var, dir));
+    }
     if input.worktree_tab {
         let recipe = crate::setup_recipe::recipe_for(paths, input.repo);
         for (key, value) in crate::setup_recipe::env_for(&recipe, input.repo) {
@@ -306,6 +316,27 @@ fn prepare_with(
     }
     let remote = ctx.remote.filter(|name| !input.agent.remote_args(name).is_empty());
     Ok(Prepared { launch, env, setup: profile.setup.clone(), notes, remote })
+}
+
+/// The variable and folder of the profile's account, with the folder made and the shared items
+/// linked into it. `None` without an account or for a CLI with no config folder variable.
+fn account_env(
+    input: &PrepareInput,
+    profile: &Profile,
+    notes: &mut Vec<String>,
+) -> Option<(String, String)> {
+    let id = profile.account.as_deref().filter(|id| !id.is_empty())?;
+    let (cli, shared) = match input.agent.wiring {
+        Wiring::Claude => ("claude", input.paths.claude_dir().to_path_buf()),
+        Wiring::Codex => ("codex", input.paths.codex_dir()),
+        Wiring::Gemini | Wiring::Copilot | Wiring::Custom => return None,
+    };
+    let var = crate::accounts::config_var(cli)?;
+    let dir = input.paths.account_dir(id);
+    if let Err(e) = crate::accounts::prepare_dir(&dir, cli, &shared) {
+        notes.push(format!("account {id}: {e}"));
+    }
+    Some((var.to_owned(), dir.display().to_string()))
 }
 
 fn context(
@@ -603,6 +634,7 @@ mod tests {
             setup: String::new(),
             extra_args: ArgList::default(),
             house_style: true,
+            account: None,
         }
     }
 
@@ -1285,6 +1317,79 @@ mod tests {
             std::fs::read_to_string(config.path().join(".claude.json")).unwrap(),
             "{ broken"
         );
+    }
+
+    fn with_account(agent: &str, account: &str) -> Profile {
+        Profile { account: Some(account.into()), ..profile(agent, Level::Edits) }
+    }
+
+    #[test]
+    fn an_account_points_claude_and_codex_at_its_own_folder_and_no_other_agent() {
+        let fx = Fixture::new();
+        let cases = [
+            ("claude", Some("CLAUDE_CONFIG_DIR"), "CODEX_HOME"),
+            ("codex", Some("CODEX_HOME"), "CLAUDE_CONFIG_DIR"),
+            ("gemini", None, "CLAUDE_CONFIG_DIR"),
+        ];
+        for (agent, var, other) in cases {
+            let prepared = fx.run(agent, &with_account(agent, "work"), true, "", None).unwrap();
+            let folder = fx.paths.account_dir("work");
+            if let Some(var) = var {
+                assert_eq!(env_of(&prepared, var), Some(folder.to_str().unwrap()), "{agent}");
+                assert!(folder.is_dir(), "{agent}: the folder is made");
+            }
+            assert_eq!(env_of(&prepared, other), None, "{agent}");
+        }
+        let plain = fx.run("claude", &profile("claude", Level::Edits), true, "", None).unwrap();
+        assert_eq!(env_of(&plain, "CLAUDE_CONFIG_DIR"), None);
+    }
+
+    #[test]
+    fn the_account_folder_reaches_the_agent_process() {
+        let fx = Fixture::new();
+        let prepared = fx.run("claude", &with_account("claude", "work"), true, "", None).unwrap();
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", "printf %s \"$CLAUDE_CONFIG_DIR\""])
+            .env_clear()
+            .envs(prepared.env.iter().map(|(k, v)| (k, v)))
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            fx.paths.account_dir("work").to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn an_account_shares_the_owners_skills_and_settings_but_not_the_sign_in() {
+        let fx = Fixture::new();
+        let own = fx.paths.claude_dir().to_path_buf();
+        std::fs::create_dir_all(own.join("skills")).unwrap();
+        std::fs::write(own.join("CLAUDE.md"), "rules").unwrap();
+        std::fs::write(own.join(".credentials.json"), "secret").unwrap();
+        fx.run("claude", &with_account("claude", "work"), true, "", None).unwrap();
+        let folder = fx.paths.account_dir("work");
+        assert_eq!(std::fs::read_to_string(folder.join("CLAUDE.md")).unwrap(), "rules");
+        assert!(folder.join("skills").is_dir());
+        assert!(!folder.join(".credentials.json").exists());
+    }
+
+    #[test]
+    fn a_worktree_on_an_account_is_trusted_in_that_accounts_folder() {
+        let fx = Fixture::new();
+        let config = tempfile::tempdir().unwrap();
+        let grant = grant_in(&fx, config.path());
+        let table = AgentTable::builtin();
+        let profile = with_account("claude", "work");
+        let mut input = resume_input(&fx, &table, "claude", &profile, None);
+        input.worktree_tab = true;
+        input.trust = Some(&grant);
+        assert_eq!(prepare(&input).unwrap().notes, Vec::<String>::new());
+        let text =
+            std::fs::read_to_string(fx.paths.account_dir("work").join(".claude.json")).unwrap();
+        let folder = fx.dir.canonicalize().unwrap();
+        assert!(is_trusted(TrustCli::Claude, &text, &folder.to_string_lossy()).unwrap());
+        assert!(!config.path().join(".claude.json").exists(), "the default folder is untouched");
     }
 
     const SESSION: &str = "0c2cbc96-1111-4222-8333-444455556666";

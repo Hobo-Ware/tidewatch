@@ -164,6 +164,7 @@ impl Tidewatch {
                 Err(message) => settings.profiles.error = Some(message),
             },
             Section::Trust
+            | Section::Accounts
             | Section::General
             | Section::Shortcuts
             | Section::HouseStyle
@@ -256,6 +257,7 @@ impl Tidewatch {
         };
         let checklist = self.checklist.of(self.workspace().dir()).cloned();
         let workflow = self.workflow_view();
+        let account_facts = self.account_facts(ui.ctx());
         let settings = self.settings.as_mut()?;
         let files = self.paths.as_ref().map_or_default(|p| Files {
             profiles: p.profiles_file().display().to_string(),
@@ -328,6 +330,7 @@ impl Tidewatch {
             general: &general,
             probes: &probes,
             dead_lines: self.house_style_scan.lines(),
+            accounts: &account_facts,
             read_login: crate::macos::login_item_status,
             esc_closes,
         };
@@ -434,6 +437,7 @@ impl Tidewatch {
                 self.set_workflow(&repo, workflow);
             }
             Some(settings_view::Action::OpenHouseStyle) => self.open_house_style(ctx),
+            Some(settings_view::Action::Account(change)) => self.apply_account_change(change, ctx),
             Some(settings_view::Action::ResetHouseStyle) => self.reset_house_style(ctx),
             Some(settings_view::Action::RemoveHouseStyleLine { number, text }) => {
                 self.remove_house_style_line(number, text, ctx);

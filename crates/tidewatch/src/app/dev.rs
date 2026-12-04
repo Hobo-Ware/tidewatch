@@ -23,6 +23,7 @@ impl Tidewatch {
             if let Some(settings) = &mut self.settings {
                 match dev.profile.as_deref() {
                     Some("trust") => settings.section = Section::Trust,
+                    Some("accounts") => settings.section = Section::Accounts,
                     Some("general") => settings.section = Section::General,
                     Some("shortcuts") => settings.section = Section::Shortcuts,
                     Some("house") => settings.section = Section::HouseStyle,

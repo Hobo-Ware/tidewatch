@@ -1775,6 +1775,7 @@ mod tests {
                 session_id: None,
                 remote: false,
                 dir: None,
+                account: None,
             });
             let (sender, receiver) = channel();
             let row = QuestionRow {

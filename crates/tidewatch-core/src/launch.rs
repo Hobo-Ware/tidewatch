@@ -651,6 +651,7 @@ mod tests {
             setup: String::new(),
             extra_args: crate::agents::ArgList::default(),
             house_style: true,
+            account: None,
         }
     }
 

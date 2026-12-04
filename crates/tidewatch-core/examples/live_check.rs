@@ -62,6 +62,7 @@ fn main() {
         setup: String::new(),
         extra_args: ArgList::default(),
         house_style: false,
+        account: None,
     };
     let mcp_file = home.path().join("mcp.json");
     let mcp_json = mcp_config_json(agent.wiring, &hook);

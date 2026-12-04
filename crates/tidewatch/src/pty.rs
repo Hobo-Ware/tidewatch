@@ -60,6 +60,30 @@ pub(crate) fn spawn_shell_noted(ctx: &egui::Context, dir: &Path, note: Option<&s
     PtyTerm::spawn(INITIAL_COLS, INITIAL_ROWS, repaint_handle(ctx), &spawn_opts(dir, Some(profile)))
 }
 
+/// The user's shell running the CLI's sign-in for `agent` with `env` set (see
+/// `accounts::sign_in_script`). `None` for a CLI with no sign-in command.
+pub(crate) fn spawn_sign_in(
+    ctx: &egui::Context,
+    dir: &Path,
+    agent: &str,
+    env: (String, String),
+) -> Option<PtyTerm> {
+    let shell = user_shell(std::env::var("SHELL").ok());
+    let script = tidewatch_core::accounts::sign_in_script(agent, &shell)?;
+    let profile = ShellProfile {
+        shell: Some(shell.clone()),
+        args: vec!["-c".to_owned(), script],
+        cwd: None,
+        env: BTreeMap::from([env]),
+    };
+    Some(PtyTerm::spawn(
+        INITIAL_COLS,
+        INITIAL_ROWS,
+        repaint_handle(ctx),
+        &spawn_opts(dir, Some(profile)),
+    ))
+}
+
 fn note_profile(shell: &str, note: &str) -> ShellProfile {
     ShellProfile {
         shell: Some(shell.to_owned()),

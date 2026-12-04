@@ -140,6 +140,7 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
                 resumed: false,
                 prepared,
                 meeseeks,
+                account: request.profile.account.clone(),
             })),
         }),
         Err(e) => Err(match worktree {

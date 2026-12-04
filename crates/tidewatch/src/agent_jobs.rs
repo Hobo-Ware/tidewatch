@@ -12,10 +12,25 @@ use crate::catalog::Availability;
 use crate::jobs::Jobs;
 
 pub(crate) enum Done {
-    Loaded { profiles: Profiles },
-    Reloaded { profiles: Profiles },
-    Probed { agent: String, availability: Availability },
-    Saved { result: Result<(), String>, profiles: Profiles },
+    Loaded {
+        profiles: Profiles,
+    },
+    Reloaded {
+        profiles: Profiles,
+    },
+    Probed {
+        agent: String,
+        availability: Availability,
+    },
+    Saved {
+        result: Result<(), String>,
+        profiles: Profiles,
+    },
+    /// The Accounts page saved: only the account table is new, profile drafts stay as they are.
+    AccountsSaved {
+        result: Result<(), String>,
+        profiles: Profiles,
+    },
 }
 
 pub(crate) fn load(jobs: &Jobs<Done>, ctx: &egui::Context, paths: TidewatchPaths, path: OsString) {
@@ -55,6 +70,19 @@ pub(crate) fn save(
     jobs.spawn(ctx, move || {
         let result = profiles.save(&paths.profiles_file()).map_err(|e| e.to_string());
         Done::Saved { result, profiles }
+    });
+}
+
+/// [`save`] for the Accounts page: the saved profiles with a changed account table.
+pub(crate) fn save_accounts(
+    jobs: &Jobs<Done>,
+    ctx: &egui::Context,
+    paths: TidewatchPaths,
+    profiles: Profiles,
+) {
+    jobs.spawn(ctx, move || {
+        let result = profiles.save(&paths.profiles_file()).map_err(|e| e.to_string());
+        Done::AccountsSaved { result, profiles }
     });
 }
 

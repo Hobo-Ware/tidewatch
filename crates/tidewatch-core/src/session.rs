@@ -98,7 +98,7 @@ pub enum SavedTab {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         branch: Option<String>,
     },
-    Agent(SavedAgentTab),
+    Agent(Box<SavedAgentTab>),
     /// A Meeseeks that poofed: a read-only summary tab with no process and no folder of its own.
     Poofed(Box<Poofed>),
 }
@@ -138,6 +138,10 @@ pub struct SavedAgentTab {
     /// finds them again. A worktree tab's state folder is named after the worktree instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_key: Option<String>,
+    /// The account the agent started with. Its sessions live in that account's folder, so a
+    /// resume uses it even when the profile has moved to another account since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl SavedTab {
@@ -270,7 +274,7 @@ mod tests {
     use super::*;
 
     fn agent_tab(branch: Option<&str>) -> SavedTab {
-        SavedTab::Agent(SavedAgentTab {
+        SavedTab::Agent(Box::new(SavedAgentTab {
             dir: PathBuf::from("/root/web-ab12cd/brave-otter"),
             branch: branch.map(str::to_owned),
             agent: "claude".into(),
@@ -284,7 +288,8 @@ mod tests {
             folder_repo: None,
             chosen_name: None,
             state_key: None,
-        })
+            account: None,
+        }))
     }
 
     fn linked_window(dir: &str, tab_dirs: &[&str]) -> SavedWindow {
@@ -404,7 +409,7 @@ mod tests {
                     branch: Some("agent/calm-comet".into()),
                 },
                 agent_tab(Some("agent/brave-otter")),
-                SavedTab::Agent(SavedAgentTab {
+                SavedTab::Agent(Box::new(SavedAgentTab {
                     dir: PathBuf::from("/work/web"),
                     branch: None,
                     agent: "codex".into(),
@@ -418,7 +423,8 @@ mod tests {
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
-                }),
+                    account: None,
+                })),
             ],
             parked: Vec::new(),
             main_splits: None,

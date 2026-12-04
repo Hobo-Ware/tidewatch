@@ -47,6 +47,9 @@ pub(crate) struct Launched {
     /// from a sibling checkout stays there while its group is the main repo.
     #[serde(default)]
     pub(crate) dir: Option<PathBuf>,
+    /// The account the agent signed in with, see `tidewatch_core::accounts`.
+    #[serde(default)]
+    pub(crate) account: Option<String>,
 }
 
 /// Whether an agent tab still waits for its first message, which is typed in the tab, not in the
@@ -144,6 +147,7 @@ pub(crate) struct Started {
     pub(crate) resumed: bool,
     pub(crate) prepared: Prepared,
     pub(crate) meeseeks: Option<Meeseeks>,
+    pub(crate) account: Option<String>,
 }
 
 impl Started {
@@ -154,6 +158,7 @@ impl Started {
             session_id: self.session_id.clone(),
             remote: self.prepared.remote.is_some(),
             dir: Some(dir.to_path_buf()),
+            account: self.account.clone(),
         }
     }
 }
@@ -420,6 +425,7 @@ mod tests {
                 remote: None,
             },
             meeseeks: None,
+            account: None,
         })
     }
 

@@ -5,6 +5,7 @@ use tidewatch_core::profiles::Profiles;
 
 use tidewatch_core::prefs::WindowPrefs;
 
+use crate::accounts_view;
 use crate::font_view;
 use crate::login_item;
 use crate::profile_editor;
@@ -16,6 +17,7 @@ use crate::window_settings;
 pub(crate) enum Section {
     General,
     Profiles,
+    Accounts,
     Trust,
     Shortcuts,
     HouseStyle,
@@ -30,6 +32,7 @@ pub(crate) struct Settings {
     pub(crate) login: login_item::Row,
     pub(crate) setup: setup_editor::Editor,
     pub(crate) sync: sync_view::Editor,
+    pub(crate) account_form: accounts_view::Form,
 }
 
 impl Settings {
@@ -47,13 +50,15 @@ impl Settings {
             login: login_item::Row::default(),
             setup: setup_editor::Editor::default(),
             sync: sync_view::Editor::default(),
+            account_form: accounts_view::Form::default(),
         }
     }
 
-    pub(crate) fn sections(&self) -> [(Section, &'static str, bool); 6] {
+    pub(crate) fn sections(&self) -> [(Section, &'static str, bool); 7] {
         [
             (Section::General, "General", false),
             (Section::Profiles, "Agents and profiles", self.profiles.dirty),
+            (Section::Accounts, "Accounts", false),
             (Section::Trust, "Folder trust", false),
             (Section::Shortcuts, "Shortcuts", false),
             (Section::HouseStyle, "House style", false),
@@ -132,6 +137,7 @@ mod tests {
             [
                 (Section::General, "General", false),
                 (Section::Profiles, "Agents and profiles", false),
+                (Section::Accounts, "Accounts", false),
                 (Section::Trust, "Folder trust", false),
                 (Section::Shortcuts, "Shortcuts", false),
                 (Section::HouseStyle, "House style", false),
@@ -145,9 +151,9 @@ mod tests {
     fn an_item_is_marked_only_while_its_own_page_has_unsaved_edits() {
         let mut settings = settings();
         let marks: Vec<bool> = settings.sections().iter().map(|item| item.2).collect();
-        assert_eq!(marks, [false; 6]);
+        assert_eq!(marks, [false; 7]);
         settings.profiles.touched();
         let marks: Vec<bool> = settings.sections().iter().map(|item| item.2).collect();
-        assert_eq!(marks, [false, true, false, false, false, false]);
+        assert_eq!(marks, [false, true, false, false, false, false, false]);
     }
 }

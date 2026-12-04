@@ -52,7 +52,7 @@ fn profiles() -> Profiles {
 }
 
 fn agent_tab(worktree: &Worktree, level: Level) -> SavedTab {
-    SavedTab::Agent(SavedAgentTab {
+    SavedTab::Agent(Box::new(SavedAgentTab {
         dir: worktree.path.clone(),
         branch: Some(worktree.branch.clone()),
         agent: "claude".into(),
@@ -66,7 +66,8 @@ fn agent_tab(worktree: &Worktree, level: Level) -> SavedTab {
         folder_repo: None,
         chosen_name: None,
         state_key: None,
-    })
+        account: None,
+    }))
 }
 
 fn shell_tab(worktree: &Worktree) -> SavedTab {

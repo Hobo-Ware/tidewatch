@@ -154,7 +154,7 @@ impl Fixture {
 }
 
 fn agent(worktree: &Worktree, session: &str, level: Level) -> SavedTab {
-    SavedTab::Agent(SavedAgentTab {
+    SavedTab::Agent(Box::new(SavedAgentTab {
         dir: worktree.path.clone(),
         branch: Some(worktree.branch.clone()),
         agent: "claude".into(),
@@ -168,7 +168,8 @@ fn agent(worktree: &Worktree, session: &str, level: Level) -> SavedTab {
         folder_repo: None,
         chosen_name: None,
         state_key: None,
-    })
+        account: None,
+    }))
 }
 
 fn shell(worktree: &Worktree) -> SavedTab {
@@ -679,7 +680,7 @@ fn a_repo_added_later_makes_the_window_unsettled_until_its_tabs_are_back() {
 
 fn crashed_agent(worktree: &Worktree, session: &str, level: Level, crashed: bool) -> SavedTab {
     let SavedTab::Agent(tab) = agent(worktree, session, level) else { unreachable!() };
-    SavedTab::Agent(SavedAgentTab { crashed, ..tab })
+    SavedTab::Agent(Box::new(SavedAgentTab { crashed, ..*tab }))
 }
 
 struct ReopenedPane {
@@ -842,7 +843,7 @@ fn a_folder_tab_reopens_in_its_saved_state_folder_and_an_older_save_in_the_one_i
     let wt =
         Worktree { repo: PathBuf::from("/w"), path: PathBuf::from("/w"), branch: String::new() };
     let SavedTab::Agent(older) = agent(&wt, "s", Level::Edits) else { unreachable!() };
-    let kept = SavedAgentTab { state_key: Some("tab-1a2b3c4d".into()), ..older.clone() };
+    let kept = SavedAgentTab { state_key: Some("tab-1a2b3c4d".into()), ..(*older).clone() };
     assert_eq!(state_key_of(&kept, 4), "tab-1a2b3c4d");
     assert_eq!(state_key_of(&older, 4), "tab-4");
 }

@@ -1,5 +1,6 @@
 //! Core logic for Tidewatch: worktree layout, profiles and agent status. No UI.
 
+pub mod accounts;
 pub mod agents;
 pub mod amphetamine;
 pub mod amphetamine_helper;

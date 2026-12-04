@@ -2,10 +2,11 @@
 //! fields, validation and the profiles to save. No drawing; `settings_view` draws it.
 //!
 //! Saving rewrites the whole file, so comments in it are not kept. The `[agent.<id>]` tables are
-//! carried over untouched.
+//! carried over untouched, and so are the `[account.<id>]` tables, which the Accounts page saves.
 
 use std::collections::BTreeMap;
 
+use tidewatch_core::accounts::{self, Account};
 use tidewatch_core::agents::{ArgList, Level};
 use tidewatch_core::profiles::{Profile, Profiles, default_effort};
 
@@ -20,6 +21,8 @@ pub(crate) struct Draft {
     pub(crate) setup: String,
     pub(crate) extra_args: String,
     pub(crate) house_style: bool,
+    /// The account id, empty for the CLI's own folder.
+    pub(crate) account: String,
 }
 
 impl Draft {
@@ -34,6 +37,7 @@ impl Draft {
             setup: profile.setup.clone(),
             extra_args: shell_words::join(profile.extra_args.iter()),
             house_style: profile.house_style,
+            account: profile.account.clone().unwrap_or_default(),
         }
     }
 
@@ -61,6 +65,7 @@ impl Draft {
             setup: self.setup.trim().to_owned(),
             extra_args: ArgList(extra),
             house_style: self.house_style,
+            account: optional(&self.account),
         })
     }
 }
@@ -157,6 +162,7 @@ impl Editor {
             setup: String::new(),
             extra_args: String::new(),
             house_style: true,
+            account: String::new(),
         });
         self.selected = self.drafts.len() - 1;
         self.touched();
@@ -191,7 +197,7 @@ impl Editor {
             }
             profile.insert(draft.id.clone(), draft.to_profile()?);
         }
-        Ok(Profiles { profile, agent: self.base.agent.clone() })
+        Ok(Profiles { profile, agent: self.base.agent.clone(), account: self.base.account.clone() })
     }
 
     /// Saved: the written profiles become the baseline.
@@ -200,6 +206,43 @@ impl Editor {
         self.saving = false;
         self.dirty = false;
         self.error = None;
+    }
+
+    /// The Accounts page saved `profiles`: its account table and the profiles that lost a removed
+    /// account become the baseline, and unsaved edits to other profiles stay unsaved.
+    pub(crate) fn accounts_saved(&mut self, profiles: Profiles) {
+        self.base = profiles;
+    }
+
+    pub(crate) fn accounts(&self) -> &BTreeMap<String, Account> {
+        &self.base.account
+    }
+
+    /// The saved profiles with a new account named `name` for `agent`, and its id.
+    pub(crate) fn with_account(&self, name: &str, agent: &str) -> (Profiles, String) {
+        let mut profiles = self.base.clone();
+        let id = accounts::new_id(name, |id| profiles.account.contains_key(id));
+        let account = Account { name: name.trim().to_owned(), agent: agent.to_owned() };
+        profiles.account.insert(id.clone(), account);
+        (profiles, id)
+    }
+
+    /// The saved profiles without account `id`; a profile that used it goes back to the CLI's own
+    /// folder, in the drafts too.
+    pub(crate) fn without_account(&mut self, id: &str) -> Profiles {
+        let mut profiles = self.base.clone();
+        profiles.account.remove(id);
+        for profile in profiles.profile.values_mut() {
+            if profile.account.as_deref() == Some(id) {
+                profile.account = None;
+            }
+        }
+        for draft in &mut self.drafts {
+            if draft.account == id {
+                draft.account.clear();
+            }
+        }
+        profiles
     }
 
     pub(crate) fn revert(&mut self) {
@@ -235,6 +278,41 @@ mod tests {
         let ids: Vec<&str> = editor.drafts.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["builder", "reviewer"]);
         assert_eq!(editor.build().unwrap(), profiles);
+    }
+
+    #[test]
+    fn an_account_added_saves_with_the_profiles_and_a_profile_keeps_its_pick() {
+        let mut editor = editor();
+        let (profiles, id) = editor.with_account("Work", "claude");
+        assert_eq!(id, "work");
+        assert_eq!(
+            profiles.account["work"],
+            Account { name: "Work".into(), agent: "claude".into() }
+        );
+        editor.accounts_saved(profiles);
+        assert!(!editor.dirty);
+        editor.drafts[0].account = "work".into();
+        let built = editor.build().unwrap();
+        assert_eq!(built.profile["builder"].account.as_deref(), Some("work"));
+        assert!(built.account.contains_key("work"), "saving profiles keeps the account table");
+        assert_eq!(editor.with_account("Work", "claude").1, "work-2");
+    }
+
+    #[test]
+    fn removing_an_account_moves_its_profiles_back_to_the_own_sign_in_and_keeps_other_edits() {
+        let mut editor = editor();
+        let (mut profiles, _) = editor.with_account("Work", "claude");
+        profiles.profile.get_mut("builder").unwrap().account = Some("work".into());
+        editor = Editor::new(&profiles, agents());
+        editor.drafts[1].name = "Edited".into();
+        editor.touched();
+        let without = editor.without_account("work");
+        assert!(without.account.is_empty());
+        assert_eq!(without.profile["builder"].account, None);
+        assert_eq!(editor.drafts[0].account, "");
+        editor.accounts_saved(without);
+        assert!(editor.dirty, "the renamed profile is still unsaved");
+        assert_eq!(editor.build().unwrap().profile["reviewer"].name, "Edited");
     }
 
     #[test]

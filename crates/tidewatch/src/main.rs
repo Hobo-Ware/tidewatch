@@ -2,6 +2,8 @@
 //! The `eframe::App` loop lives in `app.rs`; tabs, layout math and the repo probe are pure
 //! modules with unit tests. A folder that is not a git repo opens in the "Other" group.
 
+mod accounts_glue;
+mod accounts_view;
 mod agenda;
 mod agent_avatar;
 mod agent_events;

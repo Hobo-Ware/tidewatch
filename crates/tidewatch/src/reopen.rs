@@ -40,7 +40,7 @@ pub(crate) fn saved_window(
     let session = target.session_id.filter(|id| !id.is_empty()).ok_or(Why::NoSession)?;
     let id = target.profile_id.filter(|id| !id.is_empty()).ok_or(Why::NoProfile)?;
     let profile = profiles.profile.get(id).ok_or(Why::NoProfile)?;
-    let tab = SavedTab::Agent(SavedAgentTab {
+    let tab = SavedTab::Agent(Box::new(SavedAgentTab {
         dir: paths.worktree_dir(target.repo, target.tab),
         branch: Some(format!("{BRANCH_PREFIX}{}", target.tab)),
         agent: profile.agent.clone(),
@@ -54,7 +54,8 @@ pub(crate) fn saved_window(
         folder_repo: None,
         chosen_name: None,
         state_key: None,
-    });
+        account: None,
+    }));
     Ok(SavedWindow {
         dir: target.repo.to_path_buf(),
         other: false,

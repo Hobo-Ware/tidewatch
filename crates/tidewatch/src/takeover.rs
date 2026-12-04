@@ -552,6 +552,7 @@ pub(crate) fn resolve_profile(
         setup: String::new(),
         extra_args: ArgList(session.flags.extra.clone()),
         house_style,
+        account: None,
     };
     (id, profile)
 }
@@ -638,7 +639,7 @@ pub(crate) fn window_plan(
     let session_id = session.session_id.clone().unwrap_or_else(|| "latest".to_owned());
     let dir = worktree.as_ref().map_or_else(|| session.cwd.clone(), |made| made.path.clone());
     let how = decide(ResumeAgents::Auto, Ended::Clean).ok()?;
-    let saved = SavedTab::Agent(SavedAgentTab {
+    let saved = SavedTab::Agent(Box::new(SavedAgentTab {
         dir: dir.clone(),
         branch: worktree.as_ref().map(|made| made.branch.clone()),
         agent: agent.id.clone(),
@@ -652,7 +653,8 @@ pub(crate) fn window_plan(
         folder_repo: None,
         chosen_name: None,
         state_key: None,
-    });
+        account: None,
+    }));
     let action = TabAction::ResumeAgent {
         agent: agent.id.clone(),
         profile: Box::new(profile),

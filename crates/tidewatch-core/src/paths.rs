@@ -159,6 +159,18 @@ impl TidewatchPaths {
         &self.root
     }
 
+    /// Codex's own folder, beside `.tidewatch` in the home folder.
+    #[must_use]
+    pub fn codex_dir(&self) -> PathBuf {
+        self.root.parent().map_or_else(|| PathBuf::from(".codex"), |home| home.join(".codex"))
+    }
+
+    /// The config folder of the account `id`, which the CLI keeps its sign-in and sessions in.
+    #[must_use]
+    pub fn account_dir(&self, id: &str) -> PathBuf {
+        self.root.join("accounts").join(id)
+    }
+
     /// Settings live apart from the worktrees so no CLI walking up from a worktree finds them.
     #[must_use]
     pub fn config_dir(&self) -> &Path {

@@ -118,7 +118,7 @@ impl Closed {
     /// The one-tab saved window the restore path plans to bring the tab back.
     #[must_use]
     pub fn saved_window(&self) -> SavedWindow {
-        let tab = SavedTab::Agent(SavedAgentTab {
+        let tab = SavedTab::Agent(Box::new(SavedAgentTab {
             dir: self.path.clone(),
             branch: Some(self.branch.clone()),
             agent: self.agent.clone(),
@@ -132,7 +132,8 @@ impl Closed {
             folder_repo: None,
             chosen_name: self.chosen_name.clone(),
             state_key: None,
-        });
+            account: None,
+        }));
         SavedWindow {
             dir: self.repo.clone(),
             other: false,

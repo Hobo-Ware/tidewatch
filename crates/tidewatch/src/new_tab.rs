@@ -222,6 +222,9 @@ pub(crate) struct NewTab {
     pub(crate) scroll_to_selected: bool,
     pub(crate) error: Option<String>,
     level_note: Option<String>,
+    /// The account picked for this tab and the profile it was picked on; another profile follows
+    /// its own account again.
+    account: Option<(String, String)>,
 }
 
 impl NewTab {
@@ -259,6 +262,7 @@ impl NewTab {
             scroll_to_selected: true,
             error: None,
             level_note: None,
+            account: None,
         }
     }
 
@@ -475,6 +479,39 @@ impl NewTab {
 
     pub(crate) fn selected_id(&self, catalog: &Catalog) -> Option<String> {
         self.visible(catalog).into_iter().nth(self.selected())
+    }
+
+    /// `(id, name)` of each account the selected profile's agent can run on, its own sign-in
+    /// first with an empty id. Empty when it has no account to pick.
+    pub(crate) fn account_choices(&self, catalog: &Catalog) -> Vec<(String, String)> {
+        let Some((profile, _)) = self.selected_entry(catalog) else { return Vec::new() };
+        let Some(profiles) = catalog.profiles() else { return Vec::new() };
+        let named: Vec<(String, String)> = profiles
+            .account
+            .iter()
+            .filter(|(_, account)| account.agent == profile.agent)
+            .map(|(id, account)| (id.clone(), account.name.clone()))
+            .collect();
+        if named.is_empty() {
+            return Vec::new();
+        }
+        std::iter::once((String::new(), "Own sign-in".to_owned())).chain(named).collect()
+    }
+
+    /// The account the tab starts on: the one picked here for this profile, else the profile's.
+    pub(crate) fn account(&self, catalog: &Catalog) -> String {
+        let id = self.selected_id(catalog);
+        match &self.account {
+            Some((profile, account)) if Some(profile) == id.as_ref() => account.clone(),
+            _ => self
+                .selected_entry(catalog)
+                .and_then(|(p, _)| p.account.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn set_account(&mut self, account: String, catalog: &Catalog) {
+        self.account = self.selected_id(catalog).map(|profile| (profile, account));
     }
 
     pub(crate) fn selected_entry<'a>(
@@ -748,7 +785,11 @@ impl NewTab {
         }
         Ok(Request::Agent(Box::new(AgentRequest {
             profile_id: id,
-            profile: Profile { level: self.level, ..profile.clone() },
+            profile: Profile {
+                level: self.level,
+                account: Some(self.account(catalog)).filter(|account| !account.is_empty()),
+                ..profile.clone()
+            },
             agent: agent.clone(),
             task: tokens::sendable(self.message.trim()),
             placement: self.placement(facts),

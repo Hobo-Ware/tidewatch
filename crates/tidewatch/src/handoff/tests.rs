@@ -50,6 +50,7 @@ fn launched(session: &str) -> Launched {
         session_id: Some(session.into()),
         remote: false,
         dir: None,
+        account: None,
     }
 }
 

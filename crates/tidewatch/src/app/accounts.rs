@@ -1,0 +1,75 @@
+//! The window's side of accounts: the Accounts page's facts, its changes saved into
+//! `profiles.toml`, and the Sign in tab that runs the CLI's login with the account's folder.
+
+use std::collections::HashMap;
+
+use tidewatch_core::accounts;
+use tidewatch_core::save_mode::Which;
+
+use super::{Tidewatch, wall_ms};
+use crate::accounts_view::{Change, Fact};
+use crate::agent_jobs;
+use crate::pane::Pane;
+use crate::settings::Section;
+
+impl Tidewatch {
+    /// What the Accounts page shows, looked up again every 5 s while it is open.
+    pub(super) fn account_facts(&mut self, ctx: &egui::Context) -> HashMap<String, Fact> {
+        let (Some(settings), Some(paths)) = (&self.settings, &self.paths) else {
+            return HashMap::new();
+        };
+        let accounts = settings.profiles.accounts().clone();
+        let now_ms = wall_ms() as i64;
+        if settings.section == Section::Accounts {
+            self.accounts.look(&accounts, paths, now_ms, ctx);
+        }
+        let five_hour: HashMap<String, u8> = self
+            .budget
+            .by_account()
+            .into_iter()
+            .filter_map(|(id, limits)| {
+                let (_, window) = limits
+                    .current(now_ms)
+                    .into_iter()
+                    .find(|(which, _)| *which == Which::FiveHour)?;
+                Some((id, window.used_pct.floor().clamp(0.0, 100.0) as u8))
+            })
+            .collect();
+        self.accounts.facts(&accounts, paths, &five_hour)
+    }
+
+    pub(super) fn apply_account_change(&mut self, change: Change, ctx: &egui::Context) {
+        let (Some(settings), Some(paths)) = (&mut self.settings, &self.paths) else { return };
+        let profiles = match change {
+            Change::Add { name, agent } => settings.profiles.with_account(&name, &agent).0,
+            Change::Remove(id) => settings.profiles.without_account(&id),
+            Change::SignIn(id) => {
+                self.open_sign_in(&id, ctx);
+                return;
+            }
+        };
+        agent_jobs::save_accounts(&self.agent_jobs, ctx, paths.clone(), profiles);
+        self.accounts.look_soon();
+    }
+
+    /// A tab in the account's folder running the CLI's login with the folder set, then a shell.
+    fn open_sign_in(&mut self, id: &str, ctx: &egui::Context) {
+        let (Some(settings), Some(paths)) = (&self.settings, &self.paths) else { return };
+        let Some(account) = settings.profiles.accounts().get(id).cloned() else { return };
+        let Some(var) = accounts::config_var(&account.agent) else { return };
+        let dir = paths.account_dir(id);
+        let shared = match account.agent.as_str() {
+            "codex" => paths.codex_dir(),
+            _ => paths.claude_dir().to_path_buf(),
+        };
+        if let Err(e) = accounts::prepare_dir(&dir, &account.agent, &shared) {
+            self.show_toast(format!("Could not make the folder of {}: {e}", account.name), ctx);
+            return;
+        }
+        let env = (var.to_owned(), dir.display().to_string());
+        let Some(term) = crate::pty::spawn_sign_in(ctx, &dir, &account.agent, env) else { return };
+        self.tabs.push(format!("Sign in: {}", account.name), Pane::shell(term));
+        self.settings = None;
+        self.accounts.look_soon();
+    }
+}

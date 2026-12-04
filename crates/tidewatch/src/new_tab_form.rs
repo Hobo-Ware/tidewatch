@@ -534,6 +534,9 @@ fn pane(
                 placed.permission = control;
                 placed.level_note = note;
                 ui.add_space(SECTION_GAP);
+                if account(ui, state, catalog) {
+                    ui.add_space(SECTION_GAP);
+                }
             }
             if yolo_line {
                 placed.yolo_line = Some(muted_line(ui, new_tab_meeseeks::YOLO_LINE, width));
@@ -624,6 +627,25 @@ fn message(
     let (hint_rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
     ui.painter().galley(hint_rect.min, galley, brand::faint());
     rect
+}
+
+/// The Account row, shown only when the profile's agent has an account to pick. Whether it drew.
+fn account(ui: &mut Ui, state: &mut NewTab, catalog: &Catalog) -> bool {
+    let choices = state.account_choices(catalog);
+    if choices.is_empty() {
+        return false;
+    }
+    field_label(ui, "Account");
+    ui.add_space(CAPTION_GAP);
+    let labels: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
+    let current = state.account(catalog);
+    let active = choices.iter().position(|(id, _)| *id == current).unwrap_or(0);
+    let picked =
+        segmented::inline_or_chips(ui, Id::new("new_tab_account"), &labels, &[], &[], active);
+    if let Some(index) = picked {
+        state.set_account(choices[index].0.clone(), catalog);
+    }
+    true
 }
 
 fn permission(
