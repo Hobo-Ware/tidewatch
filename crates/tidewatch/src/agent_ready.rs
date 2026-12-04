@@ -86,7 +86,7 @@ pub(crate) fn empty_state(ui: &Ui, area: Rect, ready: Ready) {
 }
 
 pub(crate) fn height(ui: &Ui, text: &str, column: Rect) -> f32 {
-    composer::height(ui, text, column)
+    composer::height(ui, composer_id(), text, column)
 }
 
 pub(crate) fn plain_enter(event: &egui::Event) -> bool {

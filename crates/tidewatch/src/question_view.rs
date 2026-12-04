@@ -378,7 +378,12 @@ fn draw_single(ui: &mut Ui, live: &mut Live, id: Id, cap: f32) -> Drawn {
                 let on = live.card.other_is_on();
                 let inner_w = width - 2.0 * ROW_PAD_X;
                 let box_h = if on {
-                    composer::answer_box_height(ui, live.card.typed_mut(), (inner_w, cap))
+                    composer::answer_box_height(
+                        ui,
+                        id.with("other"),
+                        live.card.typed_mut(),
+                        (inner_w, cap),
+                    )
                 } else {
                     0.0
                 };

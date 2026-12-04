@@ -142,27 +142,32 @@ fn measure(
     Measure { fit, send_w, stop_w }
 }
 
-/// The height a box takes in `column`, with the gap above and below it.
-pub(crate) fn height(ui: &Ui, text: &str, column: Rect) -> f32 {
-    height_with_stop(ui, text, column, false)
+/// The height a box with id `id` takes in `column`, with the gap above and below it. While the
+/// box has focus it is the height of the layout the box draws, with the marks of the cursor's
+/// lines showing.
+pub(crate) fn height(ui: &Ui, id: Id, text: &str, column: Rect) -> f32 {
+    height_with_stop(ui, id, text, column, false)
 }
 
 /// [`height`] for a box that also holds a Stop button, which narrows its text.
-pub(crate) fn height_with_stop(ui: &Ui, text: &str, column: Rect, stop: bool) -> f32 {
+pub(crate) fn height_with_stop(ui: &Ui, id: Id, text: &str, column: Rect, stop: bool) -> f32 {
     let cap = (column.height() * SHARE).max(BOX_H);
-    measure(ui, text, column.width() - 2.0 * INSET, (cap, Mode::Reply, stop), &None).fit.box_h
+    let lit = lit_lines(ui, id, text);
+    measure(ui, text, column.width() - 2.0 * INSET, (cap, Mode::Reply, stop), &lit).fit.box_h
         + 2.0 * GAP_Y
 }
 
 /// The height of a [`Mode::Answer`] box `width` wide that grows to `cap` and then scrolls, for a
 /// card that holds the box inside its own row.
-pub(crate) fn answer_box_height(ui: &Ui, text: &str, (width, cap): (f32, f32)) -> f32 {
-    measure(ui, text, width, (cap.max(BOX_H), Mode::Answer, false), &None).fit.box_h
+pub(crate) fn answer_box_height(ui: &Ui, id: Id, text: &str, (width, cap): (f32, f32)) -> f32 {
+    let lit = lit_lines(ui, id, text);
+    measure(ui, text, width, (cap.max(BOX_H), Mode::Answer, false), &lit).fit.box_h
 }
 
 /// The height a field takes in a column `width` wide when it is asked for `height`.
-pub(crate) fn field_height(ui: &Ui, text: &str, (width, height): (f32, f32)) -> f32 {
-    measure(ui, text, width, (height, Mode::Field { height }, false), &None).fit.box_h
+pub(crate) fn field_height(ui: &Ui, id: Id, text: &str, (width, height): (f32, f32)) -> f32 {
+    let lit = lit_lines(ui, id, text);
+    measure(ui, text, width, (height, Mode::Field { height }, false), &lit).fit.box_h
 }
 
 pub(crate) struct Draft<'a> {
@@ -200,6 +205,10 @@ pub(crate) struct Spec<'a> {
 fn collapsed_cursor(ui: &Ui, id: Id) -> Option<usize> {
     let range = TextEdit::load_state(ui.ctx(), id)?.cursor.char_range()?;
     (range.primary == range.secondary).then_some(range.primary.index.0)
+}
+
+fn lit_lines(ui: &Ui, id: Id, text: &str) -> Shown {
+    if ui.memory(|memory| memory.has_focus(id)) { cursor_lines(ui, id, text) } else { None }
 }
 
 fn cursor_lines(ui: &Ui, id: Id, text: &str) -> Shown {
@@ -956,7 +965,7 @@ mod tests {
             let (mut outcome, mut input) = (Outcome::default(), Rect::NOTHING);
             let out = self.ctx.run_ui(raw, |ui| {
                 let column = Rect::from_min_size(pos2(0.0, 0.0), vec2(COLUMN_W, COLUMN_H));
-                let h = height(ui, &self.text, column);
+                let h = height(ui, Id::new("reply-box"), &self.text, column);
                 input = Rect::from_min_max(pos2(0.0, COLUMN_H - h), column.max);
                 let room = input.shrink2(vec2(INSET, GAP_Y));
                 let mut child = ui.new_child(UiBuilder::new().max_rect(room));
@@ -1871,6 +1880,45 @@ mod tests {
     }
 
     #[test]
+    fn the_box_grows_to_hold_the_raw_marks_of_the_cursor_line_and_every_row_stays_inside() {
+        let url = "a".repeat(200);
+        let cases = [format!("[x]({url})"), format!("![x]({url})"), format!("**[x]({url})**")];
+        for text in cases {
+            let mut rig = Rig::new();
+            let seen = rig.type_text(&text);
+            let rows = seen.text_rows(&text);
+            assert!(rows.len() > 1, "the raw marks wrap the line: {text:?}");
+            let last = rows.last().unwrap();
+            assert!(last.bottom() <= seen.box_rect.bottom(), "{last:?} in {:?}", seen.box_rect);
+            assert!(seen.box_rect.height() > BOX_H, "{text:?}");
+            let asked = {
+                let mut got = 0.0;
+                let column = Rect::from_min_size(pos2(0.0, 0.0), vec2(COLUMN_W, COLUMN_H));
+                let _ = rig.ctx.run_ui(RawInput::default(), |ui| {
+                    got = height(ui, Id::new("reply-box"), &text, column);
+                });
+                got
+            };
+            assert_eq!(asked - 2.0 * GAP_Y, seen.box_rect.height(), "the column makes room for it");
+        }
+    }
+
+    #[test]
+    fn a_box_without_focus_keeps_the_hidden_marks_height() {
+        let text = format!("[x]({})", "a".repeat(200));
+        let mut rig = Rig::new();
+        rig.type_text(&text);
+        rig.ctx.memory_mut(|memory| memory.surrender_focus(Id::new("reply-box")));
+        rig.focus = false;
+        let column = Rect::from_min_size(pos2(0.0, 0.0), vec2(COLUMN_W, COLUMN_H));
+        let mut got = 0.0;
+        let _ = rig.ctx.run_ui(RawInput::default(), |ui| {
+            got = height(ui, Id::new("reply-box"), &text, column);
+        });
+        assert_eq!(got, BOX_H + 2.0 * GAP_Y);
+    }
+
+    #[test]
     fn a_field_is_as_tall_as_it_is_asked_and_has_no_send() {
         let mut rig = field(160.0);
         let empty = rig.frame(vec![]);
@@ -1890,7 +1938,8 @@ mod tests {
             let mut got = 0.0;
             let text = rig.text.clone();
             let _ = rig.ctx.run_ui(RawInput::default(), |ui| {
-                got = field_height(ui, &text, (COLUMN_W - 2.0 * INSET, 100.0));
+                got =
+                    field_height(ui, Id::new("reply-box"), &text, (COLUMN_W - 2.0 * INSET, 100.0));
             });
             got
         };
