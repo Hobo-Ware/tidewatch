@@ -180,6 +180,7 @@ impl Tidewatch {
             .map(|(id, _)| *id)
             .filter(|id| self.job_live.board(*id).is_some_and(JobBoard::has_running))
             .collect();
+        self.job_live.skip_sleep(now_ms);
         let wake = self.job_live.tick(&facts, &agents, ctx, now_ms);
         let ended =
             running.iter().any(|id| !self.job_live.board(*id).is_some_and(JobBoard::has_running));

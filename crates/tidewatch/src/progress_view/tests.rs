@@ -106,6 +106,7 @@ impl Panel {
                 open: &[],
                 stale,
                 jobs,
+                lead_job: None,
                 now_ms: 240_000,
                 time: 1.0,
                 animate: false,
@@ -660,8 +661,8 @@ fn backfill_job() -> Card {
         name: "recap-people-backfill".to_owned(),
         right: Some("4%".to_owned()),
         fraction: 0.04,
-        detail: "people \u{b7} 2,246 of 58,650 rows \u{b7} about 9h 46m left".to_owned(),
-        stats: String::new(),
+        detail: "people \u{b7} 2,246 of 58,650 rows".to_owned(),
+        stats: "12/min \u{b7} 9h 46m left \u{b7} 30m 00s elapsed".to_owned(),
     })
 }
 
@@ -712,7 +713,7 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     for text in ["NEEDS YOU", "Let it all run now", "Something else"] {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
-    assert!(panel.drawn("4% \u{b7} about 9h 46m left"), "{:?}", panel.texts);
+    assert!(panel.drawn("4% \u{b7} 9h 46m left"), "{:?}", panel.texts);
     let jobs = panel.texts.iter().filter(|(text, _)| text == "recap-people-backfill").count();
     assert_eq!(jobs, 2, "once as the lead job's bar, once as what the report waits for");
     for stage in ["Build", "Ship", "Backfill", "Verify"] {
@@ -777,7 +778,7 @@ fn a_wait_shows_what_it_waits_for_on_its_own_line_with_or_without_a_running_job(
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
     assert!(panel.drawn("PR #2340") && panel.drawn("Waiting for"), "{:?}", panel.texts);
-    assert!(panel.drawn("4% \u{b7} about 9h 46m left"), "the running job does not hide it");
+    assert!(panel.drawn("4% \u{b7} 9h 46m left"), "the running job does not hide it");
     panel.jobs.clear();
     panel.frame(Vec::new());
     assert!(panel.drawn("PR #2340") && panel.drawn("Waiting"));
@@ -1342,6 +1343,7 @@ fn the_jobs_the_links_and_the_last_turn_each_carry_their_own_age() {
             id: 9,
             name: "deploy".to_owned(),
             elapsed: "3m".to_owned(),
+            no_total: false,
         }),
     ];
     panel.links = Some(five_links());
@@ -1477,6 +1479,7 @@ fn nothing_overlaps_or_runs_off_a_panel_from_200_to_360_wide_with_every_block_on
                 id: 9,
                 name: "deploy-the-staging-environment".to_owned(),
                 elapsed: "3m".to_owned(),
+                no_total: false,
             }),
         ];
         panel.links = Some(with_archive());
@@ -1507,13 +1510,13 @@ fn a_label_and_its_value_stack_below_360_and_sit_side_by_side_from_360_up() {
     panel.jobs = vec![backfill_job()];
     panel.frame(Vec::new());
     let name = rect_of(&panel, "recap-people-backfill");
-    let right = rect_of(&panel, "4% \u{b7} about 9h 46m left");
+    let right = rect_of(&panel, "4% \u{b7} 9h 46m left");
     assert!(right.top() >= name.bottom() - 0.5, "{name:?} {right:?}");
     let mut wide = Panel::new(SCHEDULED, 520.0);
     wide.jobs = vec![backfill_job()];
     wide.frame(Vec::new());
     let name = rect_of(&wide, "recap-people-backfill");
-    let right = rect_of(&wide, "4% \u{b7} about 9h 46m left");
+    let right = rect_of(&wide, "4% \u{b7} 9h 46m left");
     assert!((right.center().y - name.center().y).abs() < 2.0);
 }
 

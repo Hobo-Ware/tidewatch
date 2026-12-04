@@ -141,7 +141,7 @@ fn no_total_means_one_quiet_line_never_a_card_with_a_number() {
 }
 
 #[test]
-fn a_zero_is_never_the_headline_and_an_eta_waits_for_a_rate() {
+fn a_zero_is_never_the_headline_and_an_eta_waits_for_three_readings_over_ten_seconds() {
     let mut board = JobBoard::default();
     running(&mut board, "orders", 58_650.0, &[(0, 0.0)]);
     let cards = cards(&board, NOON, Agent::Working, &TimeZone::UTC);
@@ -155,7 +155,11 @@ fn a_zero_is_never_the_headline_and_an_eta_waits_for_a_rate() {
     let [Card::Bar(card)] = cards.as_slice() else { panic!("{cards:?}") };
     assert_eq!(card.right.as_deref(), Some("0.1%"));
     assert_eq!(card.detail, "100 of 58,650");
-    assert_eq!(card.stats, "100/min \u{b7} 9h 45m left \u{b7} 1m 00s elapsed");
+    assert_eq!(card.stats, "time left soon \u{b7} 1m 00s elapsed");
+    running(&mut board, "orders", 58_650.0, &[(2 * MIN, 200.0)]);
+    let cards = super::cards(&board, NOON + 2 * MIN, Agent::Working, &TimeZone::UTC);
+    let [Card::Bar(card)] = cards.as_slice() else { panic!("{cards:?}") };
+    assert_eq!(card.stats, "100/min \u{b7} 9h 44m left \u{b7} 2m 00s elapsed");
 }
 
 #[test]
@@ -257,8 +261,8 @@ fn cards_run_running_then_stalled_then_finished() {
     running(&mut board, "Import users", 21_940.0, &[(-20 * MIN, 5.0), (-19 * MIN, 21_370.0)]);
     board.report(&Report { state: Some(JobState::Done), ..Report::named("old") }, NOON);
     running(&mut board, "PR checks", 5.0, &[(0, 3.0)]);
-    assert!(board.tick(NOON + 4 * MIN, Agent::Working));
-    let kinds: Vec<&str> = cards(&board, NOON + 4 * MIN, Agent::Working, &TimeZone::UTC)
+    assert!(board.tick(NOON + MIN, Agent::Working));
+    let kinds: Vec<&str> = cards(&board, NOON + MIN, Agent::Working, &TimeZone::UTC)
         .iter()
         .map(|card| match card {
             Card::Bar(_) => "bar",

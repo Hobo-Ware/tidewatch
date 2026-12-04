@@ -206,6 +206,9 @@ impl Tidewatch {
                 open: &open,
                 stale,
                 jobs: &cards,
+                lead_job: agent
+                    .and_then(|_| self.job_live.board(active_id))
+                    .and_then(|board| board.lead().map(|job| job.id)),
                 now_ms,
                 time: ctx.input(|i| i.time),
                 animate: ctx.input(|i| i.viewport().focused.unwrap_or(true)),

@@ -214,6 +214,8 @@ pub(crate) struct Input<'a> {
     /// The agent works on after the ledger asked the owner something (`panel_rules.rs` in core).
     pub(crate) stale: bool,
     pub(crate) jobs: &'a [Card],
+    /// The board's lead job, the one every surface shows.
+    pub(crate) lead_job: Option<u64>,
     pub(crate) now_ms: i64,
     pub(crate) time: f64,
     /// Whether things that turn may ask for frames.
@@ -343,7 +345,7 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     let mut lead = None;
     if let Some(ledger) = ledger {
         gaps.before(ui);
-        let now = model::now_line(ledger, tone, input.jobs, old, state.lead);
+        let now = model::now_line(ledger, tone, input.jobs, old, input.lead_job.or(state.lead));
         blocks_view::now_block(ui, column, &now, &input.blocks);
         lead = now.job.map(|job| job.id);
         state.lead = lead;

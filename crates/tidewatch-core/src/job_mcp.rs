@@ -3,8 +3,10 @@
 
 use serde_json::{Map, Value, json};
 
+use std::path::Path;
+
 use crate::events::TabEvent;
-use crate::job::{JobState, Report};
+use crate::job::{JobBoard, JobState, NO_TOTAL_AFTER_MS, Report};
 use crate::mcp::problems_error;
 
 pub const REPORT_TOOL: &str = "report_job";
@@ -23,7 +25,7 @@ pub fn tool_definition() -> Value {
                 "unit": { "type": "string", "description": "What done and total count, for example \"checks\" or \"rows\"." },
                 "phase": { "type": "string", "description": "What it is doing now, for example \"macOS tests\"." },
                 "state": { "type": "string", "enum": ["running", "done", "failed"], "description": "Set done or failed when it ends." },
-                "eta_s": { "type": "integer", "minimum": 0, "description": "Seconds left, when you know better than the rate does." },
+                "eta_s": { "type": "integer", "minimum": 0, "description": "Seconds left, when you know it. It is averaged with the time the rate gives." },
             },
             "required": ["name"],
             "additionalProperties": false,
@@ -90,12 +92,42 @@ pub fn parse_args(args: &Map<String, Value>) -> Result<Report, Vec<String>> {
     }
 }
 
-pub fn report(args: &Map<String, Value>, emit: &dyn Fn(TabEvent)) -> (String, bool) {
+/// The fact a call gets back when its job has sent a count for two minutes and never a total, so
+/// Tidewatch can show no percent or time left. `None` when the job has a total, a time of its own,
+/// is new, or the call ends it.
+#[must_use]
+pub fn missing_total(board: Option<&JobBoard>, report: &Report, now_ms: i64) -> Option<String> {
+    if report.total.is_some()
+        || report.eta_s.is_some()
+        || report.state.is_some_and(JobState::is_finished)
+    {
+        return None;
+    }
+    let key = report.name.to_lowercase();
+    let job = board?.jobs.iter().find(|job| job.name.to_lowercase() == key)?;
+    let counted = report.done.is_some() || !job.samples.is_empty();
+    let ran_ms = now_ms - job.started_ms;
+    (counted && job.total.is_none() && job.eta_hint.is_none() && ran_ms >= NO_TOTAL_AFTER_MS).then(|| {
+        format!(
+            "Recorded {}. It has run {} min with a count and no total, so it shows no percent or time left. Missing field: total.",
+            report.name,
+            ran_ms / 60_000
+        )
+    })
+}
+
+pub fn report(
+    args: &Map<String, Value>,
+    jobs_file: &Path,
+    emit: &dyn Fn(TabEvent),
+) -> (String, bool) {
     match parse_args(args) {
         Ok(report) => {
+            let board = crate::job_store::load(jobs_file);
+            let missing = missing_total(board.as_ref(), &report, crate::clock::now_ms());
             let text = format!("Recorded {}.", report.name);
             emit(TabEvent::Job { report });
-            (text, false)
+            missing.map_or((text, false), |fact| (fact, true))
         }
         Err(problems) => problems_error(
             &format!("The job was not recorded. Fix these and call {REPORT_TOOL} again:"),
@@ -176,12 +208,40 @@ mod tests {
     fn a_good_call_emits_the_report_and_a_bad_one_emits_nothing() {
         let seen = RefCell::new(Vec::new());
         let emit = |event| seen.borrow_mut().push(event);
-        let (text, is_error) = report(&args(&json!({"name": "deploy", "done": 1})), &emit);
+        let none = Path::new("/nonexistent/jobs.json");
+        let (text, is_error) = report(&args(&json!({"name": "deploy", "done": 1})), none, &emit);
         assert_eq!((text.as_str(), is_error), ("Recorded deploy.", false));
-        let (text, is_error) = report(&args(&json!({"done": 1})), &emit);
+        let (text, is_error) = report(&args(&json!({"done": 1})), none, &emit);
         assert!(is_error);
         assert!(text.contains("call report_job again"));
         assert_eq!(seen.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_count_with_no_total_for_two_minutes_gets_the_missing_field_as_a_fact() {
+        let mut board = JobBoard::default();
+        board.report(&Report { done: Some(5.0), ..Report::named("Crawl") }, 0);
+        board.report(&Report::named("setup"), 0);
+        let call = |name: &str, extra: Value| {
+            let mut value = json!({"name": name, "done": 9});
+            value.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            parse_args(&args(&value)).unwrap()
+        };
+        let missing = |report: &Report, at| missing_total(Some(&board), report, at);
+        assert_eq!(missing(&call("crawl", json!({})), 2 * 60_000 - 1), None);
+        assert_eq!(
+            missing(&call("crawl", json!({})), 3 * 60_000).as_deref(),
+            Some(
+                "Recorded crawl. It has run 3 min with a count and no total, so it shows no percent or time left. Missing field: total."
+            )
+        );
+        assert_eq!(missing(&call("crawl", json!({"total": 50})), 3 * 60_000), None);
+        assert_eq!(missing(&call("crawl", json!({"eta_s": 60})), 3 * 60_000), None);
+        assert_eq!(missing(&call("crawl", json!({"state": "done"})), 3 * 60_000), None);
+        assert_eq!(missing(&call("new", json!({})), 3 * 60_000), None);
+        assert_eq!(missing_total(None, &call("crawl", json!({})), 3 * 60_000), None);
+        let bare = parse_args(&args(&json!({"name": "setup"}))).unwrap();
+        assert_eq!(missing(&bare, 3 * 60_000), None, "a job that never counted needs no total");
     }
 
     #[test]

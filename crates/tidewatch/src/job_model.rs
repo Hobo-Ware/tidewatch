@@ -50,6 +50,8 @@ pub(crate) struct QuietLine {
     pub(crate) id: u64,
     pub(crate) name: String,
     pub(crate) elapsed: String,
+    /// A count with no total after two minutes: drawn as a warning, it can show no percent or ETA.
+    pub(crate) no_total: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,6 +202,11 @@ fn unit_suffix(job: &Job) -> String {
     if job.unit.is_empty() || job.unit == "%" { String::new() } else { format!(" {}", job.unit) }
 }
 
+/// What a running job with a total shows until three readings over ten seconds give a rate.
+pub(crate) const ESTIMATING: &str = "time left soon";
+
+pub(crate) const NO_TOTAL: &str = "no total yet";
+
 fn left_text(secs: u64) -> String {
     format!("{} left", clock_text(secs))
 }
@@ -237,7 +244,7 @@ fn counted_detail(job: &Job, total: f64) -> String {
 fn counted_stats(job: &Job, now_ms: i64) -> String {
     let mut parts = Vec::new();
     parts.extend(job.rate_per_min.map(|rate| rate_text(rate, &job.unit)));
-    parts.extend(job.eta_left(now_ms).map(left_text));
+    parts.push(job.eta_left(now_ms).map_or_else(|| ESTIMATING.to_owned(), left_text));
     parts.push(format!("{} elapsed", clock_text(job.elapsed_secs(now_ms))));
     parts.join(" \u{b7} ")
 }
@@ -304,7 +311,14 @@ fn segments_card(job: &Job, total: f64, now_ms: i64) -> SegmentsCard {
 }
 
 fn quiet_line(job: &Job, now_ms: i64) -> QuietLine {
-    QuietLine { id: job.id, name: job.name.clone(), elapsed: ms_text(job.elapsed_ms(now_ms)) }
+    let no_total = job.lacks_total(now_ms);
+    let elapsed = ms_text(job.elapsed_ms(now_ms));
+    QuietLine {
+        id: job.id,
+        name: job.name.clone(),
+        elapsed: if no_total { format!("{NO_TOTAL} \u{b7} {elapsed}") } else { elapsed },
+        no_total,
+    }
 }
 
 fn silent_line(job: &Job, now_ms: i64) -> QuietLine {
@@ -313,6 +327,7 @@ fn silent_line(job: &Job, now_ms: i64) -> QuietLine {
         id: job.id,
         name: format!("{} \u{b7} no report for {quiet}", job.name),
         elapsed: String::new(),
+        no_total: false,
     }
 }
 
@@ -364,12 +379,11 @@ pub(crate) fn cards(board: &JobBoard, now_ms: i64, agent: Agent, zone: &TimeZone
             (JobState::Stalled, _) if agent != Agent::Working => {
                 quiet.push(Card::Quiet(silent_line(job, now_ms)));
             }
-            (JobState::Stalled, Some(_)) => stalled.push(Card::Stalled(StalledCard {
+            (JobState::Stalled, _) => stalled.push(Card::Stalled(StalledCard {
                 id: job.id,
                 line: stalled_line(job, now_ms),
                 ask: ask_text(job, now_ms),
             })),
-            (JobState::Stalled, None) => quiet.push(Card::Quiet(quiet_line(job, now_ms))),
             (JobState::Done | JobState::Failed, _) => finished.push(job),
         }
     }
@@ -390,6 +404,7 @@ pub(crate) fn add_background(cards: &mut Vec<Card>, launches: &[Launch], now_ms:
             id: 0,
             name: format!("{} running in the background, no progress reported", launch.command),
             elapsed: ms_text(now_ms - launch.at_ms),
+            no_total: false,
         })
     });
     cards.splice(at..at, lines);
@@ -422,6 +437,7 @@ pub(crate) fn lane_line(board: &JobBoard, now_ms: i64, agent: Agent) -> Option<S
             parts.push(format!("stuck {}", ms_text(job.quiet_ms(now_ms))));
         }
         JobState::Stalled => parts.push(format!("no report {}", ms_text(job.quiet_ms(now_ms)))),
+        _ if job.lacks_total(now_ms) => parts.push(NO_TOTAL.to_owned()),
         _ => parts.extend(job.eta_left(now_ms).map(clock_text)),
     }
     if parts.is_empty() {
