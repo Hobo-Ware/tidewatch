@@ -820,7 +820,10 @@ pub(crate) fn reply_blocked(agent: &AgentTab) -> Option<Blocked> {
         AgentStatus::Failed(_) => Some(Blocked::Failed),
         AgentStatus::SettingUp => Some(Blocked::SettingUp),
         AgentStatus::Shell => Some(Blocked::Shell),
-        AgentStatus::Working | AgentStatus::Done | AgentStatus::NeedsYou(_) => None,
+        AgentStatus::Working
+        | AgentStatus::Done
+        | AgentStatus::NeedsYou(_)
+        | AgentStatus::Paused => None,
     }
 }
 

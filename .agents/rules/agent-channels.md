@@ -17,7 +17,7 @@ to show a choice, about 14 status sources and 18 senders. This file keeps it fro
 | Job | The one channel | Where |
 | --- | --- | --- |
 | Show the owner a choice | The question card: one model with an answer route (Claude menu, held `ask_user` call, typed chat), one widget, one answer function, a "Let's chat about this" button | `question_view.rs`, `tidewatch-core/src/question.rs` |
-| Live state (working, needs you, done, failed) | Hooks and terminal signals, folded by the status tracker | `tidewatch-core/src/status.rs` |
+| Live state (working, needs you, done, failed, paused at a usage limit) | Hooks and terminal signals, folded by the status tracker | `tidewatch-core/src/status.rs` |
 | Task state (stages, the checklist with dates, done, waiting, blocked) | The agent's `update_progress` report, nothing parsed from chat text. Its steps are the one checklist of the whole goal: later work is a step with a `when`, never a second list; Coming up, due today and the Overview cards read those steps | `tidewatch-core/src/progress_report.rs` |
 | PR and issue news to the agent | The tab's `$TIDEWATCH_EVENTS` file: a JSON line when a link's state, checks, review, conflicts or comment count changes, whichever source saw it (webhook, timed lookup, PR watch); the agent watches it itself | `tidewatch-core/src/github_feed.rs`, `link_glue.rs` |
 | Job progress | `report_job`, or JSON lines in `$TIDEWATCH_PROGRESS`; never scraped from the terminal | `job_mcp.rs`, `job_glue.rs` |

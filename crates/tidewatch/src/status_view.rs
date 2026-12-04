@@ -54,9 +54,24 @@ pub(crate) fn describe(status: &AgentStatus) -> String {
     match status {
         AgentStatus::NeedsYou(Reason::Quiet) => format!("Idle - {}", reason_label(Reason::Quiet)),
         AgentStatus::NeedsYou(reason) => format!("{base} - {}", reason_label(*reason)),
-        AgentStatus::Failed(why) => format!("{base} - {why}"),
+        AgentStatus::Failed(why) => format!("{base} - {}", failure_words(why)),
+        AgentStatus::Paused => "Paused - usage limit".to_owned(),
         _ => base.to_owned(),
     }
+}
+
+/// Claude's `StopFailure` kinds in words; any other reason is shown as it came.
+fn failure_words(why: &str) -> String {
+    let (kind, rest) = why.split_once(':').map_or((why, ""), |(kind, rest)| (kind, rest.trim()));
+    let words = match kind.trim() {
+        "authentication_failed" => "signed out, sign in again",
+        "billing_error" => "the account has a billing problem",
+        "server_error" => "the service had an error",
+        "invalid_request" => "the request was refused",
+        "max_output_tokens" => "the reply hit its length limit",
+        _ => return why.to_owned(),
+    };
+    if rest.is_empty() { words.to_owned() } else { format!("{words} ({rest})") }
 }
 
 /// `None` for a plain shell: it has no status to color.
@@ -159,6 +174,23 @@ mod tests {
             describe(&AgentStatus::Failed("exited with code 2".into())),
             "Failed - exited with code 2"
         );
+    }
+
+    #[test]
+    fn each_stop_kind_reads_in_words_and_a_usage_limit_reads_as_paused() {
+        let cases = [
+            ("authentication_failed", "Failed - signed out, sign in again"),
+            ("billing_error", "Failed - the account has a billing problem"),
+            ("server_error: 529 Overloaded", "Failed - the service had an error (529 Overloaded)"),
+            ("invalid_request", "Failed - the request was refused"),
+            ("max_output_tokens", "Failed - the reply hit its length limit"),
+            ("something new", "Failed - something new"),
+        ];
+        for (why, want) in cases {
+            assert_eq!(describe(&AgentStatus::Failed(why.into())), want, "{why}");
+        }
+        assert_eq!(describe(&AgentStatus::Paused), "Paused - usage limit");
+        assert_eq!(color(Tone::of(&AgentStatus::Paused)), Some(brand::waiting()));
         assert_eq!(describe(&AgentStatus::Stopped), "Stopped");
         assert_eq!(describe(&AgentStatus::NeedsYou(Reason::Quiet)), "Idle - went quiet");
     }

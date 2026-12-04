@@ -67,6 +67,9 @@ pub enum AgentStatus {
     NeedsYou(Reason),
     Done,
     Failed(String),
+    /// The agent hit its account's usage limit. Claude Code goes on by itself when the limit
+    /// resets, so this is neither a failure nor a question for the owner.
+    Paused,
     /// An agent tab whose agent is not running: its resume command waits at a shell prompt.
     Stopped,
     Shell,
@@ -162,6 +165,7 @@ fn parse_named_event(agent: &str, object: &serde_json::Map<String, Value>) -> Op
             }
             "idle_prompt" => (HookKind::IdleWaiting, message("message")),
             "elicitation_dialog" => (HookKind::QuestionAsked, message("message")),
+            "quota_auto_resume_fired" => (HookKind::TurnStarted, None),
             _ => return None,
         },
         "Stop" => (HookKind::TurnDone, message("last_assistant_message")),
@@ -378,6 +382,14 @@ enum HookStatus {
     NeedsYou(Reason),
     Done,
     Failed(String),
+    Paused,
+}
+
+/// Claude's `StopFailure` names a usage limit `rate_limit`; its other `error` kinds (read from the
+/// Claude Code 2.1.337 binary) are `authentication_failed`, `billing_error`, `invalid_request`,
+/// `server_error` and `max_output_tokens`.
+fn is_usage_limit(reason: &str) -> bool {
+    reason.split(':').next().is_some_and(|kind| kind.trim() == "rate_limit")
 }
 
 /// Layer 1: the latest status a hook reported, and when it arrived.
@@ -400,6 +412,7 @@ impl HookState {
             }
             HookKind::QuestionAsked => HookStatus::NeedsYou(Reason::Question),
             HookKind::TurnDone | HookKind::IdleWaiting => HookStatus::Done,
+            HookKind::TurnFailed(reason) if is_usage_limit(reason) => HookStatus::Paused,
             HookKind::TurnFailed(reason) => HookStatus::Failed(reason.clone()),
             HookKind::SessionStart
             | HookKind::SessionEnd
@@ -492,6 +505,7 @@ fn from_hook(hook: &HookState, inputs: &StatusInputs, now: f64) -> AgentStatus {
     let process = &inputs.process;
     match &hook.status {
         HookStatus::Failed(reason) => AgentStatus::Failed(reason.clone()),
+        HookStatus::Paused => AgentStatus::Paused,
         HookStatus::Done => AgentStatus::Done,
         HookStatus::Working => {
             let busy = inputs.terminal.progress == ProgressSignal::Working;
@@ -701,7 +715,7 @@ impl StatusTracker {
 
     fn resume_after_finished_turn(&mut self, now: f64) {
         if let Some(hook) = &self.inputs.hook
-            && matches!(hook.status, HookStatus::Done | HookStatus::Failed(_))
+            && matches!(hook.status, HookStatus::Done | HookStatus::Failed(_) | HookStatus::Paused)
         {
             self.inputs.hook =
                 Some(HookState { status: HookStatus::Working, at: now, pending: Vec::new() });
@@ -839,6 +853,11 @@ mod tests {
                 json!({"session_id": sid, "hook_event_name": "Notification",
                     "message": "Pick one", "notification_type": "elicitation_dialog"}),
                 Some((HookKind::QuestionAsked, Some("Pick one".into()))),
+            ),
+            (
+                json!({"session_id": sid, "hook_event_name": "Notification",
+                    "message": "Resuming", "notification_type": "quota_auto_resume_fired"}),
+                Some((HookKind::TurnStarted, None)),
             ),
             (
                 json!({"session_id": sid, "hook_event_name": "Notification",
@@ -1240,7 +1259,7 @@ mod tests {
 
     #[test]
     fn the_three_layers_fold_into_one_status() {
-        use AgentStatus::{Done, Failed, NeedsYou, SettingUp, Shell, Working};
+        use AgentStatus::{Done, Failed, NeedsYou, Paused, SettingUp, Shell, Working};
         let printing = |t: f64| Some(t);
         let cases = vec![
             Case {
@@ -1411,9 +1430,30 @@ mod tests {
             },
             Case {
                 name: "hook failure",
+                inputs: with(|i| i.hook = hook(HookKind::TurnFailed("server_error".into()), 10.0)),
+                now: 11.0,
+                want: Failed("server_error".into()),
+            },
+            Case {
+                name: "a usage limit pauses, it is not a failure",
                 inputs: with(|i| i.hook = hook(HookKind::TurnFailed("rate_limit".into()), 10.0)),
                 now: 11.0,
-                want: Failed("rate_limit".into()),
+                want: Paused,
+            },
+            Case {
+                name: "a usage limit with its details still pauses",
+                inputs: with(|i| {
+                    i.hook =
+                        hook(HookKind::TurnFailed("rate_limit: 429 Too Many Requests".into()), 1.0);
+                }),
+                now: 500.0,
+                want: Paused,
+            },
+            Case {
+                name: "a kind that only starts like the limit is a failure",
+                inputs: with(|i| i.hook = hook(HookKind::TurnFailed("rate_limited_x".into()), 1.0)),
+                now: 2.0,
+                want: Failed("rate_limited_x".into()),
             },
             Case {
                 name: "session start alone says nothing, the lower layers decide",
@@ -1509,7 +1549,8 @@ mod tests {
     fn a_tool_that_began_after_stop_reopens_the_turn_and_one_that_began_before_never_does() {
         let turn_started = || HookEvent::bare(HookKind::TurnStarted);
         let stop = || HookEvent::bare(HookKind::TurnDone);
-        let failed = || HookEvent::bare(HookKind::TurnFailed("rate_limit".into()));
+        let failed = || HookEvent::bare(HookKind::TurnFailed("server_error".into()));
+        let paused = || HookEvent::bare(HookKind::TurnFailed("rate_limit".into()));
         let cases = [
             (
                 "a Stop guard sends the agent back: the next tool starts",
@@ -1530,6 +1571,11 @@ mod tests {
             (
                 "after a failed turn",
                 vec![turn_started(), failed(), tool_started("b")],
+                AgentStatus::Working,
+            ),
+            (
+                "after a paused turn",
+                vec![turn_started(), paused(), tool_started("b")],
                 AgentStatus::Working,
             ),
             (
@@ -1814,7 +1860,7 @@ mod tests {
 
     #[test]
     fn an_idle_notice_reads_as_done_unless_something_asks_for_you() {
-        use AgentStatus::{Done, Failed, NeedsYou, Working};
+        use AgentStatus::{Done, Failed, NeedsYou, Paused, Working};
         type Sequence = (&'static str, Vec<(HookKind, f64)>, f64, AgentStatus);
         let sequences: Vec<Sequence> = vec![
             (
@@ -1857,11 +1903,29 @@ mod tests {
             (
                 "a failed turn",
                 vec![
+                    (HookKind::TurnFailed("billing_error".into()), 5.0),
+                    (HookKind::IdleWaiting, 65.0),
+                ],
+                66.0,
+                Failed("billing_error".into()),
+            ),
+            (
+                "a usage limit stays paused past the idle notice",
+                vec![
                     (HookKind::TurnFailed("rate_limit".into()), 5.0),
                     (HookKind::IdleWaiting, 65.0),
                 ],
                 66.0,
-                Failed("rate_limit".into()),
+                Paused,
+            ),
+            (
+                "the turn after the limit resets works again",
+                vec![
+                    (HookKind::TurnFailed("rate_limit".into()), 5.0),
+                    (HookKind::TurnStarted, 9000.0),
+                ],
+                9001.0,
+                Working,
             ),
             (
                 "the next turn after the notice",

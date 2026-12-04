@@ -29,6 +29,7 @@ impl Tone {
             AgentStatus::Working => Self::Working,
             AgentStatus::NeedsYou(Reason::Quiet) | AgentStatus::Done => Self::Done,
             AgentStatus::NeedsYou(_) => Self::Needs,
+            AgentStatus::Paused => Self::Waiting,
             AgentStatus::Failed(_) => Self::Failed,
             AgentStatus::Stopped => Self::Stopped,
             AgentStatus::Shell => Self::Shell,

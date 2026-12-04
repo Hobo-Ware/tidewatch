@@ -680,10 +680,17 @@ mod tests {
     #[test]
     fn a_failed_turn_keeps_its_reason_as_the_detail() {
         let mut run = running(0.0);
-        run.on_event(hook(HookKind::TurnFailed("rate_limit".into()), None), 5.0);
+        run.on_event(hook(HookKind::TurnFailed("billing_error".into()), None), 5.0);
         let change = run.refresh(5.0).unwrap();
-        assert_eq!(change.to, AgentStatus::Failed("rate_limit".into()));
-        assert_eq!(run.detail(), Some("rate_limit"));
+        assert_eq!(change.to, AgentStatus::Failed("billing_error".into()));
+        assert_eq!(run.detail(), Some("billing_error"));
+    }
+
+    #[test]
+    fn a_usage_limit_pauses_the_run_instead_of_failing_it() {
+        let mut run = running(0.0);
+        run.on_event(hook(HookKind::TurnFailed("rate_limit".into()), None), 5.0);
+        assert_eq!(run.refresh(5.0).unwrap().to, AgentStatus::Paused);
     }
 
     #[test]
