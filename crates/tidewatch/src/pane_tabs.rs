@@ -1,127 +1,111 @@
-//! The tabs of the right pane (Preview, Progress, Files, Diff, History, Terminal) and which one
-//! shows (pure). Progress, Files and History are the History card's own sides; Diff is a file's
-//! diff, open while a file is; Preview and Terminal are chosen. A tab keeps its choice in
-//! `progress_view::TabState::pane`.
+//! The right pane's tabs and which one shows (pure): Progress, History (Changes, the commit graph
+//! and an open file's diff) and Preview only while something is previewed.
 
 use crate::progress_view::{self, Side};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PaneTab {
-    Preview,
     Progress,
-    Files,
-    Diff,
     History,
-    Terminal,
+    Preview,
 }
 
 impl PaneTab {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Preview => "Preview",
             Self::Progress => "Progress",
-            Self::Files => "Files",
-            Self::Diff => "Diff",
             Self::History => "History",
-            Self::Terminal => "Terminal",
+            Self::Preview => "Preview",
         }
     }
 
     pub(crate) const fn of_side(side: Side) -> Self {
         match side {
             Side::Progress => Self::Progress,
-            Side::Changes => Self::Files,
-            Side::History => Self::History,
-        }
-    }
-
-    /// The History card side this tab draws, `None` for the three the window draws itself.
-    pub(crate) const fn side(self) -> Option<Side> {
-        match self {
-            Self::Progress => Some(Side::Progress),
-            Self::Files => Some(Side::Changes),
-            Self::History => Some(Side::History),
-            Self::Preview | Self::Diff | Self::Terminal => None,
+            Side::Changes | Side::History => Self::History,
         }
     }
 }
 
 /// The tabs in their order. Progress shows only on a tab with something to report, as the side
-/// switch did.
-pub(crate) const fn tabs(has_progress: bool) -> &'static [PaneTab] {
-    use PaneTab::{Diff, Files, History, Preview, Progress, Terminal};
-    if has_progress {
-        &[Preview, Progress, Files, Diff, History, Terminal]
-    } else {
-        &[Preview, Files, Diff, History, Terminal]
+/// switch did; Preview only while a preview is open.
+pub(crate) const fn tabs(has_progress: bool, previewing: bool) -> &'static [PaneTab] {
+    use PaneTab::{History, Preview, Progress};
+    match (has_progress, previewing) {
+        (true, true) => &[Progress, History, Preview],
+        (true, false) => &[Progress, History],
+        (false, true) => &[History, Preview],
+        (false, false) => &[History],
     }
 }
 
-/// What the pane decides from: an open file's diff wins, then a chosen Preview or Terminal, else
-/// the History card's side.
+/// The two parts of the History tab, each a History card side with its pane label.
+pub(crate) const PARTS: [(Side, &str); 2] =
+    [(Side::Changes, "Changes"), (Side::History, "Commits")];
+
+/// The part of the History tab that shows for the card's `side`.
+pub(crate) const fn part_of(side: Side) -> Side {
+    match side {
+        Side::Changes => Side::Changes,
+        Side::Progress | Side::History => Side::History,
+    }
+}
+
+/// What the pane decides from: an open file shows in History, then the preview while it is open
+/// and chosen, else the History card's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub(crate) file_open: bool,
+    pub(crate) previewing: bool,
     pub(crate) chosen: Option<PaneTab>,
     pub(crate) side: Side,
 }
 
 pub(crate) fn shown(facts: Facts) -> PaneTab {
     if facts.file_open {
-        return PaneTab::Diff;
+        return PaneTab::History;
     }
-    match facts.chosen {
-        Some(tab @ (PaneTab::Preview | PaneTab::Terminal)) => tab,
-        _ => PaneTab::of_side(facts.side),
+    if facts.previewing && facts.chosen == Some(PaneTab::Preview) {
+        return PaneTab::Preview;
     }
+    PaneTab::of_side(facts.side)
 }
 
-/// What a click on `picked` asks of the window.
+/// What the window draws itself under the tab row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Room {
+    Preview,
+    File,
+}
+
+/// What a click in the tab row asks of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
     /// Show a History card side, closing an open file first.
     Side(Side),
-    /// Show Preview or Terminal, closing an open file first.
-    Choose(PaneTab),
-    /// Reopen the last file's diff.
-    LastFile,
+    /// Show the preview, closing an open file first.
+    Preview,
+    /// Close the preview, which takes its tab away.
+    ClosePreview,
 }
 
 pub(crate) const fn pick(picked: PaneTab) -> Pick {
-    match picked.side() {
-        Some(side) => Pick::Side(side),
-        None => match picked {
-            PaneTab::Diff => Pick::LastFile,
-            other => Pick::Choose(other),
-        },
+    match picked {
+        PaneTab::Progress => Pick::Side(Side::Progress),
+        PaneTab::History => Pick::Side(Side::History),
+        PaneTab::Preview => Pick::Preview,
     }
 }
 
-/// Preview or Terminal stays chosen until a side is picked.
+/// Preview stays chosen until a side is picked or the preview closes.
 pub(crate) fn remember(state: &mut progress_view::TabState, pick: Pick) {
     match pick {
         Pick::Side(side) => {
             state.chosen = Some(side);
             state.pane = None;
         }
-        Pick::Choose(tab) => state.pane = Some(tab),
-        Pick::LastFile => {}
-    }
-}
-
-/// The line the pane shows in a tab with nothing to draw.
-pub(crate) const fn empty_text(tab: PaneTab, agent: bool) -> &'static str {
-    match (tab, agent) {
-        (PaneTab::Preview, _) => {
-            "The preview shows what the chat opens: a page, a picture, a file or a dev server."
-        }
-        (PaneTab::Terminal, true) => {
-            "The agent's own terminal is in the middle. Cmd+Shift+T brings the chat back."
-        }
-        (PaneTab::Terminal, false) => {
-            "Service logs open here: pick Logs on a service in the services pill."
-        }
-        _ => "",
+        Pick::Preview => state.pane = Some(PaneTab::Preview),
+        Pick::ClosePreview => state.pane = None,
     }
 }
 
@@ -130,16 +114,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_open_file_shows_diff_then_a_chosen_tab_then_the_card_side() {
-        let facts = |file_open, chosen, side| Facts { file_open, chosen, side };
+    fn an_open_file_shows_history_then_an_open_chosen_preview_then_the_card_side() {
+        let facts =
+            |file_open, previewing, chosen, side| Facts { file_open, previewing, chosen, side };
+        let preview = Some(PaneTab::Preview);
         let cases = [
-            (facts(true, Some(PaneTab::Preview), Side::History), PaneTab::Diff),
-            (facts(false, Some(PaneTab::Preview), Side::History), PaneTab::Preview),
-            (facts(false, Some(PaneTab::Terminal), Side::Progress), PaneTab::Terminal),
-            (facts(false, None, Side::Changes), PaneTab::Files),
-            (facts(false, None, Side::Progress), PaneTab::Progress),
-            (facts(false, Some(PaneTab::Diff), Side::History), PaneTab::History),
-            (facts(false, Some(PaneTab::Files), Side::History), PaneTab::History),
+            (facts(true, true, preview, Side::Progress), PaneTab::History),
+            (facts(true, false, None, Side::Changes), PaneTab::History),
+            (facts(false, true, preview, Side::History), PaneTab::Preview),
+            (facts(false, false, preview, Side::Progress), PaneTab::Progress),
+            (facts(false, true, None, Side::Progress), PaneTab::Progress),
+            (facts(false, false, None, Side::Changes), PaneTab::History),
+            (facts(false, false, None, Side::History), PaneTab::History),
         ];
         for (facts, want) in cases {
             assert_eq!(shown(facts), want, "{facts:?}");
@@ -147,30 +133,32 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_keep_the_board_order_and_progress_needs_a_report() {
-        let labels = |has| tabs(has).iter().map(|tab| tab.label()).collect::<Vec<_>>();
-        assert_eq!(labels(true), ["Preview", "Progress", "Files", "Diff", "History", "Terminal"]);
-        assert_eq!(labels(false), ["Preview", "Files", "Diff", "History", "Terminal"]);
+    fn the_pane_offers_progress_and_history_and_preview_only_while_previewing() {
+        let labels = |has, previewing| {
+            tabs(has, previewing).iter().map(|tab| tab.label()).collect::<Vec<_>>()
+        };
+        assert_eq!(labels(true, false), ["Progress", "History"]);
+        assert_eq!(labels(false, false), ["History"]);
+        assert_eq!(labels(true, true), ["Progress", "History", "Preview"]);
+        assert_eq!(labels(false, true), ["History", "Preview"]);
     }
 
     #[test]
-    fn each_side_maps_to_its_tab_and_back() {
-        for side in [Side::Progress, Side::Changes, Side::History] {
-            assert_eq!(PaneTab::of_side(side).side(), Some(side));
+    fn changes_and_history_are_parts_of_the_history_tab() {
+        for side in [Side::Changes, Side::History] {
+            assert_eq!(PaneTab::of_side(side), PaneTab::History);
+            assert_eq!(part_of(side), side);
         }
-        for tab in [PaneTab::Preview, PaneTab::Diff, PaneTab::Terminal] {
-            assert_eq!(tab.side(), None);
-        }
+        assert_eq!(PaneTab::of_side(Side::Progress), PaneTab::Progress);
+        assert_eq!(part_of(Side::Progress), Side::History);
     }
 
     #[test]
-    fn a_pick_sets_the_side_or_the_chosen_tab_and_diff_asks_for_the_last_file() {
+    fn a_pick_sets_the_side_or_the_preview_and_closing_the_preview_forgets_it() {
         let cases = [
             (PaneTab::History, Pick::Side(Side::History), Some(Side::History), None),
-            (PaneTab::Files, Pick::Side(Side::Changes), Some(Side::Changes), None),
-            (PaneTab::Preview, Pick::Choose(PaneTab::Preview), None, Some(PaneTab::Preview)),
-            (PaneTab::Terminal, Pick::Choose(PaneTab::Terminal), None, Some(PaneTab::Terminal)),
-            (PaneTab::Diff, Pick::LastFile, None, None),
+            (PaneTab::Progress, Pick::Side(Side::Progress), Some(Side::Progress), None),
+            (PaneTab::Preview, Pick::Preview, None, Some(PaneTab::Preview)),
         ];
         for (tab, want, side, pane) in cases {
             assert_eq!(pick(tab), want, "{tab:?}");
@@ -179,7 +167,10 @@ mod tests {
             assert_eq!((state.chosen, state.pane), (side, pane), "{tab:?}");
         }
         let mut state = progress_view::TabState::default();
-        remember(&mut state, pick(PaneTab::Terminal));
+        remember(&mut state, Pick::Preview);
+        remember(&mut state, Pick::ClosePreview);
+        assert_eq!(state.pane, None);
+        remember(&mut state, Pick::Preview);
         remember(&mut state, pick(PaneTab::Progress));
         assert_eq!((state.chosen, state.pane), (Some(Side::Progress), None));
     }

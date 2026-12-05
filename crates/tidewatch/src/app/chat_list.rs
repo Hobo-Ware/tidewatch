@@ -1,5 +1,6 @@
 //! The chat list, the window's left column: Today, then a folding section per repo with its
-//! pinned main row and its tabs as chat rows, the Parked pill, and the New agent button.
+//! pinned main row and its tabs as chat rows, the Parked pill pinned under the rows, and the New
+//! agent button.
 
 use std::sync::Arc;
 
@@ -53,6 +54,8 @@ const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
 const POOFED_VEIL: f32 = 0.6;
 const FOOTER_H: f32 = 64.0;
+/// The band under the rows the Parked pill takes while it shows or a row is dragged.
+const PILL_SLOT: f32 = pill::PILL_H + 8.0;
 const NEW_AGENT: &str = "New agent";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
@@ -133,8 +136,7 @@ impl Tidewatch {
         }
         let needs = self.waiting_by_repo();
         let sections = self.sections();
-        let group = self.tabs.active_group();
-        let parked = self.parked_rows(group);
+        let parked = self.parked_rows();
         let today = Today { on: self.overview, line: self.today_line(), needs: &needs };
         let now_ms = wall_ms() as i64;
         let table = self.agent_table();
@@ -253,11 +255,13 @@ impl Tidewatch {
         }
     }
 
-    pub(super) fn parked_rows(&self, group: usize) -> Vec<pill::Row> {
+    /// The parked tabs of every repo of the window, in list order: the pill does not follow the
+    /// selection, so picking a row never moves another.
+    pub(super) fn parked_rows(&self) -> Vec<pill::Row> {
         let now_ms = wall_ms() as u64;
         let today = crate::progress_glue::today();
-        self.tabs
-            .parked_in(group)
+        (0..self.workspaces.len())
+            .flat_map(|group| self.tabs.parked_in(group))
             .filter_map(|(index, tab)| {
                 let park = tab.park?;
                 let face = match &tab.pane.agent {
@@ -335,13 +339,15 @@ where
     let body_h = (full.height() - ROW_H - FOOTER_H).max(ROW_H);
     out.fits = Some(fits(body_h));
     let pill_at = pill::rect(ui.ctx());
+    let pill_shows = inputs.parked.is_some() || pill::dragging(ui.ctx());
+    let rows_h = if pill_shows { (body_h - PILL_SLOT).max(ROW_H) } else { body_h };
     let mut drag = None;
     let mut any_drag = false;
     let mut over_pill = false;
     egui::ScrollArea::vertical()
         .id_salt("chat-list-scroll")
         .auto_shrink([false, false])
-        .max_height(body_h)
+        .max_height(rows_h)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for section in inputs.sections {
@@ -382,9 +388,6 @@ where
                     slots.push(Slot { index, rect: shown.rect });
                     out.rows.push((index, shown.rect));
                 }
-                if section.group == inputs.tabs.active_group() {
-                    pill_place(ui, inputs.parked, actions);
-                }
                 if let Some((group, from, y)) = drag
                     && group == section.group
                 {
@@ -393,6 +396,7 @@ where
                 }
             }
         });
+    pill_place(ui, inputs.parked, actions);
     pill::set_hot(ui.ctx(), over_pill);
     pill::set_dragging(ui.ctx(), any_drag);
     out.new_tab = footer(ui, full);

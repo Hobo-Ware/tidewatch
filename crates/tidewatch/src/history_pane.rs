@@ -27,7 +27,7 @@ use crate::agent_avatar;
 use crate::brand;
 use crate::commit_files::{self, Spot};
 use crate::folder_view;
-use crate::pane_tabs::{self, PaneTab};
+use crate::pane_tabs::{self, PaneTab, Pick, Room};
 use crate::progress_view::{self, Side, TabState};
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::mono;
@@ -70,6 +70,7 @@ pub(crate) struct Panel<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct PaneIn {
     pub(crate) file_open: bool,
+    pub(crate) previewing: bool,
 }
 
 #[derive(Default)]
@@ -77,9 +78,9 @@ pub(crate) struct Out {
     pub(crate) graph: Option<GraphAction>,
     pub(crate) progress: Option<progress_view::Action>,
     pub(crate) repo: Option<PathBuf>,
-    pub(crate) pick: Option<pane_tabs::Pick>,
-    /// A pane tab the window draws itself (Preview, Diff, Terminal) and the room under the tabs.
-    pub(crate) body: Option<(PaneTab, Rect)>,
+    pub(crate) pick: Option<Pick>,
+    /// What the window draws itself under the pane tabs, and where.
+    pub(crate) room: Option<(Room, Rect)>,
 }
 
 /// The pane is a card in both layouts. `side` is the layout where a click on a commit opens its
@@ -105,20 +106,27 @@ pub(crate) fn show(
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
     let mut pick = None;
     let mut repo = None;
-    if let Some(PaneIn { file_open }) = pane {
-        let facts = pane_tabs::Facts { file_open, chosen: state.pane, side: shown };
+    if let Some(PaneIn { file_open, previewing }) = pane {
+        let facts = pane_tabs::Facts { file_open, previewing, chosen: state.pane, side: shown };
         let tab = pane_tabs::shown(facts);
-        let row = TabRow {
-            tabs: pane_tabs::tabs(progress.is_some()),
-            shown: tab,
-            files: view.changes().len(),
-            dot,
+        let mut right = header.right() - CARD_PAD / 2.0;
+        if tab == PaneTab::History {
+            let part = (pane_tabs::part_of(shown), file_open);
+            let parts = history_parts(ui, header, part, view.changes().len());
+            pick = parts.picked.map(Pick::Side);
+            right = parts.left - SWITCH_GAP;
+        }
+        let row = TabRow { tabs: pane_tabs::tabs(progress.is_some(), previewing), shown: tab, dot };
+        pick = pane_tab_row(ui, header, right, &row).or(pick);
+        let room = match tab {
+            PaneTab::Preview => Some(Room::Preview),
+            PaneTab::History if file_open => Some(Room::File),
+            PaneTab::Progress | PaneTab::History => None,
         };
-        pick = pane_tab_row(ui, header, &row).map(pane_tabs::pick);
-        if tab.side().is_none() {
+        if let Some(room) = room {
             state.shown = None;
             let below = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
-            return Out { pick, body: Some((tab, below)), ..Out::default() };
+            return Out { pick, room: Some((room, below)), ..Out::default() };
         }
     } else {
         let loaded = view.loaded.as_ref();
@@ -164,11 +172,10 @@ pub(crate) fn show(
     Out { graph: action, repo, pick, ..Out::default() }
 }
 
-/// The right pane's tabs: which there are, which shows, the Files count and the Progress dot.
+/// The right pane's tabs: which there are, which shows and the Progress dot.
 struct TabRow {
     tabs: &'static [PaneTab],
     shown: PaneTab,
-    files: usize,
     dot: bool,
 }
 
@@ -176,26 +183,27 @@ const TAB_PAD_X: f32 = 10.0;
 const TAB_GAP: f32 = 2.0;
 const TAB_H: f32 = 28.0;
 const TAB_FONT: f32 = 13.5;
-const TAB_COUNT_GAP: f32 = 6.0;
+const CLOSE_GLYPH: &str = "\u{00d7}";
+const CLOSE_PX: f32 = 16.0;
+const CLOSE_W: f32 = 18.0;
 
-/// Draws the row of pane tabs at the left of `header`; the tab clicked that is not the one shown.
-fn pane_tab_row(ui: &mut Ui, header: Rect, row: &TabRow) -> Option<PaneTab> {
+/// Draws the row of pane tabs from the left of `header` up to `right`; what a click asked for.
+/// Preview carries a close button: the tab is there only while something is previewed.
+fn pane_tab_row(ui: &mut Ui, header: Rect, right: f32, row: &TabRow) -> Option<Pick> {
     let painter = ui.painter().clone();
     painter.hline(header.x_range(), header.bottom(), Stroke::new(1.0, brand::card_line()));
     let mut x = header.left() + CARD_PAD - TAB_PAD_X;
     let mut clicked = None;
     for &tab in row.tabs {
         let on = tab == row.shown;
+        let closable = tab == PaneTab::Preview;
         let font = if on { heading(TAB_FONT) } else { body(TAB_FONT) };
         let label = painter.layout_no_wrap(tab.label().to_owned(), font, brand::text());
-        let count = (tab == PaneTab::Files && row.files > 0).then(|| {
-            painter.layout_no_wrap(row.files.to_string(), body(TEXT_SECONDARY), brand::teal_text())
-        });
-        let count_w = count.as_ref().map_or(0.0, |count| TAB_COUNT_GAP + count.size().x);
-        let width = label.size().x + count_w + 2.0 * TAB_PAD_X;
+        let close_w = if closable { CLOSE_W } else { 0.0 };
+        let width = label.size().x + close_w + 2.0 * TAB_PAD_X;
         let rect =
             Rect::from_min_size(pos2(x, header.center().y - TAB_H / 2.0), vec2(width, TAB_H));
-        if rect.right() > header.right() - CARD_PAD / 2.0 {
+        if rect.right() > right {
             break;
         }
         let response = ui.interact(rect, ui.id().with(("pane-tab", tab)), Sense::click());
@@ -206,25 +214,74 @@ fn pane_tab_row(ui: &mut Ui, header: Rect, row: &TabRow) -> Option<PaneTab> {
         }
         let ink = if on || response.hovered() { brand::text() } else { brand::soft() };
         let text_y = rect.center().y - label.size().y / 2.0;
-        let label_w = label.size().x;
         painter.galley(pos2(rect.left() + TAB_PAD_X, text_y), label, ink);
-        if let Some(count) = count {
-            let at = pos2(
-                rect.left() + TAB_PAD_X + label_w + TAB_COUNT_GAP,
-                rect.center().y - count.size().y / 2.0,
-            );
-            painter.galley(at, count, brand::teal_text());
-        }
         if tab == PaneTab::Progress && row.dot {
             painter.circle_filled(rect.right_top() + vec2(-4.0, 6.0), DOT_R, brand::needs());
         }
+        let closed = closable && close_button(ui, rect);
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.clicked() && !on {
-            clicked = Some(tab);
+        if closed {
+            clicked = Some(Pick::ClosePreview);
+        } else if response.clicked() && !on {
+            clicked = Some(pane_tabs::pick(tab));
         }
         x = rect.right() + TAB_GAP;
     }
     clicked
+}
+
+/// The close button at the right end of a pane tab; true when it was clicked.
+fn close_button(ui: &mut Ui, tab: Rect) -> bool {
+    let rect = Rect::from_center_size(
+        pos2(tab.right() - TAB_PAD_X / 2.0 - CLOSE_W / 2.0, tab.center().y),
+        vec2(CLOSE_W, CLOSE_W),
+    );
+    let response = ui
+        .interact(rect, ui.id().with("pane-tab-close"), Sense::click())
+        .on_hover_text("Close the preview");
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 4.0, brand::item());
+    }
+    let ink = if response.hovered() { brand::text() } else { brand::muted() };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        CLOSE_GLYPH,
+        egui::FontId::proportional(CLOSE_PX),
+        ink,
+    );
+    response.clicked()
+}
+
+struct Parts {
+    picked: Option<Side>,
+    left: f32,
+}
+
+/// The Changes | Commits switch of the History tab, pinned to the right of `header`. While a
+/// file's diff shows neither part is lit, so either closes the file.
+fn history_parts(
+    ui: &mut Ui,
+    header: Rect,
+    (part, file_open): (Side, bool),
+    changes: usize,
+) -> Parts {
+    let labels = pane_tabs::PARTS.map(|(_, label)| label);
+    let badges = pane_tabs::PARTS.map(|(side, _)| (side == Side::Changes).then_some(changes));
+    let lit = pane_tabs::PARTS.iter().position(|(side, _)| *side == part).unwrap_or_default();
+    let active = if file_open { pane_tabs::PARTS.len() } else { lit };
+    let id = ui.id().with("history-parts");
+    let control = segmented::show_badged(
+        ui,
+        id,
+        header.right() - 10.0,
+        header.center().y,
+        (&labels, &badges),
+        active,
+    );
+    let picked =
+        control.clicked.and_then(|index| pane_tabs::PARTS.get(index)).map(|(side, _)| *side);
+    Parts { picked, left: control.left }
 }
 
 /// The panel of a folder tab that holds no git repo: the same card and header, with the folder's
@@ -692,54 +749,82 @@ mod tests {
         }
     }
 
-    fn pane_card(file_open: bool) -> Card {
+    fn pane_card(file_open: bool, previewing: bool) -> Card {
         let mut card = Card::new(true);
-        card.pane = Some(PaneIn { file_open });
+        card.pane = Some(PaneIn { file_open, previewing });
         card.frame(Vec::new());
         card.frame(Vec::new());
         card
     }
 
     #[test]
-    fn the_right_pane_header_is_the_six_tabs_in_the_board_order() {
-        let card = pane_card(false);
-        let labels = ["Preview", "Progress", "Files", "Diff", "History", "Terminal"];
-        let xs: Vec<f32> = labels
-            .iter()
-            .map(|label| card.at(label).unwrap_or_else(|| panic!("{label}: {:?}", card.texts)).x)
-            .collect();
-        assert!(xs.windows(2).all(|pair| pair[0] < pair[1]), "{xs:?}");
+    fn the_right_pane_offers_progress_and_history_only() {
+        let card = pane_card(false, false);
+        let progress = card.at("Progress").unwrap_or_else(|| panic!("{:?}", card.texts));
+        let history = card.at("History").unwrap_or_else(|| panic!("{:?}", card.texts));
+        assert!(progress.x < history.x);
+        for gone in ["Preview", "Files", "Diff", "Terminal"] {
+            assert!(card.at(gone).is_none(), "no {gone} tab: {:?}", card.texts);
+        }
         assert_eq!(card.state.shown, Some(Side::Progress), "a tab with a ledger opens on Progress");
         assert!(card.at("Write it").is_some());
     }
 
     #[test]
-    fn preview_and_terminal_hand_their_room_to_the_window_and_leave_no_card_side_shown() {
-        let mut card = pane_card(false);
-        for (label, tab) in [("Preview", PaneTab::Preview), ("Terminal", PaneTab::Terminal)] {
-            let at = card.at(label).unwrap();
-            card.click(at);
-            assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::Choose(tab)));
-            assert_eq!(card.out.body.map(|(shown, _)| shown), Some(tab), "{label}");
-            assert_eq!(card.state.shown, None, "Cmd+F stays off while {label} shows");
-            assert!(card.at("Write it").is_none());
-        }
-        let history = card.at("History").unwrap();
-        card.click(history);
-        assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::Side(Side::History)));
-        assert_eq!(card.out.body, None);
-        assert_eq!(card.state.shown, Some(Side::History), "Cmd+F finds commits again");
-        assert!(card.at("This branch").is_some());
+    fn preview_appears_while_previewing_hands_its_room_to_the_window_and_its_x_closes_it() {
+        let mut card = pane_card(false, true);
+        let preview = card.at("Preview").expect("a Preview tab while something is previewed");
+        assert!(card.at("History").unwrap().x < preview.x, "Preview comes last");
+        card.click(preview);
+        assert_eq!(card.picks.last(), Some(&Pick::Preview));
+        assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::Preview));
+        assert_eq!(card.state.shown, None, "Cmd+F stays off while Preview shows");
+        assert!(card.at("Write it").is_none());
+        let close = card.at("\u{00d7}").expect("the close button");
+        card.click(close);
+        assert_eq!(card.picks.last(), Some(&Pick::ClosePreview));
+        card.pane = Some(PaneIn { file_open: false, previewing: false });
+        card.frame(Vec::new());
+        assert!(card.at("Preview").is_none(), "the tab goes with the preview");
+        assert_eq!(card.out.room, None);
+        assert_eq!(card.state.shown, Some(Side::Progress));
     }
 
     #[test]
-    fn an_open_file_shows_diff_and_a_click_on_diff_asks_for_the_last_file() {
-        let card = pane_card(true);
-        assert_eq!(card.out.body.map(|(shown, _)| shown), Some(PaneTab::Diff));
-        let mut card = pane_card(false);
-        let diff = card.at("Diff").unwrap();
-        card.click(diff);
-        assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::LastFile));
+    fn a_preview_that_opens_is_the_tab_that_shows() {
+        let mut card = Card::new(true);
+        card.state.pane = Some(PaneTab::Preview);
+        card.pane = Some(PaneIn { file_open: false, previewing: true });
+        card.frame(Vec::new());
+        assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::Preview));
+    }
+
+    #[test]
+    fn an_open_file_shows_inside_history_and_a_part_closes_it() {
+        let mut card = pane_card(true, false);
+        assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::File));
+        assert!(card.at("Changes").is_some() && card.at("Commits").is_some(), "{:?}", card.texts);
+        assert!(card.at("Files").is_none() && card.at("Diff").is_none());
+        assert!(card.at("Write it").is_none());
+        let commits = card.at("Commits").unwrap();
+        card.click(commits);
+        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::History)));
+    }
+
+    #[test]
+    fn history_holds_the_changes_list_and_the_commit_graph() {
+        let mut card = pane_card(false, false);
+        let history = card.at("History").unwrap();
+        card.click(history);
+        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::History)));
+        assert_eq!(card.state.shown, Some(Side::History), "Cmd+F finds commits");
+        assert!(card.at("This branch").is_some(), "the commit graph shows");
+        let changes = card.at("Changes").unwrap();
+        card.click(changes);
+        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::Changes)));
+        assert_eq!(card.state.shown, Some(Side::Changes));
+        assert!(card.at("This branch").is_none(), "the Changes list in its place");
+        assert!(card.at("History").is_some(), "still under the History tab");
     }
 
     #[test]

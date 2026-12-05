@@ -116,7 +116,6 @@ impl Tidewatch {
             Action::Logs(key) => {
                 let tab = self.tabs.items()[self.tabs.active()].id;
                 self.services_ui.show_logs(&key, tab);
-                self.progress_ui.tab(tab).pane = Some(crate::pane_tabs::PaneTab::Terminal);
                 Ok(())
             }
             Action::Run(command, key) => self.services.command(&repo, &key, command).map(drop),

@@ -1,4 +1,5 @@
-//! The Parked pill, at the end of the chat list section of the repo on show, and the list it opens.
+//! The Parked pill, pinned under the chat list's rows with the parked tabs of every repo, and the
+//! list it opens.
 
 use egui::{
     Align2, Color32, CornerRadius, Id, Margin, Pos2, Rect, RectAlign, Sense, Stroke, StrokeKind,
@@ -69,7 +70,7 @@ pub(crate) fn set_dragging(ctx: &egui::Context, dragging: bool) {
     ctx.data_mut(|data| data.insert_temp(Id::new(DRAGGING), dragging));
 }
 
-fn dragging(ctx: &egui::Context) -> bool {
+pub(crate) fn dragging(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<bool>(Id::new(DRAGGING))).unwrap_or(false)
 }
 
@@ -187,7 +188,7 @@ fn list(response: &egui::Response, rows: &[Row], placed: &mut Placed) -> Option<
         })
         .inner_margin(Margin::same(POPOVER_MARGIN));
     egui::Popup::menu(response)
-        .align(RectAlign::BOTTOM_START)
+        .align(RectAlign::TOP_START)
         .gap(6.0)
         .frame(frame)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
