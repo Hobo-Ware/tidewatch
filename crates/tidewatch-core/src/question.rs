@@ -244,21 +244,25 @@ pub fn parse_answers(text: &str) -> Option<Vec<(String, String)>> {
         .collect()
 }
 
-#[derive(Clone)]
-pub struct AskReply {
-    sender: Arc<Sender<Reply>>,
+/// The answer side of a call held open until the owner decides: `ask_user`, and Claude's
+/// `PermissionRequest` hook (`crate::permission_answer`).
+pub struct Held<T> {
+    sender: Arc<Sender<T>>,
     ended: Arc<AtomicBool>,
 }
 
-impl AskReply {
+/// A held `ask_user` call.
+pub type AskReply = Held<Reply>;
+
+impl<T> Held<T> {
     #[must_use]
-    pub fn new(sender: Sender<Reply>) -> Self {
+    pub fn new(sender: Sender<T>) -> Self {
         Self { sender: Arc::new(sender), ended: Arc::new(AtomicBool::new(false)) }
     }
 
     /// Whether the held call took the reply.
     #[must_use]
-    pub fn send(&self, reply: Reply) -> bool {
+    pub fn send(&self, reply: T) -> bool {
         !self.has_ended() && self.sender.send(reply).is_ok()
     }
 
@@ -273,6 +277,12 @@ impl AskReply {
     }
 }
 
+impl<T> Clone for Held<T> {
+    fn clone(&self) -> Self {
+        Self { sender: Arc::clone(&self.sender), ended: Arc::clone(&self.ended) }
+    }
+}
+
 pub struct AskEnd(Arc<AtomicBool>);
 
 impl AskEnd {
@@ -281,19 +291,19 @@ impl AskEnd {
     }
 }
 
-impl std::fmt::Debug for AskReply {
+impl<T> std::fmt::Debug for Held<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AskReply")
+        f.write_str("Held")
     }
 }
 
-impl PartialEq for AskReply {
+impl<T> PartialEq for Held<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.sender, &other.sender)
     }
 }
 
-impl Eq for AskReply {}
+impl<T> Eq for Held<T> {}
 
 fn clean(text: &str) -> Option<String> {
     let text = text.trim();

@@ -27,6 +27,9 @@ const CODEX_MCP_TOKEN_ENV: &str = "TIDEWATCH_MCP_TOKEN";
 /// How long a CLI waits for one Tidewatch tool call: the longest `ask_user` hold and five minutes
 /// more, so the CLI never gives up first. Codex defaults to 60 s and Gemini to 600 s.
 const MCP_TOOL_TIMEOUT_SECS: u64 = ASK_TIMEOUT.as_secs() + 5 * 60;
+/// How long Claude waits for the held `PermissionRequest` answer, in seconds: past the listener's
+/// hold, so Claude never gives up first (its default is 600 s, `og=600000` in the 2.1.337 binary).
+const PERMISSION_HOOK_TIMEOUT_SECS: u64 = ASK_TIMEOUT.as_secs() + 5 * 60;
 const CLAUDE_HOOK_EVENTS: [&str; 8] = [
     "UserPromptSubmit",
     "Notification",
@@ -450,7 +453,11 @@ fn claude_settings_with(
             "headers": { "Authorization": listener.bearer() },
         });
         for event in CLAUDE_HOOK_EVENTS {
-            hooks.insert(event.to_owned(), json!([{ "hooks": [hook.clone()] }]));
+            let mut hook = hook.clone();
+            if event == "PermissionRequest" {
+                hook["timeout"] = json!(PERMISSION_HOOK_TIMEOUT_SECS);
+            }
+            hooks.insert(event.to_owned(), json!([{ "hooks": [hook] }]));
         }
         if let Some(header_file) = extras.hook_header_file {
             let command = curl_answer_command(&listener.hook_url("claude"), header_file);
@@ -930,6 +937,8 @@ mod tests {
         for event in CLAUDE_HOOK_EVENTS {
             assert!(settings["hooks"][event].is_array(), "{event}");
         }
+        assert_eq!(settings["hooks"]["PermissionRequest"][0]["hooks"][0]["timeout"], 2_100);
+        assert!(settings["hooks"]["Stop"][0]["hooks"][0].get("timeout").is_none());
         assert_eq!(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["type"], "http");
         let start = &settings["hooks"]["SessionStart"][0]["hooks"];
         assert_eq!(start.as_array().unwrap().len(), 1);

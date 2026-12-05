@@ -100,6 +100,7 @@ pub mod panel_store;
 pub mod panel_view;
 pub mod path_env;
 pub mod paths;
+pub mod permission_answer;
 pub mod permission_mode;
 pub mod pr;
 pub mod pr_ask;

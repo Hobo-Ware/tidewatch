@@ -2,6 +2,7 @@
 //! reports to.
 //!
 //! - `POST /hook/<agent>` takes a hook payload and emits [`TabEvent::Hook`] when it carries a status.
+//!   Claude's `PermissionRequest` is also held as [`TabEvent::Permission`] until the owner decides.
 //! - `POST /github/<repo token>` takes a repo's GitHub webhook deliveries ([`crate::github_hooks`]): no bearer, the path token and the signature are the check.
 //! - `POST /mcp` is the Tidewatch MCP server ([`crate::mcp`]); `GET` and the other methods get 405.
 //! - Every request needs `Authorization: Bearer <token>`. Tokens are per tab: [`Listener::register_tab`]
@@ -20,7 +21,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,8 +40,9 @@ use crate::mcp::{AskWait, McpReply, TabRole, ToolCtx, handle_post};
 use crate::paths::{
     TidewatchPaths, avatar_asked_file_beside, avatar_file_beside, progress_file_beside,
 };
+use crate::permission_answer::{self, PermissionReply};
 use crate::prompt_answer;
-use crate::status::{parse_hook, scheduled_from_hook};
+use crate::status::{parse_hook, scheduled_from_hook, tool_key_of};
 use crate::workflow_detect;
 
 /// The hook agent whose `UserPromptSubmit` answer reaches the model as context.
@@ -56,7 +58,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const TOKEN_BYTES: usize = 16;
 const PORT_RETRY: Duration = Duration::from_millis(50);
-/// How long a held `ask_user` call waits for the user before the agent is told to take the reversible or recommended option and list it in Needs you.
+/// How long a held `ask_user` call waits for the user before the agent is told to take the reversible or recommended option and list it in Needs you. A held `PermissionRequest` waits as long, then leaves Claude's own dialog to decide.
 pub const ASK_TIMEOUT: Duration = Duration::from_mins(30);
 const ASK_POLL: Duration = Duration::from_millis(500);
 
@@ -177,7 +179,8 @@ impl Listener {
         Self::start_on(listener, paths, repaint)
     }
 
-    /// How long a held `ask_user` call waits from now on (30 minutes unless changed).
+    /// How long a held `ask_user` call or Claude permission request waits from now on (30 minutes
+    /// unless changed).
     pub fn set_ask_timeout(&self, timeout: Duration) {
         let millis = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
         self.shared.ask_timeout_ms.store(millis, Ordering::SeqCst);
@@ -534,7 +537,7 @@ fn route(shared: &Shared, request: &Request, stream: &TcpStream) -> Response {
         return mcp_route(shared, &entry, request, stream);
     }
     match path.strip_prefix("/hook/").filter(|agent| valid_agent_id(agent)) {
-        Some(agent) => hook_route(shared, &entry, agent, request),
+        Some(agent) => hook_route(shared, &entry, agent, request, stream),
         None => Response::error(404, "not found"),
     }
 }
@@ -544,7 +547,13 @@ fn valid_agent_id(agent: &str) -> bool {
         && agent.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn hook_route(shared: &Shared, entry: &Entry, agent: &str, request: &Request) -> Response {
+fn hook_route(
+    shared: &Shared,
+    entry: &Entry,
+    agent: &str,
+    request: &Request,
+    stream: &TcpStream,
+) -> Response {
     if request.method != "POST" {
         return Response::method_not_allowed();
     }
@@ -561,8 +570,46 @@ fn hook_route(shared: &Shared, entry: &Entry, agent: &str, request: &Request) ->
         shared.emit(entry, TabEvent::Hook(event));
     }
     let reply = session_start_reply(shared, entry, agent, &payload)
-        .or_else(|| prompt_reply(shared, entry, agent, &payload));
+        .or_else(|| prompt_reply(shared, entry, agent, &payload))
+        .or_else(|| permission_reply(shared, entry, agent, &payload, stream));
     Response::json(200, reply.unwrap_or_else(|| "{}".into()))
+}
+
+/// Holds Claude's `PermissionRequest` until the owner decides on the card, the hold runs out, the
+/// tab lets go of it or Claude hangs up. `None` (an empty answer) leaves Claude's dialog to decide.
+fn permission_reply(
+    shared: &Shared,
+    entry: &Entry,
+    agent: &str,
+    payload: &serde_json::Value,
+    stream: &TcpStream,
+) -> Option<String> {
+    let event = payload.get("hook_event_name").and_then(serde_json::Value::as_str);
+    if event != Some("PermissionRequest") || agent != PROMPT_ANSWERING_AGENT {
+        return None;
+    }
+    let tool = payload.get("tool_name")?.as_str()?.to_owned();
+    let key = tool_key_of(payload)?;
+    let input = payload.get("tool_input").cloned().unwrap_or(serde_json::Value::Null);
+    let (sender, receiver) = channel();
+    let reply = PermissionReply::new(sender);
+    let end = reply.end_mark();
+    shared.emit(entry, TabEvent::Permission { key, tool, input: input.clone(), reply });
+    let hold = Duration::from_millis(shared.ask_timeout_ms.load(Ordering::SeqCst));
+    let started = Instant::now();
+    let answer = loop {
+        match receiver.recv_timeout(ASK_POLL) {
+            Ok(decision) => break Some(permission_answer::decision_json(&input, &decision)),
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => {
+                if started.elapsed() >= hold || !client_waits(stream) {
+                    break None;
+                }
+            }
+        }
+    };
+    end.mark();
+    answer
 }
 
 /// The answer to Claude's `SessionStart` after a resume or a compaction: the refresh line, so the

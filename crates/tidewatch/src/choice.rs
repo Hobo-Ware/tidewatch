@@ -1,10 +1,14 @@
 //! The one way a choice reaches the agent (pure): every question the owner can answer, whether
 //! Claude's menu, a held `ask_user` call or a Needs you line of the progress report, carries a
-//! `Route`, and `deliver` turns an answer into what is sent along that route.
+//! `Route`, and `deliver` turns an answer into what is sent along that route. A Claude menu or
+//! permission prompt whose `PermissionRequest` hook is held answers through it (`HeldPermission`);
+//! the keys are the fallback.
 
+use serde_json::Value;
+use tidewatch_core::permission_answer::{DENIED_TEXT, Decision, PermissionReply, QUESTION_TOOL};
 use tidewatch_core::question::{self, Question, Reply, answer_line, late_answer_text};
 
-use crate::reader_keys;
+use crate::reader_keys::{self, Answer};
 use crate::reader_rows::Origin;
 
 /// The button that closes a choice so the owner can answer in their own words, and what the
@@ -96,6 +100,61 @@ pub(crate) fn typed_message(questions: &[Question], reply: Reply, skip_text: &st
             .join("\n"),
         Reply::Skipped => skip_text.to_owned(),
         Reply::Chat(text) => text,
+    }
+}
+
+/// Claude's `PermissionRequest` hook for one tool call, held by the listener until the card answers.
+#[derive(Clone, Debug)]
+pub(crate) struct HeldPermission {
+    /// The tool call's key, which its start and end hooks carry too.
+    pub(crate) key: String,
+    /// The questions, when the call is `AskUserQuestion`.
+    questions: Option<Vec<Question>>,
+    reply: PermissionReply,
+}
+
+impl HeldPermission {
+    pub(crate) fn new(key: String, tool: &str, input: &Value, reply: PermissionReply) -> Self {
+        let questions =
+            if tool == QUESTION_TOOL { question::from_claude_input(input) } else { None };
+        Self { key, questions, reply }
+    }
+
+    /// Whether this is the request of the menu that asks `questions`.
+    pub(crate) fn asks(&self, questions: &[Question]) -> bool {
+        self.questions.as_ref().is_some_and(|held| {
+            held.len() == questions.len()
+                && held.iter().zip(questions).all(|(held, asked)| held.text == asked.text)
+        })
+    }
+
+    pub(crate) fn is_question(&self) -> bool {
+        self.questions.is_some()
+    }
+
+    /// Whether the held request took the decision; false once Claude stopped waiting.
+    pub(crate) fn send(&self, decision: Decision) -> bool {
+        self.reply.send(decision)
+    }
+}
+
+/// What `reply` to a Claude menu tells its held hook. A skip and a chat deny the call with the
+/// skip text or the owner's own words, so the agent reads them instead of an answer.
+pub(crate) fn hook_decision(reply: Reply, skip_text: &str) -> Decision {
+    let deny = |message: String| Decision::Deny { message, interrupt: false };
+    match reply {
+        Reply::Answered(given) => Decision::Answer(given),
+        Reply::Skipped => deny(skip_text.to_owned()),
+        Reply::Chat(text) if text.trim().is_empty() => deny(question::CHAT_INSTEAD_TEXT.to_owned()),
+        Reply::Chat(text) => deny(text),
+    }
+}
+
+/// What Allow or Deny on the permission card tells the held hook. Deny ends the turn, as Esc does.
+pub(crate) fn permission_decision(answer: Answer) -> Decision {
+    match answer {
+        Answer::Allow => Decision::Allow,
+        Answer::Deny => Decision::Deny { message: DENIED_TEXT.to_owned(), interrupt: true },
     }
 }
 
@@ -192,6 +251,40 @@ mod tests {
                 assert_eq!(deliver(route, &asked(), Reply::Chat(empty.into()), "skip"), want);
             }
         }
+    }
+
+    #[test]
+    fn a_reply_to_a_held_claude_menu_becomes_its_hook_decision() {
+        let deny = |message: &str| Decision::Deny { message: message.into(), interrupt: false };
+        let cases = [
+            (Reply::Answered(run()), Decision::Answer(run())),
+            (Reply::Skipped, deny("skip")),
+            (Reply::Chat("We'll just test live.".into()), deny("We'll just test live.")),
+            (Reply::Chat("  ".into()), deny(question::CHAT_INSTEAD_TEXT)),
+        ];
+        for (reply, want) in cases {
+            assert_eq!(hook_decision(reply.clone(), "skip"), want, "{reply:?}");
+        }
+        assert_eq!(permission_decision(Answer::Allow), Decision::Allow);
+        assert_eq!(
+            permission_decision(Answer::Deny),
+            Decision::Deny { message: DENIED_TEXT.into(), interrupt: true }
+        );
+    }
+
+    #[test]
+    fn a_held_request_belongs_to_the_menu_with_the_same_questions() {
+        let (sender, _receiver) = std::sync::mpsc::channel();
+        let input = serde_json::json!({"questions": [{"question": "Where?",
+            "options": [{"label": "Stage"}, {"label": "Run"}]}]});
+        let held =
+            HeldPermission::new("k".into(), QUESTION_TOOL, &input, PermissionReply::new(sender));
+        assert!(held.is_question() && held.asks(&asked()));
+        let other = vec![Question { text: "When?".into(), ..asked().remove(0) }];
+        assert!(!held.asks(&other));
+        let (sender, _receiver) = std::sync::mpsc::channel();
+        let bash = HeldPermission::new("k".into(), "Bash", &input, PermissionReply::new(sender));
+        assert!(!bash.is_question() && !bash.asks(&asked()));
     }
 
     #[test]
