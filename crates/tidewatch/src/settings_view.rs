@@ -49,6 +49,8 @@ pub(crate) enum Action {
     DoneCheck(bool),
     /// The Chat switch for animated emoji moved: the new value. Applies at once too.
     AnimateEmoji(bool),
+    /// The Chat card's Turns control moved: how much of each turn the Reader shows. Applies at once too.
+    ReaderDensity(tidewatch_core::prefs::Density),
     KeepAwake(bool),
     /// The Save mode switch moved: the new value. Applies at once too.
     SaveMode(bool),

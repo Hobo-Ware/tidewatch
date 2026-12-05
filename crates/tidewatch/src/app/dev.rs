@@ -91,7 +91,8 @@ impl Tidewatch {
     }
 
     /// `TIDEWATCH_DEV_SEE=rows,confirm`: a short chat with Tidewatch's own rows in the first agent
-    /// tab, and a conflict message waiting for its first Send once that tab's watch exists.
+    /// tab, and a conflict message waiting for its first Send once that tab's watch exists. `turns`
+    /// and `turns,live` seed agent turns instead.
     pub(super) fn drive_dev_see(&mut self) {
         let Some(what) = self.dev_reader.see().map(str::to_owned) else { return };
         let Some(id) = self.tabs.items().iter().find_map(|tab| {
@@ -112,6 +113,13 @@ impl Tidewatch {
         {
             crate::dev_see::seed(&mut agent.reader.rows, super::wall_ms() as i64);
             agent.reader.dev_found();
+        }
+        let has = |name: &str| what.split(',').any(|part| part.trim() == name);
+        if has("turns")
+            && let Some(agent) = self.tabs.agent_mut(id)
+        {
+            let entries = crate::dev_see::turns(super::wall_ms() as i64, has("live"));
+            agent.reader.dev_add(entries);
         }
         self.dev_reader.seen();
     }

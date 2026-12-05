@@ -301,6 +301,29 @@ impl Tidewatch {
         agent.reader.view.commands = self.slash.entries(ctx, claude_dir.as_deref(), &folder);
     }
 
+    /// The footer of the newest report: the branch's changed files and the tab's pull requests.
+    fn feed_turn_footer(&mut self, ctx: &egui::Context, active_id: u64) {
+        let dir = self.workspace().dir().to_path_buf();
+        let mut prs: Vec<(i64, crate::turn_view::PrLink)> =
+            self.link_live.board(active_id).map_or_else(Vec::new, |board| {
+                board
+                    .links
+                    .iter()
+                    .filter_map(|link| {
+                        crate::turn_view::PrLink::of(&link.url).map(|pr| (link.first_seen_ms, pr))
+                    })
+                    .collect()
+            });
+        prs.sort_by_key(|(seen, _)| std::cmp::Reverse(*seen));
+        let pane = self.tabs.active_pane_mut();
+        let folder = pane.worktree.as_ref().map_or(dir, |worktree| worktree.path.clone());
+        let Some(agent) = pane.agent.as_mut() else { return };
+        let finished = !matches!(agent.run.status(), tidewatch_core::status::AgentStatus::Working);
+        let turn = agent.reader.rows.newest_seq().filter(|_| finished);
+        agent.reader.view.footer.files = self.branch_files.files(ctx, &folder, turn);
+        agent.reader.view.footer.prs = prs.into_iter().map(|(_, pr)| pr).take(3).collect();
+    }
+
     pub(super) fn show_reader(
         &mut self,
         ui: &mut egui::Ui,
@@ -314,6 +337,7 @@ impl Tidewatch {
         match shown {
             Some(Shown::Reader) => {
                 self.offer_slash_commands(ctx);
+                self.feed_turn_footer(ctx, active_id);
                 let parts = self.review_parts(active_id);
                 let notes = self.views.get(&active_id).map(|view| &view.notes);
                 let review =

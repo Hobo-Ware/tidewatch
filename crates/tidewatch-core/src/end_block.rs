@@ -18,7 +18,12 @@ impl EndBlock {
     /// True when the `Needs you` section asks for something, not "nothing".
     #[must_use]
     pub fn needs_input(&self) -> bool {
-        self.needs_you.iter().any(|item| !is_nothing(item))
+        self.asks().next().is_some()
+    }
+
+    /// The `Needs you` items that ask for something.
+    pub fn asks(&self) -> impl Iterator<Item = &str> {
+        self.needs_you.iter().map(String::as_str).filter(|item| !is_nothing(item))
     }
 }
 
@@ -76,20 +81,48 @@ fn bullet(line: &str) -> Option<&str> {
 /// complete block.
 #[must_use]
 pub fn parse(message: &str) -> Option<EndBlock> {
+    split(message).map(|split| split.block)
+}
+
+/// A message cut around its last end block: the text before the `Done` heading, the block, and
+/// the text after the last `Next` item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Split<'a> {
+    pub before: &'a str,
+    pub block: EndBlock,
+    pub after: &'a str,
+}
+
+/// Cuts `message` around its last complete end block. `None` when it has none.
+#[must_use]
+pub fn split(message: &str) -> Option<Split<'_>> {
     let lines: Vec<&str> = message.lines().collect();
     let heads = heads(&lines);
     let start = last_block(&heads)?;
     let mut block = EndBlock::default();
+    let mut block_end = lines.len();
     for (n, (index, section, rest)) in heads[start..start + 3].iter().enumerate() {
         let end = heads.get(start + n + 1).map_or(lines.len(), |next| next.0);
-        let items = items(rest, &lines[index + 1..end]);
+        let (items, used) = items(rest, &lines[index + 1..end]);
+        block_end = index + 1 + used;
         match section {
             Section::Done => block.done = items,
             Section::NeedsYou => block.needs_you = items,
             Section::Next => block.next = items,
         }
     }
-    Some(block)
+    let offsets: Vec<usize> = std::iter::once(0)
+        .chain(message.split_inclusive('\n').scan(0, |at, line| {
+            *at += line.len();
+            Some(*at)
+        }))
+        .collect();
+    let at = |line: usize| offsets.get(line).copied().unwrap_or(message.len());
+    Some(Split {
+        before: &message[..at(heads[start].0)],
+        block,
+        after: &message[at(block_end).min(message.len())..],
+    })
 }
 
 fn heads<'a>(lines: &[&'a str]) -> Vec<(usize, Section, &'a str)> {
@@ -129,14 +162,16 @@ pub fn caption_lines(message: &str) -> Vec<(usize, &'static str)> {
         .collect()
 }
 
-fn items(same_line: &str, body: &[&str]) -> Vec<String> {
+/// The items of one section, and how many of `body`'s lines they took.
+fn items(same_line: &str, body: &[&str]) -> (Vec<String>, usize) {
     let mut items: Vec<String> = Vec::new();
     if !same_line.is_empty() {
         items.push(same_line.to_owned());
     }
     let mut started = !items.is_empty();
     let mut blank = false;
-    for line in body {
+    let mut used = 0;
+    for (index, line) in body.iter().enumerate() {
         if line.trim().is_empty() {
             blank = started;
             continue;
@@ -154,8 +189,9 @@ fn items(same_line: &str, body: &[&str]) -> Vec<String> {
         }
         started = true;
         blank = false;
+        used = index + 1;
     }
-    items
+    (items, used)
 }
 
 #[cfg(test)]
@@ -171,6 +207,25 @@ mod tests {
         assert_eq!(block.needs_you, ["nothing"]);
         assert_eq!(block.next, ["review the diff"]);
         assert!(!block.needs_input());
+    }
+
+    #[test]
+    fn split_keeps_the_text_before_the_block_and_after_its_last_next_item() {
+        let cases = [
+            (HOUSE, "Added the helper and a test.\n\n", ""),
+            ("Intro.\n**Done**\n- a\n**Needs you**\n- b\n**Next**\n- c", "Intro.\n", ""),
+            (
+                "**Done**\n- a\n\n**Needs you**\n- nothing\n\n**Next**\n- c\n\nPS: one more thing.",
+                "",
+                "\nPS: one more thing.",
+            ),
+        ];
+        for (text, before, after) in cases {
+            let split = split(text).unwrap_or_else(|| panic!("no block in {text:?}"));
+            assert_eq!((split.before, split.after), (before, after), "{text:?}");
+            assert_eq!(Some(split.block), parse(text), "{text:?}");
+        }
+        assert_eq!(split("No block here."), None);
     }
 
     #[test]

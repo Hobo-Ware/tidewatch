@@ -16,6 +16,7 @@ pub mod avatar_icons;
 pub mod avatar_mcp;
 pub mod avatar_store;
 pub mod background;
+pub mod branch_files;
 pub mod branch_name;
 pub mod changes;
 pub mod checklist;

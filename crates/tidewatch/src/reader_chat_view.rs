@@ -1,16 +1,12 @@
-//! Draws the Reader's chat: the user's messages as right-aligned bubbles and each agent turn as one
-//! left bubble with the tab's face beside it, holding the last thing the agent wrote, a chip over it
-//! for the progress notes written before (`12 updates`, a muted list on a click), one row of counted
-//! chips under it and, on a click, one mono list of every call of the turn. A turn still running
-//! shows a live pill under its latest text, or instead of a bubble until its text arrives. The
-//! grouping and the words are `reader_turns`.
+//! Draws the Reader's chat: the user's messages as right-aligned bubbles beside the owner's face,
+//! slash commands and their output, and the pieces an agent turn shares with `turn_view` (the face,
+//! the meta line, the bubble's sizes, the pending pill).
 
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::epaint::text::{LayoutJob, TextFormat};
+use egui::epaint::text::LayoutJob;
 use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, OutputCommand, Painter,
     Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind, TextStyle, Ui, pos2,
@@ -35,8 +31,7 @@ use crate::pictures::{self, Source};
 use crate::progress_ring::paint_spinner;
 use crate::reader_markdown::{self, Piece};
 use crate::reader_rows::{Kind, Row, ToolKind};
-use crate::reader_turns::{self, Body, Call, Group, Section};
-use crate::reader_view::{ellipsized, output_preview, split_label};
+use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
 use crate::screen_kit::{body, mono};
 use crate::tidewatch_view::{self, Click};
@@ -49,28 +44,25 @@ const HEADING_PX: f32 = 22.0;
 const USER_SHARE: f32 = 0.62;
 const AGENT_SHARE: f32 = 0.82;
 const AVATAR: f32 = 32.0;
-const AVATAR_GAP: f32 = 12.0;
-const META_H: f32 = 16.0;
+pub(crate) const AVATAR_GAP: f32 = 12.0;
+pub(crate) const META_H: f32 = 16.0;
 const QUEUED_OPACITY: f32 = 0.55;
 const QUEUED_SPIN: f32 = 11.0;
 const QUEUED_GAP: f32 = 6.0;
-const META_GAP: f32 = 6.0;
-const OUTER: f32 = 10.0;
-pub(crate) const CHIP_H: f32 = crate::screen_kit::Size::Compact.height();
-pub(crate) const CHIP_GAP: f32 = 8.0;
-const TOGGLE_H: f32 = crate::screen_kit::Size::Compact.height();
-const LIVE_H: f32 = 32.0;
-const BUBBLE_PAD: Margin = Margin { left: 16, right: 16, top: 12, bottom: 12 };
+pub(crate) const META_GAP: f32 = 6.0;
+pub(crate) const OUTER: f32 = 10.0;
+pub(crate) const LIVE_H: f32 = 32.0;
+pub(crate) const BUBBLE_PAD: Margin = Margin { left: 16, right: 16, top: 12, bottom: 12 };
 const USER_PAD: Margin = Margin { left: 16, right: 16, top: 10, bottom: 10 };
 const USER_RADIUS: CornerRadius = CornerRadius { nw: 16, ne: 16, se: 4, sw: 16 };
-const AGENT_RADIUS: CornerRadius = CornerRadius { nw: 4, ne: 16, se: 16, sw: 16 };
+pub(crate) const AGENT_RADIUS: CornerRadius = CornerRadius { nw: 4, ne: 16, se: 16, sw: 16 };
 fn user_fill() -> Color32 {
     brand::teal_nav()
 }
 const LIST_SLACK: f32 = 32.0;
 const TEXT_SLACK: f32 = 8.0;
 const NOTE_GAP: f32 = 6.0;
-const JOIN_GAP: f32 = 10.0;
+pub(crate) const JOIN_GAP: f32 = 10.0;
 const ANSWER_QUESTION_PX: f32 = 14.0;
 const ANSWER_HEAD_PX: f32 = 12.0;
 const ANSWER_PX: f32 = crate::screen_kit::TEXT_TITLE;
@@ -96,6 +88,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) waiting: bool,
     /// Set in a sub-agent's chat: who wrote its prompt.
     pub(crate) parent: Option<Parent<'a>>,
+    /// How much of each finished turn shows before the owner opens or closes it.
+    pub(crate) density: tidewatch_core::prefs::Density,
 }
 
 /// Whether a message stamped `at_ms` came in after the tab started (`after_ms`), not from history.
@@ -199,7 +193,7 @@ pub(crate) fn web_markdown(ui: &mut Ui, text: &str, captions: bool) {
     });
 }
 
-fn meta(ui: &mut Ui, text: &str, align: Align) {
+pub(crate) fn meta(ui: &mut Ui, text: &str, align: Align) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, META_H), Sense::hover());
     let painter = ui.painter();
@@ -696,92 +690,6 @@ fn background_row(ui: &mut Ui, name: &str, result: &TaskResult) {
         });
 }
 
-/// Draws turn `group` of `list`: header with the reply pager, the updates chip, bubble, chips and the
-/// open lists. Flips `open` for the turn when a chip is clicked; `pages` holds the reply each turn
-/// shows, as pages back from its newest.
-pub(crate) fn turn(
-    ui: &mut Ui,
-    scene: &Scene<'_>,
-    list: &[&Row],
-    group: &Group,
-    (open, pages): (&mut HashSet<u64>, &mut HashMap<u64, usize>),
-    width: f32,
-) {
-    let back = pages.get(&group.key).copied().unwrap_or(0);
-    let live = scene.running && !group.closed;
-    let has_text = !group.texts.is_empty();
-    let listing = open.contains(&group.key) && !group.calls.is_empty();
-    let notes_label = group.notes_label();
-    let notes_listing = open.contains(&group.notes_key()) && notes_label.is_some();
-    let column = agent_width(width);
-    let mut toggled = false;
-    let mut notes_toggled = false;
-    ui.add_space(OUTER);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let headed = has_text || !live;
-        ui.vertical(|ui| {
-            if headed {
-                ui.add_space(META_H + META_GAP);
-            }
-            face(ui, scene);
-        });
-        ui.add_space(AVATAR_GAP);
-        ui.vertical(|ui| {
-            ui.set_width(column);
-            if headed {
-                let span = reader_turns::span_label(group.started_ms, group.ended_ms, scene.zone);
-                let head = match span {
-                    Some(span) => format!("{} \u{b7} {span}", scene.profile),
-                    None => scene.profile.to_owned(),
-                };
-                let paged = group.page_label(back).map(|label| (label, group.page_count()));
-                meta(ui, &head, Align::Min);
-                if let Some((label, count)) = paged {
-                    let row = ui.min_rect();
-                    let row = Rect::from_min_max(pos2(row.left(), row.bottom() - META_H), row.max);
-                    if let Some(older) = pager(ui, row, group.key, &label, (back, count)) {
-                        pages.insert(group.key, reader_turns::step_page(back, count, older));
-                    }
-                }
-                ui.add_space(META_GAP);
-            }
-            if let Some(label) = &notes_label {
-                notes_toggled |= notes_chip(ui, label, notes_listing);
-                if notes_listing {
-                    ui.add_space(CHIP_GAP);
-                    notes_list(ui, list, group, column);
-                }
-                ui.add_space(CHIP_GAP);
-            }
-            if has_text {
-                let fresh = is_fresh(group.ended_ms.or(group.started_ms), scene.fresh_after_ms);
-                bubble(ui, list, group.page(back), column, fresh);
-            }
-            if live {
-                if has_text {
-                    ui.add_space(CHIP_GAP);
-                }
-                toggled |= live_row(ui, scene, list, group, column);
-            } else if !group.chips.is_empty() {
-                ui.add_space(CHIP_GAP);
-                toggled |= summary_row(ui, group, listing, column);
-            }
-            if listing {
-                ui.add_space(CHIP_GAP);
-                call_list(ui, scene.root, list, group, column);
-            }
-        });
-    });
-    ui.add_space(OUTER);
-    if toggled {
-        reader_turns::toggle(open, group.key);
-    }
-    if notes_toggled {
-        reader_turns::toggle(open, group.notes_key());
-    }
-}
-
 /// The agent has been asked and has written nothing yet: the face and a live pill.
 pub(crate) fn pending(ui: &mut Ui, scene: &Scene<'_>, width: f32) {
     ui.add_space(OUTER);
@@ -798,7 +706,7 @@ pub(crate) fn pending(ui: &mut Ui, scene: &Scene<'_>, width: f32) {
     ui.ctx().request_repaint_after(Duration::from_secs(1));
 }
 
-fn face(ui: &mut Ui, scene: &Scene<'_>) {
+pub(crate) fn face(ui: &mut Ui, scene: &Scene<'_>) {
     let (rect, _) = ui.allocate_exact_size(vec2(AVATAR, AVATAR), Sense::hover());
     let fallback;
     let face = if let Some(face) = scene.face {
@@ -810,172 +718,9 @@ fn face(ui: &mut Ui, scene: &Scene<'_>) {
     paint_face(ui.ctx(), ui.painter(), rect, face);
 }
 
-/// `‹ 2 of 3 ›` at the right end of the header `row`: `Some(true)` when the older arrow is clicked,
-/// `Some(false)` for the newer one. An arrow with nothing past it is drawn faint and takes no click.
-fn pager(
-    ui: &mut Ui,
-    row: Rect,
-    key: u64,
-    label: &str,
-    (back, count): (usize, usize),
-) -> Option<bool> {
-    const ARROW_W: f32 = 18.0;
-    let painter = ui.painter().clone();
-    let galley = painter.layout_no_wrap(label.to_owned(), body(12.0), brand::soft());
-    let newer = Rect::from_min_size(pos2(row.right() - ARROW_W, row.top()), vec2(ARROW_W, META_H));
-    let text_x = newer.left() - 4.0 - galley.size().x;
-    let older = Rect::from_min_size(pos2(text_x - 4.0 - ARROW_W, row.top()), vec2(ARROW_W, META_H));
-    painter.galley(pos2(text_x, row.center().y - galley.size().y / 2.0), galley, brand::soft());
-    let mut clicked = None;
-    for (rect, is_older, can) in [(older, true, back + 1 < count), (newer, false, back > 0)] {
-        let id = ui.id().with(("page", key, is_older));
-        let response =
-            ui.interact(rect.expand(4.0), id, if can { Sense::click() } else { Sense::hover() });
-        let ink = match (can, response.hovered()) {
-            (false, _) => brand::faint(),
-            (true, true) => brand::teal_text(),
-            (true, false) => brand::soft(),
-        };
-        let c = rect.center();
-        let tip = if is_older { -2.5 } else { 2.5 };
-        let stroke = Stroke::new(1.4, ink);
-        painter.line_segment([c + vec2(-tip, -4.0), c + vec2(tip, 0.0)], stroke);
-        painter.line_segment([c + vec2(tip, 0.0), c + vec2(-tip, 4.0)], stroke);
-        if can && response.clicked() {
-            clicked = Some(is_older);
-        }
-    }
-    clicked
-}
-
-fn bubble(ui: &mut Ui, list: &[&Row], answers: &[usize], column: f32, fresh: bool) {
-    if answers.is_empty() {
-        return;
-    }
-    Frame::new()
-        .fill(brand::card())
-        .stroke(Stroke::new(1.0, brand::card_line()))
-        .corner_radius(AGENT_RADIUS)
-        .inner_margin(BUBBLE_PAD)
-        .show(ui, |ui| {
-            ui.set_width(column - f32::from(BUBBLE_PAD.left + BUBBLE_PAD.right) - 2.0);
-            chat_text(ui, |ui| {
-                for (n, index) in answers.iter().enumerate() {
-                    if n > 0 {
-                        ui.add_space(JOIN_GAP);
-                    }
-                    let row = list[*index];
-                    ui.push_id(row.seq, |ui| {
-                        let ctx = ui.ctx().clone();
-                        emoji_motion::fresh_scope(&ctx, fresh, || agent_markdown(ui, &row.text));
-                    });
-                }
-            });
-        });
-}
-
-fn summary_row(ui: &mut Ui, group: &Group, open: bool, column: f32) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(column, TOGGLE_H), Sense::hover());
-    let painter = ui.painter().clone();
-    let label = painter.layout_no_wrap(group.steps_label(), body(12.0), brand::soft());
-    let chip =
-        Rect::from_min_size(rect.min, vec2(11.0 + 12.0 + 6.0 + label.size().x + 11.0, TOGGLE_H));
-    let response = ui.interact(chip, ui.id().with(("steps", group.key)), Sense::click());
-    let hot = open || response.hovered();
-    let (line, ink) = if hot {
-        (brand::teal(), brand::teal_text())
-    } else {
-        (brand::field_line(), brand::soft())
-    };
-    painter.rect_stroke(
-        chip,
-        CornerRadius::same(crate::screen_kit::Size::Compact.radius()),
-        Stroke::new(1.0, line),
-        StrokeKind::Inside,
-    );
-    let at = pos2(chip.left() + 11.0 + 6.0, chip.center().y);
-    let tip = if open { -3.0 } else { 3.0 };
-    let stroke = Stroke::new(1.4, ink);
-    painter.line_segment([at + vec2(-4.0, -tip / 2.0), at + vec2(0.0, tip / 2.0)], stroke);
-    painter.line_segment([at + vec2(0.0, tip / 2.0), at + vec2(4.0, -tip / 2.0)], stroke);
-    painter.galley(
-        pos2(chip.left() + 11.0 + 12.0 + 6.0, chip.center().y - label.size().y / 2.0),
-        label,
-        ink,
-    );
-    let mut right = rect.right();
-    if let Some(took) = group.elapsed_ms() {
-        let galley =
-            painter.layout_no_wrap(reader_turns::duration_label(took), body(12.0), brand::faint());
-        right -= galley.size().x;
-        painter.galley(
-            pos2(right, rect.center().y - galley.size().y / 2.0),
-            galley,
-            brand::faint(),
-        );
-        right -= 10.0;
-    }
-    let mut x = chip.right() + 10.0;
-    let failed = group.failed();
-    let tail = (failed > 0).then(|| {
-        painter.layout_no_wrap(format!("\u{b7} {failed} failed"), body(12.0), brand::orange())
-    });
-    let room = right - x - tail.as_ref().map_or(0.0, |galley| galley.size().x + 6.0);
-    let galley = ellipsized(&painter, &group.summary(), body(12.0), brand::muted(), room.max(0.0));
-    let width = galley.size().x;
-    painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, brand::muted());
-    x += width + 6.0;
-    if let Some(galley) = tail {
-        painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, brand::orange());
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-/// The progress notes the agent wrote before its answer, folded: a click opens them.
-fn notes_chip(ui: &mut Ui, label: &str, open: bool) -> bool {
-    ui.horizontal(|ui| pill_chip(ui, label, (false, open), paint_notes_icon).clicked()).inner
-}
-
-fn pill_chip(
-    ui: &mut Ui,
-    label: &str,
-    (failed, open): (bool, bool),
-    icon: impl FnOnce(&Painter, Pos2, Color32),
-) -> Response {
-    let ink = if failed { brand::orange() } else { brand::soft() };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), body(13.0), ink);
-    let icon_w = 14.0;
-    let width = 12.0 + icon_w + 6.0 + galley.size().x + 12.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CHIP_H), Sense::click());
-    let line = match (failed, response.hovered() || open) {
-        (true, true) => brand::orange(),
-        (true, false) => brand::orange().gamma_multiply(0.55),
-        (false, true) => brand::field_line(),
-        (false, false) => brand::card_line(),
-    };
-    let painter = ui.painter();
-    let radius = CornerRadius::same(crate::screen_kit::Size::Compact.radius());
-    if failed {
-        painter.rect_filled(rect, radius, brand::orange().gamma_multiply(0.08));
-    }
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
-    let icon_ink = if failed { brand::orange() } else { brand::muted() };
-    icon(painter, pos2(rect.left() + 12.0 + icon_w / 2.0, rect.center().y), icon_ink);
-    let text_at = pos2(rect.left() + 12.0 + icon_w + 6.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley(text_at, galley, ink);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 fn icon_point(center: Pos2, x: f32, y: f32) -> Pos2 {
     let s = 14.0 / 24.0;
     center + vec2((x - 12.0) * s, (y - 12.0) * s)
-}
-
-fn paint_notes_icon(painter: &Painter, center: Pos2, ink: Color32) {
-    let stroke = Stroke::new(1.4, ink);
-    for (y, end) in [(7.0, 20.0), (12.0, 20.0), (17.0, 13.0)] {
-        painter.line_segment([icon_point(center, 4.0, y), icon_point(center, end, y)], stroke);
-    }
 }
 
 fn paint_icon(painter: &Painter, center: Pos2, kind: ToolKind, ink: Color32) {
@@ -1026,56 +771,6 @@ fn paint_icon(painter: &Painter, center: Pos2, kind: ToolKind, ink: Color32) {
     }
 }
 
-/// The live row of a turn: a teal pill with the call it is on and how far it has got. A click on
-/// the count opens the list.
-fn live_row(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], group: &Group, column: f32) -> bool {
-    let tool = group.current.and_then(|index| match &list[index].kind {
-        Kind::Tool(tool) => Some(tool),
-        _ => None,
-    });
-    let waiting = scene.waiting && tool.is_some_and(|tool| !tool.done);
-    let (verb, command) = match tool {
-        Some(tool) => {
-            let line = split_label(&tool.label, scene.root);
-            let verb =
-                if waiting { "Waiting for permission" } else { reader_turns::live_verb(tool.kind) };
-            (verb, Some(format!("{}{}", line.dir, line.leaf)))
-        }
-        None => ("Working", None),
-    };
-    let elapsed = group.started_ms.map(|from| (scene.now_ms - from).max(0));
-    let so_far = match (group.so_far(), elapsed) {
-        (Some(count), Some(took)) => {
-            Some(format!("{} \u{b7} {count}", reader_turns::duration_label(took)))
-        }
-        (Some(count), None) => Some(count),
-        (None, Some(took)) => Some(reader_turns::duration_label(took)),
-        (None, None) => None,
-    };
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing = vec2(10.0, 0.0);
-        let count_w = so_far.as_ref().map_or(0.0, |text| {
-            ui.painter().layout_no_wrap(text.clone(), body(13.0), brand::faint()).size().x + 10.0
-        });
-        pill(ui, verb, command.as_deref(), waiting, (column - count_w).max(120.0));
-        if let Some(text) = so_far {
-            let galley = ui.painter().layout_no_wrap(text, body(13.0), brand::faint());
-            let (rect, response) =
-                ui.allocate_exact_size(vec2(galley.size().x, LIVE_H), Sense::click());
-            let ink = if response.hovered() { brand::soft() } else { brand::faint() };
-            ui.painter().galley(
-                pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
-                galley,
-                ink,
-            );
-            clicked = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
-        }
-    });
-    ui.ctx().request_repaint_after(Duration::from_secs(1));
-    clicked
-}
-
 fn pill(ui: &mut Ui, verb: &str, command: Option<&str>, waiting: bool, max_w: f32) {
     let (ink, fill, line) = if waiting {
         (brand::orange(), brand::orange().gamma_multiply(0.08), brand::orange().gamma_multiply(0.4))
@@ -1111,155 +806,6 @@ fn pill(ui: &mut Ui, verb: &str, command: Option<&str>, waiting: bool, max_w: f3
             galley,
             brand::soft(),
         );
-    }
-}
-
-fn notes_list(ui: &mut Ui, list: &[&Row], group: &Group, column: f32) {
-    Frame::new()
-        .fill(brand::sunken())
-        .stroke(Stroke::new(1.0, brand::sidebar_line()))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_width(column - 26.0);
-            ui.visuals_mut().override_text_color = Some(brand::muted());
-            chat_text(ui, |ui| {
-                for (n, index) in group.notes().iter().enumerate() {
-                    if n > 0 {
-                        ui.add_space(NOTE_GAP);
-                    }
-                    let row = list[*index];
-                    ui.push_id(row.seq, |ui| agent_markdown(ui, row.text.trim()));
-                }
-            });
-        });
-}
-
-fn call_list(ui: &mut Ui, root: Option<&Path>, list: &[&Row], group: &Group, column: f32) {
-    let calls: Vec<Call<'_>> = group
-        .calls
-        .iter()
-        .filter_map(|index| match &list[*index].kind {
-            Kind::Tool(tool) => {
-                let line = split_label(&tool.label, root);
-                Some(Call { tool, name: line.name, argument: format!("{}{}", line.dir, line.leaf) })
-            }
-            _ => None,
-        })
-        .collect();
-    let sections = reader_turns::sections(&calls);
-    Frame::new()
-        .fill(brand::sunken())
-        .stroke(Stroke::new(1.0, brand::item_line()))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(0, 6))
-        .show(ui, |ui| {
-            ui.set_width(column - 2.0);
-            for (position, section) in sections.iter().enumerate() {
-                let shown = Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    section_head(ui, section);
-                    ui.horizontal_top(|ui| {
-                        ui.add_space(21.0);
-                        ui.vertical(|ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing = vec2(18.0, 5.0);
-                            section_body(ui, section, &calls);
-                        });
-                    });
-                });
-                if position + 1 < sections.len() {
-                    let rect = shown.response.rect;
-                    ui.painter().hline(
-                        rect.x_range(),
-                        rect.bottom(),
-                        Stroke::new(1.0, brand::sidebar_line()),
-                    );
-                }
-            }
-        });
-}
-
-fn section_head(ui: &mut Ui, section: &Section) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-    paint_icon(
-        ui.painter(),
-        pos2(rect.left() + 6.5, rect.center().y),
-        section.kind,
-        brand::muted(),
-    );
-    let galley = ui.painter().layout_no_wrap(section.head.clone(), body(12.0), brand::muted());
-    ui.painter().galley(
-        pos2(rect.left() + 21.0, rect.center().y - galley.size().y / 2.0),
-        galley,
-        brand::muted(),
-    );
-}
-
-fn mono_job(parts: &[(&str, Color32)]) -> LayoutJob {
-    let mut job = LayoutJob::default();
-    for (text, ink) in parts {
-        job.append(text, 0.0, TextFormat::simple(mono(12.0), *ink));
-    }
-    job
-}
-
-fn section_body(ui: &mut Ui, section: &Section, calls: &[Call<'_>]) {
-    match &section.body {
-        Body::Files(files) => {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(18.0, 4.0);
-                for file in files {
-                    let at = file.rfind('/').map_or(0, |at| at + 1);
-                    let (dir, leaf) = file.split_at(at);
-                    ui.add(Label::new(mono_job(&[
-                        (dir, brand::faint()),
-                        (leaf, brand::step_text()),
-                    ])));
-                }
-            });
-        }
-        Body::Lines(indices) => {
-            for index in indices {
-                let call = &calls[*index];
-                let ink = if call.tool.error { brand::red() } else { brand::step_text() };
-                let job = if call.tool.kind == ToolKind::Command {
-                    mono_job(&[("$ ", brand::faint()), (&call.argument, ink)])
-                } else {
-                    let text = reader_turns::list_line(call.tool, call.name, &call.argument);
-                    mono_job(&[(&text, ink)])
-                };
-                ui.add(Label::new(job).truncate()).on_hover_ui(|ui| {
-                    ui.set_max_width(480.0);
-                    ui.label(RichText::new(&call.tool.label).font(mono(12.0)).color(brand::text()));
-                    if !call.tool.output.is_empty() {
-                        let ink = if call.tool.error { brand::red() } else { brand::muted() };
-                        ui.label(
-                            RichText::new(output_preview(&call.tool.output))
-                                .font(mono(TEXT_TAG))
-                                .color(ink),
-                        );
-                    }
-                });
-            }
-        }
-        Body::Servers(servers) => {
-            for (server, tools) in servers {
-                let mut job = LayoutJob::default();
-                if tools.is_empty() {
-                    job.append(server, 0.0, TextFormat::simple(body(12.0), brand::step_text()));
-                } else {
-                    job.append(server, 0.0, TextFormat::simple(body(12.0), brand::muted()));
-                    job.append(
-                        &format!(" {}", tools.join(", ")),
-                        0.0,
-                        TextFormat::simple(body(12.0), brand::step_text()),
-                    );
-                }
-                ui.add(Label::new(job));
-            }
-        }
     }
 }
 

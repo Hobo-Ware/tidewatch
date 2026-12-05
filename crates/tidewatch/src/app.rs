@@ -246,6 +246,7 @@ pub(crate) struct Tidewatch {
     ask_given: HashMap<u64, crate::ask_model::Answered>,
     slash: slash_glue::Host,
     files: crate::files_glue::Host,
+    branch_files: crate::branch_files_glue::Host,
     snoozes: due::Snoozes,
     dev_open_scheduled: Option<String>,
     told: due::Told,
@@ -536,6 +537,7 @@ impl Tidewatch {
             ask_given: HashMap::new(),
             slash: slash_glue::Host::new(),
             files: crate::files_glue::Host::new(),
+            branch_files: crate::branch_files_glue::Host::new(),
             snoozes: due::Snoozes::default(),
             dev_open_scheduled: std::env::var("TIDEWATCH_DEV_OPEN_SCHEDULED")
                 .ok()

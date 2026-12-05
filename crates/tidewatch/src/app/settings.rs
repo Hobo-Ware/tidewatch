@@ -2,7 +2,7 @@
 
 use tidewatch_core::house_style;
 use tidewatch_core::prefs::{
-    DoneCheckPrefs, KeepAwakePrefs, NewTabPrefs, Prefs, TabsPrefs, WindowPrefs,
+    Density, DoneCheckPrefs, KeepAwakePrefs, NewTabPrefs, Prefs, TabsPrefs, WindowPrefs,
 };
 use tidewatch_core::setup_recipe::{Recipe, Store};
 use tidewatch_core::ui_zoom::{self, Direction};
@@ -201,6 +201,14 @@ impl Tidewatch {
         self.chat_prefs.animate_emoji = enabled;
         if let Some(paths) = self.paths.clone() {
             update_in_background(paths, move |p| p.chat.animate_emoji = enabled);
+        }
+    }
+
+    pub(super) fn set_reader_density(&mut self, density: Density, ctx: &egui::Context) {
+        self.chat_prefs.density = density;
+        crate::turn_view::set_density(ctx, density);
+        if let Some(paths) = self.paths.clone() {
+            update_in_background(paths, move |p| p.chat.density = density);
         }
     }
 
@@ -420,6 +428,9 @@ impl Tidewatch {
             Some(settings_view::Action::Git(prefs)) => self.set_git_prefs(prefs),
             Some(settings_view::Action::DoneCheck(on)) => self.set_done_check(on),
             Some(settings_view::Action::AnimateEmoji(on)) => self.set_animate_emoji(on),
+            Some(settings_view::Action::ReaderDensity(density)) => {
+                self.set_reader_density(density, ctx);
+            }
             Some(settings_view::Action::KeepAwake(on)) => self.set_keep_awake(on),
             Some(settings_view::Action::SaveMode(on)) => self.set_save_mode(on),
             Some(settings_view::Action::TouchId(click)) => {
