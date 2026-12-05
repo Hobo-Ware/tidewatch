@@ -136,6 +136,7 @@ mod tests {
             tabs: vec![SavedTab::Main],
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         }
     }
 

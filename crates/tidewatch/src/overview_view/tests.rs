@@ -173,10 +173,11 @@ fn a_quiet_agent_is_listed_under_idle_and_nothing_needs_you() {
         row(2, "busy", "acme-web", AgentStatus::Working),
     ]));
     let texts = screen.texts();
-    assert!(has(&texts, "Idle"), "{texts:?}");
+    assert!(has(&texts, "Idle \u{b7} 1"), "{texts:?}");
     assert!(!texts.iter().any(|text| text.starts_with("Needs you")), "{texts:?}");
-    assert!(has(&texts, "2 agents \u{b7} 1 working \u{b7} 1 idle"));
-    assert!(has(&texts, "went-quiet"));
+    assert!(!has(&texts, "went-quiet"), "Idle is folded: {texts:?}");
+    screen.click("Idle \u{b7} 1");
+    assert!(has(&screen.texts(), "went-quiet"));
 }
 
 fn reported_row(id: u64, title: &str, state: &str, extra: &serde_json::Value) -> Row {
@@ -221,12 +222,11 @@ fn waiting_agents_have_their_own_group_and_blocked_ones_sit_with_what_needs_you(
         "soonest first",
         "Waiting on PR #2340",
         "Waiting until Wed 28",
-        "Needs you",
+        "Needs you now \u{b7} 1",
         "Review",
     ] {
         assert!(has(&texts, want), "{want:?} not drawn in {texts:?}");
     }
-    assert!(has(&texts, "4 agents \u{b7} 1 need you \u{b7} 1 working \u{b7} 2 waiting"));
     let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
     assert!(order("waits-on-date") < order("waits-on-pr"), "the dated wait is soonest");
     assert_eq!(screen.click("Review").jump, Some(3));
@@ -250,9 +250,9 @@ fn a_picked_repo_that_loses_its_last_agent_falls_back_to_all_and_the_chips_agree
     ]);
     let texts = screen.texts();
     assert_eq!(screen.state.repo, None);
-    assert!(has(&texts, "web-working") && has(&texts, "web-asks"), "{texts:?}");
+    assert!(has(&texts, "web-working") && has(&texts, "web-asks \u{b7} waiting 10m"), "{texts:?}");
     assert!(!has(&texts, "Nothing running. Start an agent with"), "{texts:?}");
-    assert!(has(&texts, "2 agents \u{b7} 1 need you \u{b7} 1 working"));
+    assert!(!has(&texts, "All") && !has(&texts, "acme-api"), "one repo needs no chips: {texts:?}");
 }
 
 fn poofed(count: usize) -> Vec<PoofedRow> {
@@ -286,8 +286,9 @@ fn the_rail_reaches_the_header_edge_until_the_body_scrolls_and_then_leaves_the_b
     screen.poofed = poofed(2);
     assert_eq!(rail_right(&mut screen), screen.width - SIDE);
     let rows: Vec<Row> =
-        (0..40).map(|n| row(n, &format!("agent-{n}"), "acme-web", AgentStatus::Done)).collect();
+        (0..40).map(|n| row(n, &format!("agent-{n}"), "acme-web", AgentStatus::Working)).collect();
     let mut busy = Screen::new(overview(rows));
+    busy.state.opened = vec![Fold::Working];
     brand::tint_visuals(&busy.ctx);
     busy.poofed = poofed(2);
     let right = rail_right(&mut busy);
@@ -327,8 +328,9 @@ fn many_repos_in_a_narrow_window_leave_the_rows_on_screen() {
 #[test]
 fn a_repo_chip_narrows_every_row_and_all_brings_them_back() {
     let mut screen = Screen::new(two_repos());
+    screen.click("Idle \u{b7} 1");
     let texts = screen.texts();
-    for name in ["web-working", "web-asks", "api-working", "api-idle"] {
+    for name in ["web-working", "web-asks \u{b7} waiting 10m", "api-working", "api-idle"] {
         assert!(has(&texts, name), "{name}");
     }
     assert!(has(&texts, "All") && has(&texts, "acme-api") && has(&texts, "acme-web"));
@@ -338,10 +340,10 @@ fn a_repo_chip_narrows_every_row_and_all_brings_them_back() {
     assert!(has(&texts, "api-working") && has(&texts, "api-idle"));
     assert!(!has(&texts, "web-working") && !has(&texts, "web-asks"));
     assert!(!texts.iter().any(|text| text.starts_with("Needs you")));
-    assert!(has(&texts, "2 agents \u{b7} 1 working \u{b7} 1 idle"));
+    assert!(has(&texts, "Working") && has(&texts, "Idle \u{b7} 1"));
     screen.click("All");
     assert_eq!(screen.state.repo, None);
-    assert!(has(&screen.texts(), "web-asks"));
+    assert!(has(&screen.texts(), "web-asks \u{b7} waiting 10m"));
 }
 
 fn item(row: usize, what: &str, place: &str, mark: Mark) -> Item {
@@ -389,6 +391,7 @@ fn a_repo_chip_narrows_the_rail_too() {
         secs: 120,
     };
     screen.poofed = vec![poofed(0, "web poof", "acme-web"), poofed(1, "api poof", "acme-api")];
+    screen.click("Poofed today");
     let all = screen.texts();
     assert!(has(&all, "web chore") && has(&all, "api chore") && has(&all, "2 scheduled"));
     assert!(has(&all, "web poof") && has(&all, "api poof") && has(&all, "2 \u{b7} 4m"));
@@ -410,11 +413,11 @@ fn working_shows_six_then_show_all_expands_in_place() {
     let texts = screen.texts();
     let shown = |texts: &[String]| (0..8).filter(|n| has(texts, &format!("worker-{n}"))).count();
     assert_eq!(shown(&texts), 6);
-    assert!(has(&texts, "Show all 8"));
-    screen.click("Show all 8");
+    assert!(has(&texts, "Show all") && has(&texts, "8"), "the count is the group's: {texts:?}");
+    screen.click("Show all");
     let texts = screen.texts();
     assert_eq!(shown(&texts), 8);
-    assert!(has(&texts, "Show fewer") && !has(&texts, "Show all 8"));
+    assert!(has(&texts, "Show fewer") && !has(&texts, "Show all"));
     screen.click("Show fewer");
     assert_eq!(shown(&screen.texts()), 6);
 }
@@ -428,13 +431,14 @@ fn six_working_agents_have_no_show_all() {
 }
 
 #[test]
-fn poofed_today_shows_three_and_show_all_expands_in_place() {
+fn poofed_today_is_folded_and_opens_every_row_in_place() {
     let mut screen = Screen::new(two_repos());
     screen.poofed = poofed(5);
     let texts = screen.texts();
-    assert_eq!((0..5).filter(|n| has(&texts, &format!("poof-{n}"))).count(), 3);
-    assert!(has(&texts, "Show all 5") && has(&texts, "5 \u{b7} 5m"));
-    screen.click("Show all 5");
+    assert_eq!((0..5).filter(|n| has(&texts, &format!("poof-{n}"))).count(), 0);
+    assert!(has(&texts, "Poofed today") && has(&texts, "5 \u{b7} 5m"));
+    assert!(!texts.iter().any(|text| text.starts_with("Show all")), "{texts:?}");
+    screen.click("Poofed today");
     let texts = screen.texts();
     assert!((0..5).all(|n| has(&texts, &format!("poof-{n}"))));
     assert_eq!(screen.click("poof-4").poofed, Some(4));
@@ -446,7 +450,7 @@ fn a_permission_ask_is_an_inbox_row_whose_review_button_opens_the_tab() {
     waiting.kind = AgentKind::Meeseeks;
     let mut screen = Screen::new(overview(vec![waiting]));
     let texts = screen.texts();
-    for want in ["Needs you \u{b7} 1", "asks-a-thing", "Meeseeks", "acme-web", "Review"] {
+    for want in ["Needs you now \u{b7} 1", "asks-a-thing \u{b7} waiting 10m", "Review"] {
         assert!(has(&texts, want), "{want} in {texts:?}");
     }
     assert_eq!(screen.click("Review").jump, Some(7));
@@ -457,6 +461,7 @@ fn an_idle_row_reads_its_idle_line() {
     let mut idle = row(1, "wakes-later", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
     idle.idle_secs = 3.0 * 3600.0;
     let mut screen = Screen::new(overview(vec![idle]));
+    screen.click("Idle \u{b7} 1");
     assert!(screen.texts().iter().any(|text| text == "Idle 3h \u{b7} nothing scheduled"));
 }
 
@@ -522,13 +527,13 @@ fn the_rail_folds_events_and_parked_items_open_in_place() {
 fn clicking_a_row_asks_for_its_tab_and_empty_space_asks_for_none() {
     let mut screen = Screen::new(two_repos());
     assert_eq!(screen.click("web-working").jump, Some(1));
-    assert_eq!(screen.click("Overview").jump, None);
+    assert_eq!(screen.click("Today").jump, None);
 }
 
 #[test]
 fn an_empty_overview_has_nothing_to_click() {
     let mut screen = Screen::new(overview(vec![]));
-    assert_eq!(screen.click("Overview"), Out::default());
+    assert_eq!(screen.click("Today"), Out::default());
 }
 
 const RETRY: &str = "# Goal\nx\n\n## Status\nstate: waiting\n\n## Needs you\n- Deploy failed twice: retry or skip? -- the second run broke too -- options: Retry* | Skip | Roll back\n";
@@ -575,7 +580,7 @@ fn two_agents_asking_the_same_question_share_one_row_that_opens_the_first() {
         Screen::new(overview(vec![asking(7, "deployer", RETRY), asking(8, "releaser", RETRY)]));
     let texts = screen.texts();
     assert_eq!(texts.iter().filter(|text| text.starts_with("Deploy failed twice")).count(), 1);
-    assert!(has(&texts, "2 agents \u{b7} waiting 10m") && has(&texts, "Needs you \u{b7} 1"));
+    assert!(has(&texts, "2 agents \u{b7} waiting 10m") && has(&texts, "Needs you now \u{b7} 1"));
     assert!(!has(&texts, "Skip"), "options of two agents are not answered inline");
     let out = screen.click("Open");
     assert_eq!((out.jump, out.answer), (Some(7), None));
@@ -586,7 +591,7 @@ fn a_failed_agent_is_an_inbox_row_that_opens_its_tab() {
     let failed = row(3, "importer", "acme-web", AgentStatus::Failed("exit 1".into()));
     let mut screen = Screen::new(overview(vec![failed]));
     let texts = screen.texts();
-    assert!(has(&texts, "Needs you \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"));
+    assert!(has(&texts, "Needs you now \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"));
     assert_eq!(screen.click("Open").jump, Some(3));
 }
 
@@ -677,13 +682,13 @@ fn main_panel(boxes: &[Rect]) -> Rect {
 fn the_owner_shaped_overview_asks_only_the_questions_and_folds_the_shared_chore_into_to_dos() {
     let mut screen = Screen::new(owner_like());
     let texts = screen.texts();
-    assert!(has(&texts, "Needs you \u{b7} 2"), "the two questions only: {texts:?}");
+    assert!(has(&texts, "Needs you now \u{b7} 2"), "the two questions only: {texts:?}");
     assert!(has(&texts, "To-dos \u{b7} 1") && !has(&texts, MAC), "folded: {texts:?}");
     screen.click("Show");
     let texts = screen.texts();
     assert_eq!(texts.iter().filter(|text| *text == MAC).count(), 1, "{texts:?}");
     assert!(has(&texts, "2 agents"), "a to-do has no age: {texts:?}");
-    for name in ["fix-login-redirect", "album-covers", "import-backfill"] {
+    for name in ["fix-login-redirect", "album-covers", "import-backfill \u{b7} waiting 10m"] {
         assert!(has(&texts, name), "{name}");
     }
     assert!(has(&texts, "9 of 18 \u{b7} 567M tokens") && has(&texts, "0 of 5 \u{b7} 567M tokens"));
@@ -772,31 +777,103 @@ fn rows_expand_to_four_step_lines_in_a_tall_window_and_collapse_to_two_in_a_shor
     assert!(step_lines(&texts) >= 8, "expanded rows list their steps: {texts:?}");
     assert!(!texts.iter().any(|text| text.starts_with("next: ")), "{texts:?}");
     let mut short = Screen::new(owner_like());
-    short.height = 700.0;
+    short.height = 500.0;
     let texts = short.texts();
     assert!(texts.iter().any(|text| text.starts_with("next: ")), "{texts:?}");
     assert!(step_lines(&texts) < 8, "{texts:?}");
 }
 
 #[test]
-fn finished_today_lists_steps_ticked_today_newest_first_and_folds_the_rest() {
+fn finished_today_is_folded_and_lists_steps_ticked_today_once_open() {
     let mut screen = Screen::new(owner_like());
     screen.now_secs = i64::try_from(tidewatch_core::clock::now_secs()).unwrap();
     screen.height = 1500.0;
     let texts = screen.texts();
-    assert!(has(&texts, "Finished today"), "{texts:?}");
-    assert!(has(&texts, "Step 1") && has(&texts, "album-covers"));
-    let mut cramped = Screen::new(owner_like());
-    cramped.now_secs = screen.now_secs;
-    cramped.height = 1000.0;
-    let texts = cramped.texts();
-    let ticked =
-        texts.iter().filter(|text| text.as_str() >= "Step 1" && text.starts_with("Step ")).count();
-    assert!(ticked > 0);
-    let hidden =
-        texts.iter().find(|text| text.ends_with(" more") && !text.starts_with("Show")).cloned();
-    if let Some(label) = hidden {
-        cramped.click(&label);
-        assert!(has(&cramped.texts(), "Show fewer"));
+    let head = texts.iter().find(|text| text.starts_with("Finished today \u{b7} ")).cloned();
+    let head = head.expect("a folded Finished today head");
+    let ticked = |texts: &[String]| texts.iter().filter(|text| text.starts_with("Step ")).count();
+    let before = ticked(&texts);
+    screen.click(&head);
+    let texts = screen.texts();
+    assert!(ticked(&texts) > before, "{texts:?}");
+    assert!(!texts.iter().any(|text| text.ends_with(" more")), "{texts:?}");
+    screen.click(&head);
+    assert_eq!(ticked(&screen.texts()), before);
+}
+
+#[test]
+fn a_fold_click_is_kept_in_the_open_sections_and_a_restored_set_draws_open_from_the_first_frame() {
+    let quiet = row(1, "went-quiet", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
+    let mut screen = Screen::new(overview(vec![quiet.clone()]));
+    screen.click("Idle \u{b7} 1");
+    assert_eq!(screen.state.opened, [Fold::Idle]);
+    let mut restored = Screen::new(overview(vec![quiet]));
+    restored.state.opened = screen.state.opened.clone();
+    let (_, found) = restored.frame(vec![]);
+    assert!(found.iter().any(|(text, _)| text == "went-quiet"), "{found:?}");
+    restored.click("Idle \u{b7} 1");
+    assert_eq!(restored.state.opened, []);
+}
+
+#[test]
+fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
+    use crate::overview_fake::{Scenario, build};
+    for scenario in [Scenario::Busy(5), Scenario::Busy(8), Scenario::Triage] {
+        for (width, height) in [(1512.0, 900.0), (1280.0, 800.0)] {
+            let all_open = vec![
+                Fold::Working,
+                Fold::Idle,
+                Fold::Todos,
+                Fold::FinishedTodos,
+                Fold::Poofed,
+                Fold::Finished,
+            ];
+            for opened in [Vec::new(), all_open] {
+                let fake = build(scenario);
+                let board = fake.overview.board(None);
+                let poofed = fake.poofed.len();
+                let mut screen = Screen::new(fake.overview);
+                (screen.width, screen.height) = (width, height);
+                screen.agenda = fake.agenda;
+                screen.poofed = fake.poofed;
+                screen.state.opened = opened.clone();
+                let texts = screen.texts();
+                let seen = format!("{scenario:?} {width}x{height} {opened:?}: {texts:?}");
+                let times = |want: &str| texts.iter().filter(|text| *text == want).count();
+                let needs = texts
+                    .iter()
+                    .find_map(|text| text.strip_prefix("Needs you now \u{b7} "))
+                    .and_then(|n| n.parse::<usize>().ok());
+                for text in &texts {
+                    let summary = text.split(" \u{b7} ").any(|part| {
+                        part.split_once(' ').is_some_and(|(n, word)| {
+                            n.parse::<usize>().is_ok()
+                                && ["need you", "working", "waiting", "idle"].contains(&word)
+                        })
+                    });
+                    assert!(!summary, "a summary line repeats the section counts: {seen}");
+                    assert!(!text.starts_with("Show all "), "Show all repeats a count: {seen}");
+                    assert!(!text.ends_with(" more"), "N more repeats a count: {seen}");
+                    assert!(!text.starts_with("From finished work \u{b7}"), "{seen}");
+                    let held =
+                        text.split(" \u{b7} ").find_map(|part| part.strip_prefix("holds up "));
+                    let held = held.and_then(|rest| rest.split(' ').next()?.parse::<usize>().ok());
+                    assert!(held.is_none() || held != needs, "holds up repeats Needs you: {seen}");
+                }
+                assert_eq!(
+                    times("Needs you"),
+                    0,
+                    "the agents that need you are the inbox's: {seen}"
+                );
+                if board.working.len() > WORKING_CAP {
+                    assert_eq!(times(&board.working.len().to_string()), 1, "{seen}");
+                }
+                if poofed > 0 {
+                    let head =
+                        texts.iter().filter(|text| text.starts_with(&format!("{poofed} \u{b7} ")));
+                    assert_eq!(head.count(), 1, "{seen}");
+                }
+            }
+        }
     }
 }

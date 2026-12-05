@@ -1,4 +1,4 @@
-//! The Agents panel and the Finished today panel of the Overview as plain data (pure): the groups
+//! The Moving, Idle and Finished today panels of the Today screen as plain data (pure): the groups
 //! an agent sits in, the lines its row shows, how tall the row is, whether every row can show its
 //! steps in the room there is, the columns of a row, and the steps ticked today.
 
@@ -8,13 +8,12 @@ use tidewatch_core::panel_view::Tone;
 use tidewatch_core::progress::Mark;
 
 use crate::brand;
-use crate::overview::{Row, card_view, idle_line, needs_line, waiting_line};
+use crate::overview::{Row, card_view, idle_line, waiting_line};
 use crate::progress_model::{CardChecklist, CardStep};
 
 /// The state group an agent is listed under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lane {
-    Needs,
     Working,
     Waiting,
     Idle,
@@ -23,7 +22,6 @@ pub(crate) enum Lane {
 impl Lane {
     pub(crate) fn title(self) -> &'static str {
         match self {
-            Self::Needs => "Needs you",
             Self::Working => "Working",
             Self::Waiting => "Waiting",
             Self::Idle => "Idle",
@@ -34,13 +32,12 @@ impl Lane {
         match self {
             Self::Waiting => "soonest first",
             Self::Idle => "nothing asked",
-            _ => "",
+            Self::Working => "",
         }
     }
 
     pub(crate) fn dot(self) -> Color32 {
         match self {
-            Self::Needs => brand::needs(),
             Self::Working => brand::working(),
             Self::Waiting => brand::waiting(),
             Self::Idle => brand::faint(),
@@ -91,9 +88,16 @@ impl Lines {
 pub(crate) fn lead_of(row: &Row, lane: Lane) -> (String, Color32) {
     let view = card_view(row);
     match lane {
-        Lane::Needs => (needs_line(row, &view.line), brand::needs()),
+        Lane::Working if row.job_line.is_some() => (view.line, brand::teal_text()),
         Lane::Working => (view.line, brand::muted()),
-        Lane::Waiting => (waiting_line(row, &view.line), brand::waiting()),
+        Lane::Waiting => {
+            match (&row.job_line, row.look.as_ref().and_then(|l| l.waiting.as_ref())) {
+                (Some(job), Some(_)) => {
+                    (format!("{} \u{b7} {job}", waiting_line(row, &view.line)), brand::waiting())
+                }
+                _ => (waiting_line(row, &view.line), brand::waiting()),
+            }
+        }
         Lane::Idle => {
             let ink = if row.tone == Tone::Failed { brand::red() } else { brand::muted() };
             (idle_line(row), ink)
@@ -109,7 +113,8 @@ pub(crate) fn lines(row: &Row, lane: Lane, density: Density) -> Lines {
     let list = row.look.as_ref().map(|look| &look.checklist).filter(|list| !list.steps.is_empty());
     let (text, ink) = lead_of(row, lane);
     let said = (!text.is_empty()).then_some((text, ink));
-    let lead = if lane == Lane::Working && list.is_some() { None } else { said };
+    let lead =
+        if lane == Lane::Working && list.is_some() && row.job_line.is_none() { None } else { said };
     let Some(list) = list else {
         return Lines { lead, steps: CardChecklist::default(), next: None };
     };
@@ -231,17 +236,6 @@ pub(crate) fn clock(at: u64, zone: &TimeZone) -> String {
 }
 
 pub(crate) const FINISHED_ROW_H: f32 = 26.0;
-pub(crate) const FINISHED_MIN: usize = 3;
-
-/// How many finished rows to draw in `room` points of height (the rows only): all of them when
-/// `all`, else as many as fit and never fewer than three.
-pub(crate) fn finished_shown(total: usize, room: f32, all: bool) -> usize {
-    if all {
-        return total;
-    }
-    let fit = (room.max(0.0) / FINISHED_ROW_H).floor() as usize;
-    total.min(fit.max(FINISHED_MIN))
-}
 
 #[cfg(test)]
 mod tests {
@@ -261,6 +255,49 @@ mod tests {
 
     fn texts(list: &CardChecklist) -> Vec<&str> {
         list.steps.iter().map(|step| step.text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_moving_row_leads_with_its_percent_eta_or_next_check_over_its_steps() {
+        let report = serde_json::json!({
+            "goal": "g", "state": "waiting", "now": "waits",
+            "stages": [
+                { "name": "Ship", "kind": "ship", "status": "active" },
+                { "name": "Check", "kind": "verify", "status": "todo" }
+            ],
+            "steps": [], "waiting_on": { "event": "the partner confirms" }
+        });
+        let ledger = tidewatch_core::progress_report::ProgressReport::check(
+            report.as_object().expect("an object"),
+            None,
+        )
+        .expect("a valid report")
+        .to_ledger();
+        let mut waits = test_row(2, "partner-feed", "acme-api", AgentStatus::Done);
+        waits.look = Some(look(&ledger, false));
+        let cases = [
+            (Lane::Working, working(STEPS), None, None, 4),
+            (
+                Lane::Working,
+                working(STEPS),
+                Some("21% \u{b7} 1h 39m"),
+                Some("21% \u{b7} 1h 39m"),
+                3,
+            ),
+            (
+                Lane::Waiting,
+                waits,
+                Some("next check 14:05"),
+                Some("Waiting on the partner confirms \u{b7} next check 14:05"),
+                0,
+            ),
+        ];
+        for (lane, mut row, job, want, steps) in cases {
+            row.job_line = job.map(str::to_owned);
+            let found = lines(&row, lane, Density::Expanded);
+            assert_eq!(found.lead.map(|(text, _)| text).as_deref(), want, "{lane:?} {job:?}");
+            assert_eq!(found.steps.steps.len(), steps, "{lane:?} {job:?}");
+        }
     }
 
     #[test]
@@ -386,19 +423,5 @@ mod tests {
             [("Newest", "import-backfill"), ("Recent", "album-covers"), ("Early", "album-covers")]
         );
         assert_eq!(clock(midnight as u64 + 14 * 3600 + 2 * 60, &zone), "14:02");
-    }
-
-    #[test]
-    fn the_finished_panel_shows_what_fits_but_never_under_three() {
-        let cases = [
-            (10, 520.0, false, 10),
-            (10, 130.0, false, 5),
-            (10, 10.0, false, 3),
-            (2, 10.0, false, 2),
-            (10, 10.0, true, 10),
-        ];
-        for (total, room, all, want) in cases {
-            assert_eq!(finished_shown(total, room, all), want, "{total} {room} {all}");
-        }
     }
 }

@@ -55,7 +55,7 @@ pub(crate) fn show(ui: &mut Ui, width: f32, entries: &[Entry], board: &Board, ou
     let (rect, _) = ui.allocate_exact_size(vec2(width, height(entries.len())), Sense::hover());
     let painter = ui.painter_at(rect);
     section_frame(&painter, rect, true);
-    let title = format!("Needs you \u{b7} {}", entries.len());
+    let title = format!("Needs you now \u{b7} {}", entries.len());
     let title_w =
         painter.layout_no_wrap(title.clone(), heading(TEXT_TITLE), brand::needs()).size().x;
     let said = summary(entries);
@@ -113,7 +113,6 @@ fn rows_h(count: usize) -> f32 {
 
 /// What the to-dos panel did this frame.
 pub(crate) struct Drawn {
-    pub(crate) height: f32,
     pub(crate) toggled_todos: bool,
     pub(crate) toggled_finished: bool,
 }
@@ -180,7 +179,7 @@ pub(crate) fn todos(
             let label = if finished_open {
                 "Hide finished work".to_owned()
             } else {
-                format!("From finished work \u{b7} {}", inbox.finished.len())
+                "From finished work".to_owned()
             };
             toggled_finished = ghost(ui, pos2(rect.left() + SECTION_PAD, y), &label);
             if finished_open {
@@ -189,7 +188,7 @@ pub(crate) fn todos(
             }
         }
     }
-    Drawn { height, toggled_todos, toggled_finished }
+    Drawn { toggled_todos, toggled_finished }
 }
 
 fn entry_row(

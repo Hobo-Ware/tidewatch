@@ -39,6 +39,9 @@ pub struct SavedWindow {
     /// How the main tab's terminal was split. Absent for one pane, and in a file saved before splits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_splits: Option<SavedSplit>,
+    /// The sections of the Today screen left open while this repo was on show, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub today_open: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -304,6 +307,7 @@ mod tests {
             tabs: tabs.collect(),
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         }
     }
 
@@ -428,6 +432,7 @@ mod tests {
             ],
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         }
     }
 
@@ -478,6 +483,7 @@ mod tests {
                     tabs: vec![SavedTab::Main],
                     parked: Vec::new(),
                     main_splits: None,
+                    today_open: Vec::new(),
                 },
             ],
         };

@@ -94,7 +94,7 @@
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg>
-      <h3>Overview and focus mode</h3><p>Overview lists every tab with its state: working, needs you, done or failed. Focus mode hides the history so the terminal gets the whole window.</p>
+      <h3>Today and focus mode</h3><p>Today lists what needs you now, what is moving with its percent, time left or next check, and what is coming up; the rest waits folded, and each fold is kept per repo. Focus mode hides the history so the terminal gets the whole window.</p>
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#a6d189" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg>
@@ -206,7 +206,7 @@
   <div class="row" id="overview">
     <div class="text">
       <h3>Every agent, one list.</h3>
-      <p>Overview opens on a Needs you inbox: only what stops an agent now, one row per ask. Steps an agent left for you wait in a folded To-dos panel. Under it each agent is a full-width row with its steps and progress. A badge on the button counts the tabs that need you, so you can look away until one does.</p>
+      <p>Today opens on Needs you now: only what stops an agent now, one row per ask. Under it, Moving: each working or waiting agent is a full-width row with its percent and time left, or its next check, over its steps. Then Coming up, and folded under it the To-dos an agent left for you, idle agents, Finished today and Poofed today. A badge on the button counts the tabs that need you, so you can look away until one does.</p>
       <ul><li>Working, needs you, done or failed</li><li>The agent's own note, and a Check blocked tag when the done check fails</li><li>What is left on each row: the next steps with their days, so you never ask for a status</li><li>The same ask from several agents is one inbox row, and a lone question answers right there</li><li>Desktop notifications when an agent needs you</li></ul>
     </div>
     <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview as cards, each titled by its work: a Needs you group with one agent that waits for permission, then the repo's agents (two working, two done and one done with a Check blocked tag), then a Poofed today list of Meeseeks that finished, with the avatar tabs, the Parked pill and the status bar around it"></div>

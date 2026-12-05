@@ -1,6 +1,7 @@
-//! Draws the Agents panel of the Overview: one full-width row per agent under its state group (face,
-//! name and meta line, steps, progress, time of the last word), and the Finished today panel under it.
-//! A click on a row jumps to the agent's tab.
+//! Draws the agent panels of the Today screen: Moving (one full-width row per working or waiting
+//! agent under its group: face, name and meta line, its percent, ETA or next check over its steps,
+//! progress, time of the last word), Idle (the same rows, folded) and Finished today (folded). A
+//! click on a row jumps to the agent's tab.
 
 use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
 use jiff::tz::TimeZone;
@@ -14,7 +15,8 @@ use crate::overview_agents::{
 };
 use crate::overview_steps;
 use crate::overview_view::{
-    HEAD_GAP, Head, SECTION_HEAD_H, SECTION_PAD, ghost, repo_label, section_frame, section_head,
+    FOLD_HEAD_H, HEAD_GAP, Head, SECTION_HEAD_H, SECTION_PAD, fold_head, ghost, repo_label,
+    section_frame, section_head,
 };
 use crate::panel_blocks;
 use crate::reader_view::ellipsized;
@@ -34,6 +36,8 @@ pub(crate) struct Group<'a> {
     pub(crate) lane: Lane,
     pub(crate) rows: &'a [Row],
     pub(crate) total: usize,
+    /// Whether the group draws its own head: not when the panel is the group.
+    pub(crate) titled: bool,
     /// The label of the button that folds the rest in, when the group is capped.
     pub(crate) more: Option<String>,
 }
@@ -46,9 +50,8 @@ pub(crate) struct AgentsOut {
 
 const PANEL_CHROME: f32 = SECTION_PAD * 2.0 + SECTION_HEAD_H + HEAD_GAP;
 
-/// The panel's height with every row in `density`.
-pub(crate) fn height(groups: &[Group<'_>], density: Density) -> f32 {
-    let body: f32 = groups
+fn groups_height(groups: &[Group<'_>], density: Density) -> f32 {
+    groups
         .iter()
         .map(|group| {
             let rows: f32 = group
@@ -56,18 +59,24 @@ pub(crate) fn height(groups: &[Group<'_>], density: Density) -> f32 {
                 .iter()
                 .map(|row| row_height(lines(row, group.lane, density).count()))
                 .sum();
-            GROUP_H + rows + if group.more.is_some() { MORE_H } else { 0.0 }
+            let head = if group.titled { GROUP_H } else { 0.0 };
+            head + rows + if group.more.is_some() { MORE_H } else { 0.0 }
         })
-        .sum();
-    PANEL_CHROME + body
+        .sum()
 }
 
+/// The panel's height with every row in `density`.
+pub(crate) fn height(groups: &[Group<'_>], density: Density) -> f32 {
+    PANEL_CHROME + groups_height(groups, density)
+}
+
+/// The Moving panel: `title` over its groups, each with its own count.
 pub(crate) fn show(
     ui: &mut Ui,
     width: f32,
+    title: &str,
     groups: &[Group<'_>],
     density: Density,
-    total: usize,
 ) -> AgentsOut {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height(groups, density)), Sense::hover());
     let painter = ui.painter_at(rect);
@@ -75,16 +84,50 @@ pub(crate) fn show(
     section_head(
         &painter,
         rect,
-        &Head {
-            title: "Agents",
-            caption: "",
-            count: &total.to_string(),
-            dot: None,
-            ink: brand::text(),
-        },
+        &Head { title, caption: "", count: "", dot: None, ink: brand::text() },
     );
+    let top = rect.top() + PANEL_CHROME - HEAD_GAP + 4.0;
+    rows_in(ui, &painter, (rect, top), groups, density)
+}
+
+/// The Idle panel: its head alone while folded, its rows under it once open.
+pub(crate) fn idle(
+    ui: &mut Ui,
+    width: f32,
+    group: &Group<'_>,
+    (open, density): (bool, Density),
+) -> AgentsOut {
+    let groups = std::slice::from_ref(group);
+    let body = if open { HEAD_GAP + groups_height(groups, density) } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, FOLD_HEAD_H + body), Sense::hover());
+    let painter = ui.painter_at(rect);
+    section_frame(&painter, rect, false);
+    let title = format!("{} \u{b7} {}", group.lane.title(), group.total);
+    let toggled = fold_head(ui, &painter, rect, (&title, group.lane.caption()), open);
+    let mut out = if open {
+        rows_in(
+            ui,
+            &painter,
+            (rect, rect.top() + FOLD_HEAD_H + HEAD_GAP - SECTION_PAD),
+            groups,
+            density,
+        )
+    } else {
+        AgentsOut::default()
+    };
+    out.toggled |= toggled;
+    out
+}
+
+fn rows_in(
+    ui: &mut Ui,
+    painter: &Painter,
+    (rect, top): (Rect, f32),
+    groups: &[Group<'_>],
+    density: Density,
+) -> AgentsOut {
     let inner = Rect::from_min_max(
-        pos2(rect.left() + SECTION_PAD, rect.top() + PANEL_CHROME - HEAD_GAP + 4.0),
+        pos2(rect.left() + SECTION_PAD, top),
         pos2(rect.right() - SECTION_PAD, rect.bottom()),
     );
     let cols = columns(inner.width() - 12.0);
@@ -92,8 +135,10 @@ pub(crate) fn show(
     let mut y = inner.top();
     let mut out = AgentsOut::default();
     for group in groups {
-        group_head(&painter, inner, y, group);
-        y += GROUP_H;
+        if group.titled {
+            group_head(painter, inner, y, group);
+            y += GROUP_H;
+        }
         for (index, row) in group.rows.iter().enumerate() {
             let content = lines(row, group.lane, density);
             let h = row_height(content.count());
@@ -102,7 +147,7 @@ pub(crate) fn show(
             if !rect.intersects(clip) {
                 continue;
             }
-            if row_view(ui, &painter, rect, row, (&content, &cols), index > 0) {
+            if row_view(ui, painter, rect, row, (&content, &cols), index > 0) {
                 out.jump = Some(row.tab_id);
             }
         }
@@ -310,45 +355,36 @@ fn progress(painter: &Painter, (x, top): (f32, f32), width: f32, row: &Row, fill
     }
 }
 
-const FINISHED_CHROME: f32 = SECTION_PAD * 2.0 + SECTION_HEAD_H + HEAD_GAP;
-
-/// The Finished today panel's height with `shown` rows of `total`, and its button when rows hide.
-pub(crate) fn finished_height(shown: usize, total: usize) -> f32 {
-    let more = if total > shown { MORE_H } else { 0.0 };
-    FINISHED_CHROME + shown as f32 * FINISHED_ROW_H + more
+/// The Finished today panel's height: its head alone while folded.
+pub(crate) fn finished_height(count: usize, open: bool) -> f32 {
+    if open {
+        FOLD_HEAD_H + HEAD_GAP - SECTION_PAD + count as f32 * FINISHED_ROW_H + SECTION_PAD
+    } else {
+        FOLD_HEAD_H
+    }
 }
 
-/// The height the Finished today panel takes beside its rows.
-pub(crate) const fn finished_chrome() -> f32 {
-    FINISHED_CHROME + MORE_H
-}
-
-/// Draws the panel: the first `shown` of `done` and a button that folds the rest in or out.
+/// Draws Finished today: a folded head with the count, every row once open. Returns the tab of a
+/// clicked row and whether the head was clicked.
 pub(crate) fn finished(
     ui: &mut Ui,
     width: f32,
     done: &[Finished],
-    (shown, all): (usize, bool),
+    open: bool,
     zone: &TimeZone,
 ) -> (Option<u64>, bool) {
     let (rect, _) =
-        ui.allocate_exact_size(vec2(width, finished_height(shown, done.len())), Sense::hover());
+        ui.allocate_exact_size(vec2(width, finished_height(done.len(), open)), Sense::hover());
     let painter = ui.painter_at(rect);
     section_frame(&painter, rect, false);
-    section_head(
-        &painter,
-        rect,
-        &Head {
-            title: "Finished today",
-            caption: "",
-            count: &done.len().to_string(),
-            dot: Some(brand::done()),
-            ink: brand::text(),
-        },
-    );
-    let mut y = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
+    let title = format!("Finished today \u{b7} {}", done.len());
+    let toggled = fold_head(ui, &painter, rect, (&title, ""), open);
     let mut jump = None;
-    for (index, item) in done.iter().take(shown).enumerate() {
+    if !open {
+        return (jump, toggled);
+    }
+    let mut y = rect.top() + FOLD_HEAD_H + HEAD_GAP - SECTION_PAD;
+    for (index, item) in done.iter().enumerate() {
         let line = Rect::from_min_size(
             pos2(rect.left() + SECTION_PAD - 6.0, y),
             vec2(width - SECTION_PAD * 2.0 + 12.0, FINISHED_ROW_H),
@@ -364,12 +400,6 @@ pub(crate) fn finished(
             jump = Some(item.tab_id);
         }
         y += FINISHED_ROW_H;
-    }
-    let mut toggled = false;
-    if done.len() > shown || all {
-        let label =
-            if all { "Show fewer".to_owned() } else { format!("{} more", done.len() - shown) };
-        toggled = ghost(ui, pos2(rect.left() + SECTION_PAD, y + 8.0), &label);
     }
     (jump, toggled)
 }

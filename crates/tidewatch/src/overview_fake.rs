@@ -1,5 +1,6 @@
-//! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Overview: twelve agents of three made-up
-//! repos (n of them working, 5 by default), a Coming up rail, eight poofed Meeseeks and four sessions
+//! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Today screen: twelve agents of three
+//! made-up repos (n of them working, 5 by default; the first, fourth and sixth with a job line, a
+//! waiting one with its next check), a Coming up rail, eight poofed Meeseeks and four sessions
 //! running elsewhere. `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one
 //! ask for the owner, two open questions and steps ticked today. `TIDEWATCH_FAKE_OVERVIEW_REPO=<name>`
 //! starts with that repo chip picked.
@@ -293,6 +294,12 @@ fn build_busy(working: usize) -> Fake {
             r
         })
         .collect();
+    let jobs = [(0, "21% \u{b7} 1h 39m"), (3, "64% \u{b7} 12m 30s"), (5, "next check 14:05")];
+    for (index, line) in jobs {
+        if let Some(r) = working_rows.get_mut(index) {
+            r.job_line = Some(line.to_owned());
+        }
+    }
     let mut idle = vec![
         spec("pkce-auth-security", "acme-api", cli("claude"), NeedsYou(Reason::Quiet), "", 180.0),
         spec(
@@ -353,7 +360,11 @@ fn build_busy(working: usize) -> Fake {
     for (n, (title, place, kind, stage, note, extra, mins)) in waits.into_iter().enumerate() {
         let spec = spec(title, place, kind, Done, "", mins);
         let ledger = report("waiting", note, (stage, "ship"), &extra);
-        idle_rows.push(reported_row(300 + n as u64, &spec, Reported::Waiting, &ledger));
+        let mut waiting = reported_row(300 + n as u64, &spec, Reported::Waiting, &ledger);
+        if n == 2 {
+            waiting.job_line = Some("next check 16:30".to_owned());
+        }
+        idle_rows.push(waiting);
     }
     let blocked = spec("rebuild-people-index", "acme-workers", cli("claude"), Done, "", 95.0);
     let stuck = report(

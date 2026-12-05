@@ -363,7 +363,6 @@ pub(crate) fn poofed_header(rows: &[PoofedRow]) -> String {
 }
 
 pub(crate) const WORKING_CAP: usize = 6;
-pub(crate) const POOFED_CAP: usize = 3;
 
 /// The first `cap` of `items` unless `all`, and how many that leaves out.
 pub(crate) fn capped<T>(items: &[T], cap: usize, all: bool) -> (&[T], usize) {
@@ -1130,7 +1129,7 @@ mod tests {
         assert_eq!(capped(&rows, WORKING_CAP, false), (&rows[..6], 2));
         assert_eq!(capped(&rows, WORKING_CAP, true), (&rows[..], 0));
         assert_eq!(capped(&rows[..6], WORKING_CAP, false), (&rows[..6], 0));
-        assert_eq!(capped(&rows, POOFED_CAP, false), (&rows[..3], 5));
+        assert_eq!(capped(&rows, 3, false), (&rows[..3], 5));
     }
 
     #[test]
