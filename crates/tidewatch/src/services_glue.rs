@@ -45,6 +45,7 @@ pub(crate) struct Row {
     pub(crate) autostart: bool,
     pub(crate) word: Word,
     pub(crate) line: String,
+    pub(crate) port: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,6 +142,7 @@ impl Run {
             autostart: self.service.autostart,
             word: self.sup.word(),
             line: self.sup.line(now, self.port()),
+            port: self.port(),
         }
     }
 

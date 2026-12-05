@@ -451,7 +451,7 @@ fn user_bubble(
                                                 .iter()
                                                 .find(|picture| picture.number == Some(number))
                                         {
-                                            pictures::open_pasted(picture, pastes);
+                                            pictures::open_pasted(&ctx, picture, pastes);
                                         }
                                     });
                                 });

@@ -30,6 +30,7 @@ mod palette;
 mod panes;
 mod parking;
 mod pr;
+mod preview;
 mod progress;
 mod remote;
 mod reopen;
@@ -219,6 +220,7 @@ pub(crate) struct Tidewatch {
     link_live: link_glue::Host,
     subagent_live: subagents_glue::Host,
     subagent_chat: crate::subagent_chat::Host,
+    preview: crate::preview_glue::Host,
     dev_links: Option<crate::link_view::LinkView>,
     me: me_glue::Host,
     avatar_live: avatar_glue::Host,
@@ -371,6 +373,7 @@ impl Tidewatch {
         let link_live = link_glue::Host::from_env(paths.is_some() && screenshot.is_none());
         let subagent_live = subagents_glue::Host::from_env();
         let subagent_chat = crate::subagent_chat::Host::from_env();
+        let preview = crate::preview_glue::Host::from_env();
         let avatar_live = avatar_glue::Host::from_env(paths.is_some() && screenshot.is_none());
         let me = me_glue::Host::start(
             &cc.egui_ctx,
@@ -501,6 +504,7 @@ impl Tidewatch {
             link_live,
             subagent_live,
             subagent_chat,
+            preview,
             dev_links: crate::link_view::LinkView::from_dev(
                 std::env::var("TIDEWATCH_DEV_LINKS").ok().as_deref(),
             ),
@@ -690,7 +694,7 @@ fn wall_ms() -> u128 {
 }
 
 impl eframe::App for Tidewatch {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         appearance::sync(&ctx, self.shell.prefs().appearance);
         self.drain_events_and_jobs(&ctx);
@@ -702,8 +706,11 @@ impl eframe::App for Tidewatch {
         self.show_tab_strip(ui, now, &mut intent);
         self.show_status_bar(ui, intent.active_id);
         self.show_central_panel(ui, &ctx, now, &mut intent);
+        let covered = intent.keys.modal_open;
         self.apply_frame_intent(&ctx, intent);
         self.show_dialogs(&ctx);
+        crate::preview_glue::claim_local_links(&ctx);
+        self.end_preview_frame(&ctx, frame, covered);
         if self.shell.chrome() == window_chrome::Chrome::Drawn {
             window_chrome::edges(&ctx);
         }

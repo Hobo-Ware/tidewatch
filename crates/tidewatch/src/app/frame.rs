@@ -102,6 +102,7 @@ impl Tidewatch {
         self.drive_jobs(ctx);
         self.drive_links(ctx);
         self.drive_subagents(ctx);
+        self.drive_preview(ctx, now);
         self.drive_background(ctx, now);
         self.drive_meeseeks(ctx, now);
         self.drive_done_check(ctx, now);

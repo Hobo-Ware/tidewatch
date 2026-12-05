@@ -510,11 +510,12 @@ pub(crate) fn reveal(path: &Path) {
     }
 }
 
-pub(crate) fn open_chip(path: &Path) {
-    if is_image_file(path) || path.is_dir() {
+/// A folder opens in the file manager; a file opens in the preview.
+pub(crate) fn open_chip(ctx: &egui::Context, path: &Path) {
+    if path.is_dir() {
         open_picture(path);
     } else {
-        reveal(path);
+        crate::preview_glue::request(ctx, crate::preview_model::Source::File(path.to_owned()));
     }
 }
 
@@ -533,13 +534,14 @@ pub(crate) fn write_once(dir: &Path, picture: &Picture) -> std::io::Result<PathB
     Ok(path)
 }
 
-/// Opens a transcript's picture in the system's viewer: written once to `dir` first, on its own
-/// thread so the frame never waits on the disk.
-pub(crate) fn open_pasted(picture: &Picture, dir: Option<&Path>) {
+/// Opens a transcript's picture in the preview: written once to `dir` first, on its own thread so
+/// the frame never waits on the disk.
+pub(crate) fn open_pasted(ctx: &egui::Context, picture: &Picture, dir: Option<&Path>) {
     let Some(dir) = dir.map(Path::to_owned) else { return };
     let picture = picture.clone();
+    let ctx = ctx.clone();
     std::thread::spawn(move || match write_once(&dir, &picture) {
-        Ok(path) => open_picture(&path),
+        Ok(path) => crate::preview_glue::request(&ctx, crate::preview_model::Source::File(path)),
         Err(error) => eprintln!("tidewatch: cannot save the picture to open it: {error}"),
     });
 }
@@ -560,8 +562,8 @@ pub(crate) fn paint_block<'a>(
         let outcome = paint(ui, rect, (source, index + 1), removable);
         if outcome.opened {
             match source {
-                Source::File(path) => open_chip(path),
-                Source::Pasted(picture) => open_pasted(picture, pastes),
+                Source::File(path) => open_chip(ui.ctx(), path),
+                Source::Pasted(picture) => open_pasted(ui.ctx(), picture, pastes),
             }
         }
         if outcome.removed {
