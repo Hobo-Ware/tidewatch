@@ -1,6 +1,7 @@
 //! The chat list, the window's left column: Today, then a folding section per repo with its
-//! pinned main row and its tabs as chat rows, the Parked pill pinned under the rows, the New
-//! agent button and under it the Find an agent hint that opens the palette.
+//! pinned main row and its tabs as chat rows (a head's `···` menu acts on its repo), the Open
+//! repo... row after the last section, the Parked pill pinned under the rows, and the New agent
+//! button.
 
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
 
 use super::frame::FrameIntent;
+use super::repos::RepoCommand;
 use super::{Tidewatch, wall_ms};
 use crate::agent_avatar::{self, Face};
 use crate::avatar_glue::meeseeks_avatar;
@@ -24,13 +26,14 @@ use crate::pane::{Body, Pane};
 use crate::park::Fits;
 use crate::progress_model::{TabRing, tab_ring};
 use crate::remote_pill::Popover;
-use crate::screen_kit::{Size, body, heading, key_link, primary_button_keyed};
+use crate::screen_kit::{Size, body, heading, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
 use crate::{overview_view, status_view};
 
 mod main_row;
 pub(crate) mod pill;
+mod repo_menu;
 
 pub(crate) const LIST_W: f32 = 248.0;
 pub(crate) const ROW_H: f32 = 46.0;
@@ -57,7 +60,6 @@ const FOOTER_H: f32 = 64.0;
 /// The band under the rows the Parked pill takes while it shows or a row is dragged.
 const PILL_SLOT: f32 = pill::PILL_H + 8.0;
 const NEW_AGENT: &str = "New agent";
-const FIND_AGENT: &str = "Find an agent";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
 #[derive(Default)]
@@ -114,8 +116,9 @@ pub(crate) struct ListOut {
     pub(crate) fold: Option<usize>,
     pub(crate) today: bool,
     pub(crate) new_tab: bool,
-    /// The Find an agent hint under New agent was clicked.
-    pub(crate) palette: bool,
+    /// What a section head's menu asked for, and for which repo.
+    pub(crate) repo: Option<(usize, repo_menu::Pick)>,
+    pub(crate) open_repo: bool,
     /// How many rows the list has room for, before and after the Parked pill takes one.
     pub(crate) fits: Option<Fits>,
 }
@@ -178,8 +181,15 @@ impl Tidewatch {
         if out.new_tab {
             frame.actions.push(Action::New);
         }
-        if out.palette {
-            self.open_palette("");
+        if let Some((group, pick)) = out.repo {
+            let (actions, command) = repo_pick(group, pick);
+            frame.actions.extend(actions);
+            if command.is_some() {
+                frame.repo_command = command;
+            }
+        }
+        if out.open_repo {
+            frame.repo_command = Some(RepoCommand::Open);
         }
         if let Some(group) = out.fold {
             let dir = self.workspaces[group].dir().to_path_buf();
@@ -309,6 +319,22 @@ pub(crate) fn today_line(needs: usize, working: usize) -> String {
     if parts.is_empty() { "Nothing waits on you".to_owned() } else { parts.join(" \u{b7} ") }
 }
 
+/// What a section menu's pick asks of the frame: its repo shown first, then what New agent, Add
+/// service or Close does for the repo on show.
+fn repo_pick(group: usize, pick: repo_menu::Pick) -> (Vec<Action>, Option<RepoCommand>) {
+    let show = Action::ShowGroup(group);
+    match pick {
+        repo_menu::Pick::NewAgent => (vec![show, Action::New], None),
+        repo_menu::Pick::AddService => (vec![show], Some(RepoCommand::AddService)),
+        repo_menu::Pick::Close => (vec![show], Some(RepoCommand::Close)),
+    }
+}
+
+/// The right edge of the list's rows, where the strip's Find an agent field ends too.
+pub(crate) fn rows_right() -> f32 {
+    LIST_W - f32::from(PAD_X)
+}
+
 /// A chat row's second line: the lead job's line when a job runs, else the status in words.
 pub(crate) fn row_line(job: Option<String>, status: String) -> String {
     job.unwrap_or(status)
@@ -344,6 +370,7 @@ where
     ui.add_space(4.0);
     let body_h = (full.height() - ROW_H - FOOTER_H).max(ROW_H);
     out.fits = Some(fits(body_h));
+    repo_menu::forget_placed(ui.ctx());
     let pill_at = pill::rect(ui.ctx());
     let pill_shows = inputs.parked.is_some() || pill::dragging(ui.ctx());
     let rows_h = if pill_shows { (body_h - PILL_SLOT).max(ROW_H) } else { body_h };
@@ -361,8 +388,13 @@ where
                     .tabs
                     .in_group(section.group)
                     .any(|(_, tab)| tab.park.is_none() && needs_you(&tab.pane));
-                if section_head(ui, section, inputs.tabs, needs).clicked() {
+                let several = inputs.sections.len() > 1;
+                let head = section_head(ui, section, inputs.tabs, (needs, several));
+                if head.fold {
                     out.fold = Some(section.group);
+                }
+                if let Some(pick) = head.pick {
+                    out.repo = Some((section.group, pick));
                 }
                 if section.folded {
                     continue;
@@ -401,13 +433,13 @@ where
                     drag = None;
                 }
             }
+            ui.add_space(6.0);
+            out.open_repo = repo_menu::open_row(ui).clicked();
         });
     pill_place(ui, inputs.parked, actions);
     pill::set_hot(ui.ctx(), over_pill);
     pill::set_dragging(ui.ctx(), any_drag);
-    let pressed = footer(ui, full);
-    out.new_tab = pressed == Some(FooterPick::NewAgent);
-    out.palette = pressed == Some(FooterPick::FindAgent);
+    out.new_tab = footer(ui, full);
     out
 }
 
@@ -686,27 +718,37 @@ fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+struct Head {
+    fold: bool,
+    pick: Option<repo_menu::Pick>,
+}
+
 fn section_head<T>(
     ui: &mut egui::Ui,
     section: &Section,
     tabs: &Tabs<Pane<T>>,
-    needs: bool,
-) -> egui::Response {
+    (needs, several): (bool, bool),
+) -> Head {
     ui.add_space(6.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::click());
+    let dev_open = repo_menu::dev_open(&section.label);
+    let open = dev_open || egui::Popup::is_id_open(ui.ctx(), repo_menu::menu_id(section.group));
+    let pointed = resp.contains_pointer();
     let painter = ui.painter().clone();
-    let ink = if resp.hovered() { brand::soft() } else { brand::faint() };
+    let ink = if pointed { brand::soft() } else { brand::faint() };
     let caret = pos2(rect.left() + ROW_INSET + CARET, rect.center().y);
     paint_caret(&painter, caret, section.folded, ink);
     let count = tabs.in_group(section.group).filter(|(_, tab)| !tab.pinned).count();
-    let count_text = count.to_string();
-    let count_galley = painter.layout_no_wrap(count_text, body(HEAD_PX), brand::faint());
+    let count_galley = painter.layout_no_wrap(count.to_string(), body(HEAD_PX), brand::faint());
     let count_x = rect.right() - ROW_INSET - count_galley.size().x;
+    let more = repo_menu::more_rect(rect);
     let x = caret.x + CARET + 8.0;
     let dot_room = if section.folded && needs { DOT + 8.0 } else { 0.0 };
+    let label_end = count_x.min(more.left());
     let mut job =
         egui::text::LayoutJob::simple_singleline(section.label.clone(), body(HEAD_PX), ink);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((count_x - x - dot_room - 8.0).max(1.0));
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width((label_end - x - dot_room - 8.0).max(1.0));
     let label = painter.layout_job(job);
     let label_w = label.size().x;
     painter.galley(pos2(x, rect.center().y - label.size().y / 2.0), label, ink);
@@ -717,14 +759,33 @@ fn section_head<T>(
             brand::needs(),
         );
     }
-    painter.galley(
-        pos2(count_x, rect.center().y - count_galley.size().y / 2.0),
-        count_galley,
-        brand::faint(),
-    );
+    let mut toggled = false;
+    if pointed || open {
+        toggled = repo_menu::more_button(ui, section.group, more, open)
+            .on_hover_text(format!("{} actions", section.label))
+            .clicked();
+    } else {
+        painter.galley(
+            pos2(count_x, rect.center().y - count_galley.size().y / 2.0),
+            count_galley,
+            brand::faint(),
+        );
+    }
+    let command = if dev_open || resp.secondary_clicked() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if toggled {
+        Some(egui::SetOpenCommand::Toggle)
+    } else {
+        None
+    };
+    let repo = repo_menu::Repo { label: &section.label, tabs: count, can_close: several };
+    let pick = repo_menu::menu(ui, section.group, rect, command, &repo);
     let verb = if section.folded { "Unfold" } else { "Fold" };
-    resp.on_hover_text(format!("{verb} {}", section.label))
+    let fold = resp
+        .on_hover_text(format!("{verb} {}", section.label))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
+    Head { fold, pick }
 }
 
 fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: egui::Color32) {
@@ -736,31 +797,16 @@ fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: e
     painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FooterPick {
-    NewAgent,
-    FindAgent,
-}
-
-/// The New agent button and the Find an agent hint under it; what was clicked.
-fn footer(ui: &mut egui::Ui, full: Rect) -> Option<FooterPick> {
+/// The New agent button; true when it was pressed.
+fn footer(ui: &mut egui::Ui, full: Rect) -> bool {
     let area = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOTER_H + 8.0), full.max);
-    let mut pressed = None;
+    let mut pressed = false;
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         ui.vertical_centered(|ui| {
-            if primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
-                .on_hover_text("A new tab: agent, Meeseeks, shell or resume")
-                .clicked()
-            {
-                pressed = Some(FooterPick::NewAgent);
-            }
-            ui.add_space(4.0);
-            if key_link(ui, FIND_AGENT, &crate::commands::palette_keys())
-                .on_hover_text("Search every agent of every repo by name, branch or status")
-                .clicked()
-            {
-                pressed = Some(FooterPick::FindAgent);
-            }
+            pressed =
+                primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
+                    .on_hover_text("A new tab: agent, Meeseeks, shell or resume")
+                    .clicked();
         });
     });
     pressed

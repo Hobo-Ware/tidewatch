@@ -42,7 +42,8 @@ fn section(group: usize, label: &str, folded: bool) -> Section {
 struct Asked {
     today: bool,
     new_tab: bool,
-    palette: bool,
+    repo: Option<(usize, repo_menu::Pick)>,
+    open_repo: bool,
     fold: Option<usize>,
 }
 
@@ -134,7 +135,8 @@ impl List {
         self.rects = rows.into_iter().map(|(_, rect)| rect).collect();
         self.asked.today |= out.today;
         self.asked.new_tab |= out.new_tab;
-        self.asked.palette |= out.palette;
+        self.asked.repo = self.asked.repo.or(out.repo);
+        self.asked.open_repo |= out.open_repo;
         self.asked.fold = self.asked.fold.or(out.fold);
         self.out = out;
         for action in actions {
@@ -180,12 +182,43 @@ impl List {
     }
 
     fn button(&mut self, at: egui::Pos2, pressed: bool) {
+        self.press(at, PointerButton::Primary, pressed);
+    }
+
+    fn press(&mut self, at: egui::Pos2, button: PointerButton, pressed: bool) {
         self.frame(vec![Event::PointerButton {
             pos: at,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers: egui::Modifiers::default(),
         }]);
+    }
+
+    fn right_click(&mut self, at: egui::Pos2) {
+        self.pointer(at);
+        self.press(at, PointerButton::Secondary, true);
+        self.press(at, PointerButton::Secondary, false);
+        self.frame(Vec::new());
+    }
+
+    fn menu_placed(&self) -> repo_menu::Placed {
+        self.ctx.data(|data| data.get_temp(repo_menu::placed_id())).unwrap_or_default()
+    }
+
+    fn more_button(&self, group: usize) -> Option<Rect> {
+        self.menu_placed().buttons.iter().find(|(g, _)| *g == group).map(|(_, rect)| *rect)
+    }
+
+    fn menu_row(&self, name: &str) -> Option<Rect> {
+        self.menu_placed().rows.iter().find(|(n, _)| *n == name).map(|(_, rect)| *rect)
+    }
+
+    fn open_menu(&mut self, group: usize, head: &str) {
+        let at = self.text(head).expect("the head").center();
+        self.pointer(at);
+        let more = self.more_button(group).expect("the more button under the pointer");
+        self.click(more.center());
+        assert!(egui::Popup::is_id_open(&self.ctx, repo_menu::menu_id(group)), "the menu opened");
     }
 
     fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
@@ -302,20 +335,113 @@ fn the_list_parks_by_the_rows_that_fit_and_one_less_while_the_pill_shows() {
 }
 
 #[test]
-fn the_footer_offers_a_new_agent_and_a_quiet_find_an_agent_hint_each_click_asks_for_its_own() {
+fn the_footer_holds_only_new_agent_at_its_place_and_a_click_asks_for_one() {
     let mut list = List::new();
     let button = list.text(NEW_AGENT).expect("the New agent button");
     assert!(button.top() > list.rects[3].bottom());
-    let hint = list.text(FIND_AGENT).expect("the Find an agent hint");
-    let cap = list.text(&crate::commands::palette_keys()).expect("the palette key as a cap");
-    assert!(hint.top() > button.bottom(), "under the button");
-    assert!(cap.left() > hint.right() && (cap.center().y - hint.center().y).abs() < 2.0);
-    assert!(hint.bottom() < HEIGHT, "inside the footer's band");
-    assert!(list.texts.iter().all(|(text, _)| !text.starts_with("Repos")), "no repo keys");
+    let full_bottom = HEIGHT - 8.0;
+    let button_top = full_bottom - FOOTER_H + 8.0;
+    let want = button_top + Size::Compact.height() / 2.0;
+    assert!((button.center().y - want).abs() < 1.0, "{} vs {want}", button.center().y);
+    assert!(list.text("Find an agent").is_none(), "no hint line: {:?}", list.texts);
+    assert!(list.text(&crate::commands::palette_keys()).is_none(), "no palette cap");
     list.click(button.center());
-    assert!(list.asked.new_tab && !list.asked.palette);
-    list.click(hint.center());
-    assert!(list.asked.palette);
+    assert!(list.asked.new_tab);
+}
+
+#[test]
+fn a_heads_more_button_shows_under_the_pointer_and_stays_while_its_menu_is_open() {
+    let mut list = two_repos();
+    assert_eq!(list.more_button(1), None, "hidden at rest");
+    assert!(list.text("1").is_some(), "the count shows instead");
+    list.open_menu(1, "api");
+    let away = list.rects[0].center();
+    list.pointer(away);
+    assert!(list.more_button(1).is_some(), "kept while the menu is open");
+    assert_eq!(list.more_button(0), None, "only the pointed or open head has one");
+    assert!(list.text("Close api").is_some(), "{:?}", list.texts);
+}
+
+#[test]
+fn a_heads_menu_lists_new_agent_add_service_and_close_with_the_tabs_it_closes() {
+    let mut list = two_repos();
+    list.open_menu(1, "api");
+    for text in ["New agent here", "Add service...", "Close api", "closes 1 tab"] {
+        assert!(list.text(text).is_some(), "{text} in {:?}", list.texts);
+    }
+    let rows: Vec<&str> = list.menu_placed().rows.iter().map(|(name, _)| *name).collect();
+    assert_eq!(rows, ["New agent here", "Add service", "Close"]);
+    let head = list.text("api").unwrap();
+    assert!(list.menu_row("New agent here").unwrap().top() > head.bottom(), "under the head");
+}
+
+#[test]
+fn each_menu_item_asks_for_its_own_repo_not_the_one_on_show() {
+    for (name, want) in [
+        ("New agent here", repo_menu::Pick::NewAgent),
+        ("Add service", repo_menu::Pick::AddService),
+        ("Close", repo_menu::Pick::Close),
+    ] {
+        let mut list = two_repos();
+        assert_eq!(list.tabs.active_group(), 0);
+        list.open_menu(1, "api");
+        let row = list.menu_row(name).expect(name);
+        list.click(row.center());
+        assert_eq!(list.asked.repo, Some((1, want)), "{name}");
+        assert!(!egui::Popup::is_id_open(&list.ctx, repo_menu::menu_id(1)), "{name} closes it");
+        assert_eq!(list.asked.fold, None, "{name} folds nothing");
+    }
+}
+
+#[test]
+fn a_pick_shows_its_repo_then_does_what_the_repo_on_show_would() {
+    use repo_menu::Pick;
+    let show = Action::ShowGroup(2);
+    let cases = [
+        (Pick::NewAgent, vec![show, Action::New], None),
+        (Pick::AddService, vec![show], Some(RepoCommand::AddService)),
+        (Pick::Close, vec![show], Some(RepoCommand::Close)),
+    ];
+    for (pick, actions, command) in cases {
+        assert_eq!(repo_pick(2, pick), (actions, command), "{pick:?}");
+    }
+}
+
+#[test]
+fn with_one_repo_close_is_offered_but_takes_no_click() {
+    let mut list = List::new();
+    list.open_menu(0, "web");
+    let close = list.menu_row("Close").expect("the Close row");
+    assert!(list.text("closes 3 tabs").is_none(), "no note on a disabled Close");
+    list.click(close.center());
+    assert_eq!(list.asked.repo, None);
+}
+
+#[test]
+fn a_right_click_on_a_head_opens_its_menu_and_folds_nothing() {
+    let mut list = two_repos();
+    let head = list.text("web").unwrap().center();
+    list.right_click(head);
+    assert!(egui::Popup::is_id_open(&list.ctx, repo_menu::menu_id(0)));
+    assert!(list.text("Close web").is_some(), "{:?}", list.texts);
+    assert_eq!(list.asked.fold, None);
+    let row = list.menu_row("Add service").unwrap();
+    list.click(row.center());
+    assert_eq!(list.asked.repo, Some((0, repo_menu::Pick::AddService)));
+}
+
+#[test]
+fn the_open_repo_row_ends_the_list_with_its_keys_and_asks_to_open_a_repo() {
+    let mut list = two_repos();
+    let row = list.text(repo_menu::OPEN_REPO).expect("the Open repo row");
+    assert!(row.top() > list.rects[5].bottom(), "after the last section's rows");
+    let keys = Command::OpenRepo.keys();
+    let last_key = crate::screen_kit::chord_keys(&keys).last().copied().unwrap().to_owned();
+    let cap = list.text(&last_key).expect("the chord as key caps");
+    assert!(cap.left() > row.right() && (cap.center().y - row.center().y).abs() < 2.0);
+    list.click(row.center());
+    assert!(list.asked.open_repo);
+    assert_eq!(list.seen, Vec::<Action>::new(), "no tab is touched");
 }
 
 #[test]
@@ -1063,7 +1189,7 @@ fn the_avatar_menu_is_a_table_of_picture_tool_and_lock() {
 fn the_repo_menu_counts_tabs_in_the_plural() {
     let cases = [(0, "0 tabs"), (1, "1 tab"), (2, "2 tabs"), (12, "12 tabs")];
     for (count, want) in cases {
-        assert_eq!(super::super::strip::tabs_text(count), want);
+        assert_eq!(repo_menu::tabs_text(count), want);
     }
 }
 

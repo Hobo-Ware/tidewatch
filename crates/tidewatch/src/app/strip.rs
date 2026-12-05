@@ -1,4 +1,4 @@
-//! The top bar: the repo chip (a menu of the repos, Open repo, Add service and Close repo), the
+//! The top bar: the Find an agent field over the chat list (a click opens the palette), the
 //! leftovers chip, and at the right end the Amphetamine button, the services pill, the update chip
 //! and the settings button. The tabs live in the chat list on the left (`chat_list.rs`).
 
@@ -12,12 +12,10 @@ use super::repos::RepoCommand;
 use crate::amphetamine_view;
 use crate::brand;
 use crate::commands::Command;
-use crate::review::plural;
 use crate::services_view;
-use crate::tabs::Action;
 use crate::window_chrome::{self, Chrome};
 
-mod repo_chip;
+mod find_field;
 
 pub(crate) const STRIP_H: f32 = 48.0;
 pub(crate) const TAB_H: f32 = 36.0;
@@ -31,7 +29,6 @@ const STRIP_CORNER: u8 = 10;
 
 impl Tidewatch {
     pub(super) fn show_tab_strip(&mut self, ui: &mut egui::Ui, now: f64, frame: &mut FrameIntent) {
-        let waiting = self.waiting_by_repo();
         let service_rows = self.services_rows();
         let here_label = self.workspaces[self.tabs.active_group()].chip_label();
         let mut service_action = None;
@@ -69,7 +66,7 @@ impl Tidewatch {
                         }
                         return;
                     }
-                    self.repo_chip(ui, frame, &waiting);
+                    self.find_field(ui);
                     self.leftovers.chip(ui);
                     let left_end = ui.next_widget_position().x;
                     let pill_width = self.updates.pill_width(ui);
@@ -172,57 +169,12 @@ impl Tidewatch {
         }
     }
 
-    fn repo_chip(&self, ui: &mut egui::Ui, frame: &mut FrameIntent, waiting: &[(String, usize)]) {
-        let group = self.tabs.active_group();
-        let here = &self.workspaces[group];
-        let several = self.workspaces.len() > 1;
-        let labels: Vec<String> =
-            self.workspaces.iter().map(crate::repo::Workspace::chip_label).collect();
-        let width = repo_chip::width_for(ui, labels.iter().map(String::as_str));
-        let resp = repo_chip::show(ui, &here.chip_label(), width);
-        let mut tip = format!("{}\n{}", here.chip_label(), here.dir().display());
-        if several {
-            tip = format!(
-                "{tip}\nSwitch repo ({} / {})",
-                Command::NextRepo.keys(),
-                Command::PrevRepo.keys()
-            );
-        }
-        let resp = resp.on_hover_text(tip);
-        let repos: Vec<repo_chip::Entry> = self
-            .workspaces
-            .iter()
-            .enumerate()
-            .map(|(i, workspace)| {
-                let tabs = self.tabs.in_group(i).filter(|(_, tab)| !tab.pinned).count();
-                repo_chip::Entry {
-                    label: workspace.chip_label(),
-                    dir: workspace.dir().display().to_string(),
-                    tabs,
-                    detail: tabs_text(tabs),
-                    needs: waiting.get(i).is_some_and(|(_, count)| *count > 0),
-                }
-            })
-            .collect();
-        let menu = repo_chip::Menu {
-            close_note: format!("closes {}", repos[group].detail),
-            repos: &repos,
-            here: group,
-            several,
-            open_keys: Command::OpenRepo.keys(),
-        };
-        match repo_chip::menu(&resp, &menu, repo_chip::dev_open()) {
-            Some(repo_chip::Pick::Show(i)) => frame.actions.push(Action::ShowGroup(i)),
-            Some(repo_chip::Pick::Open) => frame.repo_command = Some(RepoCommand::Open),
-            Some(repo_chip::Pick::AddService) => frame.repo_command = Some(RepoCommand::AddService),
-            Some(repo_chip::Pick::Close) => frame.repo_command = Some(RepoCommand::Close),
-            None => {}
+    fn find_field(&mut self, ui: &mut egui::Ui) {
+        let width = super::chat_list::rows_right() - ui.next_widget_position().x;
+        if find_field::show(ui, width, &crate::commands::palette_keys()).clicked() {
+            self.toggle_palette();
         }
     }
-}
-
-pub(super) fn tabs_text(count: usize) -> String {
-    plural(count, "tab")
 }
 
 fn strip_button(ui: &mut egui::Ui, icon: &str, tip: &str, radius: f32) -> egui::Response {

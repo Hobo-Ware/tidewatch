@@ -523,22 +523,12 @@ fn paint_key_cap(
     painter.text(cap.center(), Align2::CENTER_CENTER, key, mono(CAP_FONT), paint.ink);
 }
 
-/// A quiet hint that runs something: muted `TEXT_TAG` words, then the shortcut in the key cap of
-/// `primary_button_keyed`, with no border or fill; the words brighten under the pointer.
-pub(crate) fn key_link(ui: &mut Ui, label: &str, key: &str) -> Response {
-    let size = Size::Compact;
-    let font = body(TEXT_TAG);
-    let label_w = text_width(ui, label, font.clone());
-    let key_w = text_width(ui, key, mono(CAP_FONT));
-    let width = label_w + CAP_GAP + cap_width(key_w);
-    let (rect, response) = ui.allocate_exact_size(vec2(width, size.cap_h()), Sense::click());
-    let state = State::pick(true, response.is_pointer_button_down_on(), response.hovered());
-    let ink = if response.hovered() { brand::soft() } else { brand::muted() };
-    let mid = rect.center().y;
-    let painter = ui.painter();
-    painter.text(pos2(rect.left(), mid), Align2::LEFT_CENTER, label, font, ink);
-    paint_key_cap(painter, (rect.right(), mid), (key, key_w), size, paint_of(Look::Primary, state));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+/// The key cap of `primary_button_keyed` at rest, its right edge at `right`; returns its left edge.
+pub(crate) fn paint_button_cap(painter: &Painter, right: f32, mid: f32, key: &str) -> f32 {
+    let key_w = painter.layout_no_wrap(key.to_owned(), mono(CAP_FONT), brand::soft()).size().x;
+    let paint = paint_of(Look::Primary, State::Rest);
+    paint_key_cap(painter, (right, mid), (key, key_w), Size::Compact, paint);
+    right - cap_width(key_w)
 }
 
 fn plain(ui: &mut Ui, label: &str, enabled: bool, size: Size, look: Look) -> Response {
