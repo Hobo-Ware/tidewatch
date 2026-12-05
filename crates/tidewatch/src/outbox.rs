@@ -808,6 +808,17 @@ mod tests {
     }
 
     #[test]
+    fn a_to_do_answer_is_the_owners_click_and_leaves_the_budget_alone() {
+        let mut outbox = Outbox::default();
+        let answer = Send::by_hand("I did this step: \"x\"", Reason::TodoAnswer, "you marked it");
+        assert_eq!(outbox.cap_for(TAB, &answer), None);
+        assert_eq!(offer(&mut outbox, &answer, &AgentStatus::Done, 0.0), Offer::Go);
+        outbox.sent(TAB, &answer, 0.0);
+        let auto = Send::auto("x", Reason::DueToday, "an item is due");
+        assert_eq!(outbox.cap_for(TAB, &auto), Some(Cap { n: 1, max: SUPERVISED_BUDGET }));
+    }
+
+    #[test]
     fn a_half_typed_draft_holds_automatic_sends_and_a_hand_send_goes() {
         let mut outbox = Outbox::default();
         let auto = Send::auto("x", Reason::DueToday, "an item is due");

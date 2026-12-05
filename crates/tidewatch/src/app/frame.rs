@@ -316,7 +316,7 @@ impl Tidewatch {
             self.restore.settled(),
             super::workspaces::window_views(
                 &self.workspaces,
-                (self.focus, &self.today_folds),
+                (self.focus, &self.today_folds, &self.todo_answers),
                 &self.tabs,
                 &self.main_splits,
             ),

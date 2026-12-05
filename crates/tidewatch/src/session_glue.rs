@@ -90,7 +90,15 @@ mod tests {
     const DIR: &str = "/work/web";
 
     fn view(focus: bool) -> WindowView<'static> {
-        WindowView { group: 0, dir: Path::new(DIR), other: false, focus, splits: None, today: &[] }
+        WindowView {
+            group: 0,
+            dir: Path::new(DIR),
+            other: false,
+            focus,
+            splits: None,
+            today: &[],
+            snoozed: &[],
+        }
     }
 
     fn views(focus: bool) -> std::option::IntoIter<WindowView<'static>> {
@@ -188,6 +196,7 @@ mod tests {
                     focus: false,
                     splits: None,
                     today: &[],
+                    snoozed: &[],
                 },
             ]
             .into_iter()
@@ -226,6 +235,7 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
+            snoozed: &[],
         };
         let worktree = Worktree {
             repo: PathBuf::from("/work/api"),

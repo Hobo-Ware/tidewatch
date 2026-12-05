@@ -41,10 +41,12 @@ pub mod because {
         "you are away and the agent stopped with open steps and no wake-up set";
     pub const PR_ENDED: &str = "the pull request was merged or closed";
     pub const BROADCAST: &str = "you sent it to all your agents at once";
+    pub const TODO_DONE: &str = "you marked a to-do Done on Today";
+    pub const TODO_NOT_MINE: &str = "you marked a to-do Not mine on Today";
 
     pub const NAMED: [&str; 1] = ["Auto"];
 
-    pub const ALL: [&str; 23] = [
+    pub const ALL: [&str; 25] = [
         AUTO_CHECKS,
         AUTO_REVIEWS,
         AUTO_CONFLICTS,
@@ -68,6 +70,8 @@ pub mod because {
         KEEP_GOING,
         PR_ENDED,
         BROADCAST,
+        TODO_DONE,
+        TODO_NOT_MINE,
     ];
 }
 
@@ -90,6 +94,7 @@ pub enum Reason {
     Away,
     KeepGoing,
     Broadcast,
+    TodoAnswer,
 }
 
 impl Reason {
@@ -111,6 +116,7 @@ impl Reason {
             Self::Away => "away",
             Self::KeepGoing => "keep going",
             Self::Broadcast => "to all",
+            Self::TodoAnswer => "to-do",
         }
     }
 
@@ -133,7 +139,8 @@ impl Reason {
             | Self::BackgroundJob
             | Self::Away
             | Self::KeepGoing
-            | Self::Broadcast => None,
+            | Self::Broadcast
+            | Self::TodoAnswer => None,
         }
     }
 
@@ -361,6 +368,7 @@ mod tests {
             (Reason::Away, true, false),
             (Reason::Away, false, false),
             (Reason::KeepGoing, false, false),
+            (Reason::TodoAnswer, true, false),
         ];
         for (reason, hand, quiet) in cases {
             let sent = Record { hand, ..Record::new(reason, "why", "text", None) };
@@ -508,6 +516,7 @@ mod tests {
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,
+            Reason::TodoAnswer,
         ];
         for reason in reasons {
             let line = format!("- `{}`:", reason.tag());
@@ -533,6 +542,7 @@ mod tests {
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,
+            Reason::TodoAnswer,
         ]
         .map(Reason::tag);
         for shown in because::ALL.into_iter().chain(tags) {

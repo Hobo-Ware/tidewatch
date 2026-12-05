@@ -100,7 +100,7 @@ fn from_needs(row: &Row) -> Vec<Entry> {
 }
 
 /// The text two asks are compared by: case, punctuation and spacing do not count.
-fn normal(text: &str) -> String {
+pub(crate) fn normal(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { ' ' })
         .collect::<String>()

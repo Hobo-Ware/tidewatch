@@ -17,11 +17,12 @@ use crate::single_instance::workspace_key;
 use crate::split::Splits;
 use crate::tabs::{Action, Tabs};
 use crate::today_folds::Folds;
+use crate::todo_answers::Answers;
 
 /// One view per repo of the window, for the session file.
 pub(super) fn window_views<'a, T>(
     workspaces: &'a [Workspace],
-    (focus, today): (bool, &'a Folds),
+    (focus, today, snoozed): (bool, &'a Folds, &'a Answers),
     tabs: &'a Tabs<Pane<T>>,
     splits: &'a HashMap<u64, Splits<PtyTerm>>,
 ) -> impl Iterator<Item = WindowView<'a>> + Clone {
@@ -30,6 +31,7 @@ pub(super) fn window_views<'a, T>(
         WindowView::of(group, workspace, focus)
             .with_splits(layout)
             .with_today(today.of(workspace.dir()))
+            .with_snoozed(snoozed.snoozed_of(workspace.dir()))
     })
 }
 

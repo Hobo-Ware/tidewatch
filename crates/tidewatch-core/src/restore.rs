@@ -33,7 +33,9 @@ use crate::permission_mode::last_claude_level;
 use crate::prefs::ResumeAgents;
 use crate::profiles::{Profile, Profiles};
 use crate::resume_mode::{Ended, Resume, decide};
-use crate::session::{SavedAgentTab, SavedPark, SavedSplit, SavedTab, SavedWindow, Session};
+use crate::session::{
+    SavedAgentTab, SavedPark, SavedSnooze, SavedSplit, SavedTab, SavedWindow, Session,
+};
 use crate::tools::Tools;
 use crate::transcript::Source;
 use crate::transcript_locate::Locator;
@@ -235,6 +237,8 @@ pub struct WindowPlan {
     pub main_splits: Option<SavedSplit>,
     /// The Today sections left open for this repo, as saved.
     pub today_open: Vec<String>,
+    /// The to-dos snoozed in this repo, as saved.
+    pub todo_snoozed: Vec<SavedSnooze>,
 }
 
 impl WindowPlan {
@@ -338,6 +342,7 @@ fn plan_one(
         skipped,
         main_splits: window.main_splits.clone().filter(|_| window_missing.is_none()),
         today_open: window.today_open.clone(),
+        todo_snoozed: window.todo_snoozed.clone(),
     }
 }
 
@@ -694,6 +699,7 @@ mod tests {
             parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
+            todo_snoozed: Vec::new(),
         }
     }
 

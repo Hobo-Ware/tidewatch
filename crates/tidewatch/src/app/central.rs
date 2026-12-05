@@ -20,7 +20,7 @@ use crate::tab_view::TabView;
 use crate::tabs::Action;
 use crate::{
     agenda, agent_status_line, brand, delivery_view, layout, overview, overview_fake,
-    overview_view, reader_glue, takeover_view, welcome_view,
+    overview_inbox, overview_view, reader_glue, takeover_view, welcome_view,
 };
 use tidewatch_core::question::{Given, Reply};
 
@@ -198,10 +198,12 @@ impl Tidewatch {
             Some(fake) => fake.poofed.clone(),
             None => overview::poofed_rows(&entries, |repo| self.place_label(repo)),
         };
+        self.todo_answers.keep_open(&overview_inbox::build(&data.board(None), &days));
         let sections = overview_view::Sections {
             agenda: &days,
             poofed: &poofed,
             now_secs: i64::try_from(tidewatch_core::clock::now_secs()).unwrap_or(0),
+            answers: Some((&self.todo_answers, today())),
         };
         let repo = self.workspace().dir().to_path_buf();
         let mut state = std::mem::take(&mut self.overview_state);
@@ -224,6 +226,9 @@ impl Tidewatch {
             if let Some(index) = self.tabs.index_of(tab) {
                 frame.actions.push(Action::Select(index));
             }
+        }
+        if let Some(click) = &out.todo {
+            self.answer_todo(click, &rows, ctx, now);
         }
         let mut jump = out.jump;
         match out.answer {

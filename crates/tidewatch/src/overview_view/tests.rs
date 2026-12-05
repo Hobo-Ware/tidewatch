@@ -2,6 +2,7 @@ use super::*;
 use crate::agenda::{Item, Mark};
 use crate::overview::{AgentKind, PlaceInput, Row, test_row};
 use crate::test_support::painted_text_rects_nonblank;
+use crate::todo_answers::TodoAnswer;
 use egui::{Event, PointerButton, RawInput};
 use tidewatch_core::progress::{Entry, Ledger};
 use tidewatch_core::progress_report::ProgressReport;
@@ -49,6 +50,7 @@ struct Screen {
     width: f32,
     height: f32,
     now_secs: i64,
+    answers: Answers,
 }
 
 impl Screen {
@@ -62,6 +64,7 @@ impl Screen {
             width: 1200.0,
             height: 900.0,
             now_secs: 0,
+            answers: Answers::default(),
         }
     }
 
@@ -78,8 +81,12 @@ impl Screen {
             ..RawInput::default()
         };
         let mut out = Out::default();
-        let sections =
-            Sections { agenda: &self.agenda, poofed: &self.poofed, now_secs: self.now_secs };
+        let sections = Sections {
+            agenda: &self.agenda,
+            poofed: &self.poofed,
+            now_secs: self.now_secs,
+            answers: Some((&self.answers, today())),
+        };
         let output = self.ctx.run_ui(raw, |ui| {
             let area = ui.max_rect();
             out = show(ui, area, &self.data, &mut self.state, &sections, |_| {});
@@ -133,6 +140,10 @@ impl Screen {
             }
         }
     }
+}
+
+fn today() -> Date {
+    Date::new(2026, 12, 5).expect("a real day")
 }
 
 fn has(texts: &[String], want: &str) -> bool {
@@ -875,5 +886,60 @@ fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn each_to_do_answer_reports_its_step_and_every_agent_behind_it() {
+    for answer in [TodoAnswer::Done, TodoAnswer::NotMine, TodoAnswer::Snooze] {
+        let mut screen = Screen::new(owner_like());
+        screen.click("Show");
+        let click = screen.click(answer.label()).todo.expect("a to-do answer");
+        let mut tabs = click.tabs.clone();
+        tabs.sort_unstable();
+        assert_eq!((click.answer, click.text.as_str(), tabs), (answer, MAC, vec![2, 3]));
+        assert_eq!(click.scheduled, None);
+    }
+}
+
+#[test]
+fn a_to_do_answered_for_every_agent_or_snoozed_today_leaves_the_panel() {
+    let mut screen = Screen::new(owner_like());
+    screen.click("Show");
+    assert!(has(&screen.texts(), MAC));
+    screen.answers.answered(2, MAC);
+    let texts = screen.texts();
+    assert!(has(&texts, MAC) && has(&texts, "import-backfill"), "{texts:?}");
+    screen.answers.answered(3, MAC);
+    let texts = screen.texts();
+    assert!(!has(&texts, MAC) && !texts.iter().any(|t| t.starts_with("To-dos")), "{texts:?}");
+    let mut snoozed = Screen::new(owner_like());
+    snoozed.answers.snooze(std::path::Path::new("/work/garden"), MAC, today());
+    assert!(!snoozed.texts().iter().any(|t| t.starts_with("To-dos")));
+}
+
+#[test]
+fn a_to_do_of_a_closed_tab_offers_only_snooze_and_keeps_its_open_button() {
+    let mut screen = Screen::new(two_repos());
+    screen.agenda =
+        vec![day("NO DATE", false, vec![item(3, "Install the bot", "acme-web", Mark::Decide)])];
+    screen.click("Show");
+    let texts = screen.texts();
+    assert!(has(&texts, "Snooze") && has(&texts, "Open"), "{texts:?}");
+    assert!(!has(&texts, "Done") && !has(&texts, "Not mine"), "{texts:?}");
+    let click = screen.click("Snooze").todo.expect("a snooze");
+    assert_eq!((click.tabs, click.scheduled), (vec![], Some(3)));
+    assert_eq!(screen.click("Open").agenda, Some(3));
+}
+
+#[test]
+fn no_text_overlaps_with_the_to_dos_open_at_any_width() {
+    for width in [700.0, 900.0, 1280.0, 1512.0] {
+        let mut screen = Screen::new(owner_like());
+        screen.width = width;
+        screen.height = 1400.0;
+        screen.state.opened = vec![Fold::Todos];
+        assert!(has(&screen.texts(), "Not mine"), "{width}");
+        screen.assert_no_overlap();
     }
 }

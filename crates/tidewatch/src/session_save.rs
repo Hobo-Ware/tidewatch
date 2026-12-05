@@ -14,7 +14,7 @@ use tidewatch_core::agents::Level;
 use tidewatch_core::meeseeks::Meeseeks;
 use tidewatch_core::meeseeks_log::Poofed;
 use tidewatch_core::paths::tab_key_of;
-use tidewatch_core::session::{SavedAgentTab, SavedPark, SavedTab, SavedWindow};
+use tidewatch_core::session::{SavedAgentTab, SavedPark, SavedSnooze, SavedTab, SavedWindow};
 
 use crate::pane::{AgentTab, Body, Pane};
 use crate::park::Park;
@@ -33,6 +33,7 @@ pub(crate) struct WindowView<'a> {
     pub(crate) focus: bool,
     pub(crate) splits: Option<&'a Layout>,
     pub(crate) today: &'a [Fold],
+    pub(crate) snoozed: &'a [SavedSnooze],
 }
 
 impl<'a> WindowView<'a> {
@@ -44,11 +45,16 @@ impl<'a> WindowView<'a> {
             focus,
             splits: None,
             today: &[],
+            snoozed: &[],
         }
     }
 
     pub(crate) fn with_today(self, today: &'a [Fold]) -> Self {
         Self { today, ..self }
+    }
+
+    pub(crate) fn with_snoozed(self, snoozed: &'a [SavedSnooze]) -> Self {
+        Self { snoozed, ..self }
     }
 
     pub(crate) fn with_splits(self, splits: Option<&'a Layout>) -> Self {
@@ -227,6 +233,7 @@ pub(crate) fn saved_window<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> SavedW
         parked,
         main_splits: view.split_shape().map(Layout::to_saved),
         today_open: view.today.iter().map(|fold| fold.name().to_owned()).collect(),
+        todo_snoozed: view.snoozed.to_vec(),
     }
 }
 
@@ -238,6 +245,7 @@ pub(crate) fn signature<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> u64 {
     view.focus.hash(&mut hasher);
     view.split_shape().hash(&mut hasher);
     view.today.hash(&mut hasher);
+    view.snoozed.hash(&mut hasher);
     let mut active = 0;
     for (upto_active, parking, tab) in kept(tabs, view) {
         active += usize::from(upto_active);
@@ -270,7 +278,15 @@ mod tests {
     const DIR: &str = "/work/web";
 
     fn view(focus: bool) -> WindowView<'static> {
-        WindowView { group: 0, dir: Path::new(DIR), other: false, focus, splits: None, today: &[] }
+        WindowView {
+            group: 0,
+            dir: Path::new(DIR),
+            other: false,
+            focus,
+            splits: None,
+            today: &[],
+            snoozed: &[],
+        }
     }
 
     fn worktree(name: &str) -> Worktree {
@@ -350,6 +366,18 @@ mod tests {
     }
 
     #[test]
+    fn the_snoozed_to_dos_are_saved_with_the_repo_and_move_the_signature() {
+        let tabs = tabs();
+        let on = tidewatch_core::civil_date::Date::new(2026, 12, 5).unwrap();
+        let snoozed = [SavedSnooze { text: "Plug the laptop in".into(), on }];
+        let plain = view(false);
+        let with = view(false).with_snoozed(&snoozed);
+        assert_ne!(signature(&plain, &tabs), signature(&with, &tabs));
+        assert_eq!(saved_window(&with, &tabs).todo_snoozed, snoozed);
+        assert_eq!(saved_window(&plain, &tabs).todo_snoozed, []);
+    }
+
+    #[test]
     fn a_window_view_says_whether_the_folder_is_a_repo_or_the_other_group() {
         let repo =
             Workspace::Repo(crate::repo::Repo { root: PathBuf::from(DIR), label: "web".into() });
@@ -374,6 +402,7 @@ mod tests {
                 parked: Vec::new(),
                 main_splits: None,
                 today_open: Vec::new(),
+                todo_snoozed: Vec::new(),
             }
         );
     }
@@ -545,6 +574,7 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
+            snoozed: &[],
         };
         let saved = saved_window(&other, &tabs);
         assert!(saved.other);
@@ -755,6 +785,7 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
+            snoozed: &[],
         };
         let api = saved_window(&other, &tabs);
         assert_eq!((web.tabs.len(), web.active), (2, 1));
@@ -774,6 +805,7 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
+            snoozed: &[],
         };
         let (web_before, api_before) = (signature(&view(false), &tabs), signature(&other, &tabs));
         tabs.push_in(api, "b".into(), pane(Body::Shell(2), Some(worktree("b")), None));
