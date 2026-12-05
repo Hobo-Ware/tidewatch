@@ -165,6 +165,14 @@ impl Panel {
     }
 }
 
+impl Panel {
+    fn on(&mut self, section: Section) {
+        self.state.section = section;
+        self.frame(Vec::new());
+        self.frame(Vec::new());
+    }
+}
+
 #[test]
 fn history_shows_until_a_ledger_arrives_then_the_choice_or_progress() {
     let cases = [
@@ -261,10 +269,13 @@ fn a_finished_stage_hides_behind_a_link_and_it_toggles() {
 }
 
 #[test]
-fn decisions_and_not_verified_are_sections_and_verified_opens_on_a_click() {
+fn decisions_have_their_tab_and_not_verified_and_verified_sit_under_the_done_tab() {
     let mut panel = Panel::new(LONG, 420.0);
-    assert!(panel.drawn("Decisions") && panel.drawn("Not verified"), "{:?}", panel.texts);
-    assert!(panel.drawn("Keep accented letters") && panel.drawn("No formatter run"));
+    assert!(panel.drawn("Decisions 2") && !panel.drawn("Keep accented letters"));
+    panel.on(Section::Decisions);
+    assert!(panel.drawn("Keep accented letters"), "{:?}", panel.texts);
+    panel.on(Section::Done);
+    assert!(panel.drawn("Not verified") && panel.drawn("No formatter run"), "{:?}", panel.texts);
     assert!(panel.drawn("Show 2 verified"));
     assert!(!panel.texts.iter().any(|(text, _)| text.starts_with("Ran 8 tests")));
     let at = panel.center_of("Show 2 verified");
@@ -278,7 +289,9 @@ fn decisions_and_not_verified_are_sections_and_verified_opens_on_a_click() {
 
 #[test]
 fn a_section_with_nothing_behind_it_is_not_drawn() {
-    let panel = Panel::new("# Goal\nx\n\n## Verified\n- ok\n\n## Not verified\n- nothing\n", 420.0);
+    let mut panel =
+        Panel::new("# Goal\nx\n\n## Verified\n- ok\n\n## Not verified\n- nothing\n", 420.0);
+    panel.on(Section::Done);
     assert!(panel.drawn("Show 1 verified"));
     assert!(!panel.drawn("Not verified"));
 }
@@ -291,6 +304,7 @@ fn many(section: &str, count: usize) -> String {
 #[test]
 fn every_item_of_a_long_list_is_reachable_and_the_fold_opens_and_closes() {
     let mut panel = Panel::new(&many("Decisions", 7), 420.0);
+    panel.on(Section::Decisions);
     assert!(panel.drawn("item 4") && !panel.drawn("item 5"));
     assert!(panel.drawn("Show 3 more"));
     let at = panel.center_of("Show 3 more");
@@ -305,6 +319,7 @@ fn every_item_of_a_long_list_is_reachable_and_the_fold_opens_and_closes() {
 #[test]
 fn a_fold_that_was_open_closes_for_good_when_its_list_shrinks_to_the_limit() {
     let mut panel = Panel::new(&many("Not verified", 6), 420.0);
+    panel.on(Section::Done);
     let at = panel.center_of("Show 2 more");
     panel.click(at);
     assert!(panel.state.shows_all(Tag::NotVerified));
@@ -343,8 +358,8 @@ fn the_header_says_the_goal_never_a_ring_count_and_the_meta_line_says_the_report
 fn an_old_ten_phase_ledger_still_reads_as_four_stages() {
     let text = "# Goal\nShip it\n\n## Status\nphase: 7 Review\nstate: waiting\n\n## Checklist\n### 1. Understand and decide\n- [x] a\n### 2. Build\n- [x] b\n### 3. Gate\n- [x] c\n### 4. Validate against production\n- [x] d\n### 5. Preview\n- [x] e\n### 6. PR\n- [x] Open it\n### 7. Review\n- [~] Wait for CI\n### 8. Ship\n- [ ] Merge\n### 9. Verify live\n- [ ] Errors\n### 10. Close out\n- [ ] Report\n";
     let panel = Panel::new(text, 420.0);
-    for bar in ["Understand", "Build", "PR", "Done"] {
-        assert!(panel.drawn(bar), "{bar:?} in {:?}", panel.texts);
+    for stage in ["PR", "Done"] {
+        assert!(panel.drawn(stage), "{stage:?} in {:?}", panel.texts);
     }
     assert!(panel.drawn("Open it") && panel.drawn("Wait for CI") && panel.drawn("Merge"));
     assert!(panel.drawn("Show 2 finished stages"), "{:?}", panel.texts);
@@ -355,19 +370,15 @@ fn an_old_ten_phase_ledger_still_reads_as_four_stages() {
 fn no_text_overlaps_at_any_width_the_card_has() {
     for width in [200.0, 240.0, 300.0, 330.0, 420.0, 640.0] {
         let mut panel = Panel::new(LONG, width);
-        let at = panel.center_of("Show 2 verified");
-        panel.click(at);
         let at = panel.center_of("Show 1 finished stage");
         panel.click(at);
-        for (index, (a, a_rect)) in panel.texts.iter().enumerate() {
-            assert!(a_rect.right() <= width + 0.5, "{a:?} runs past the card at {width}");
-            for (b, b_rect) in &panel.texts[index + 1..] {
-                assert!(
-                    !a_rect.shrink(0.5).intersects(b_rect.shrink(0.5)),
-                    "{a:?} {a_rect:?} overlaps {b:?} {b_rect:?} at {width}"
-                );
-            }
-        }
+        assert_clean(&panel, width);
+        panel.on(Section::Done);
+        let at = panel.center_of("Show 2 verified");
+        panel.click(at);
+        assert_clean(&panel, width);
+        panel.on(Section::Decisions);
+        assert_clean(&panel, width);
     }
 }
 
@@ -389,6 +400,7 @@ impl Panel {
 #[test]
 fn a_link_in_the_goal_a_row_a_note_and_the_question_opens_and_plain_text_does_not() {
     let mut panel = Panel::new(LINKED, 640.0);
+    panel.on(Section::Done);
     let at = panel.center_of("Show 1 verified");
     panel.click(at);
     let cases = [
@@ -401,6 +413,7 @@ fn a_link_in_the_goal_a_row_a_note_and_the_question_opens_and_plain_text_does_no
         assert!(opened.iter().any(|u| u == url), "{text:?} opened {opened:?}");
         assert!(opened.iter().all(|u| crate::links::is_web_url(u)), "{opened:?}");
     }
+    panel.on(Section::Plan);
     let opened = panel.opened_by_clicking_along("Plain item", 3);
     assert_eq!(opened.len(), 0);
 }
@@ -689,40 +702,37 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     };
     let order = [
         "Link each recap line to its cast, and backfill old rows",
+        "Needs you",
+        "1 of 4 steps",
         "Waiting on you",
         "When should step 3 run?",
         "Answer in the question card",
-        "Needs you",
+        "Now",
         "Backfill step 2 is running",
-        "1 of 4 steps",
         "recap-people-backfill",
-        "Waiting for",
+        "Plan 3",
         "DOING NOW",
         "Check links against each season's cast",
         "UP NEXT",
         "Check one linked row on the live route",
-        "DONE",
-        "Decisions",
-        "Not verified",
-        "Show 1 verified",
     ];
     let tops: Vec<f32> = order.iter().map(|text| at(text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{order:?} {tops:?}");
     assert!(panel.drawn("waits on your answer"), "{:?}", panel.texts);
-    assert!(!panel.drawn("claimed \u{b7} 200, people empty"), "Done starts folded");
-    for text in ["NEEDS YOU", "Let it all run now", "Something else"] {
+    assert!(!panel.drawn("claimed \u{b7} 200, people empty"), "Done is its own tab");
+    for text in ["NEEDS YOU", "Let it all run now", "Something else", "Waiting for"] {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
-    assert!(panel.drawn("4% \u{b7} 9h 46m left"), "{:?}", panel.texts);
+    assert!(panel.drawn("2,246 of 58,650 rows \u{b7} 9h 46m left"), "{:?}", panel.texts);
     let jobs = panel.texts.iter().filter(|(text, _)| text == "recap-people-backfill").count();
-    assert_eq!(jobs, 2, "once as the lead job's bar, once as what the report waits for");
-    for stage in ["Build", "Ship", "Backfill", "Verify"] {
-        assert!(panel.drawn(stage), "{stage:?} bar");
+    assert_eq!(jobs, 1, "the job the report waits on is drawn once, in the Now card");
+    for tab in ["Done 1", "Decisions 1"] {
+        assert!(panel.drawn(tab), "{tab:?} in {:?}", panel.texts);
     }
     let mut panel = panel;
-    let at = panel.center_of("Show");
-    panel.click(at);
+    panel.on(Section::Done);
     assert!(panel.drawn("claimed \u{b7} 200, people empty"), "{:?}", panel.texts);
+    assert!(panel.drawn("Not verified") && panel.drawn("Show 1 verified"));
 }
 
 #[test]
@@ -765,8 +775,10 @@ fn a_working_report_has_no_question_card_and_a_done_one_reads_as_a_summary_with_
     done.jobs.clear();
     done.frame(Vec::new());
     assert!(done.drawn("Done") && !done.drawn("Waiting for"), "{:?}", done.texts);
-    assert!(done.drawn("Backfill") || done.drawn("Build"));
-    assert!(!done.drawn("Show 1 finished stage"), "all stages are over, so all of them show");
+    done.on(Section::Done);
+    for step in ["Live season route serves the new line format", "Guarded backfill writes"] {
+        assert!(done.drawn(step), "every finished step shows in the Done tab: {:?}", done.texts);
+    }
 }
 
 #[test]
@@ -778,7 +790,10 @@ fn a_wait_shows_what_it_waits_for_on_its_own_line_with_or_without_a_running_job(
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
     assert!(panel.drawn("PR #2340") && panel.drawn("Waiting for"), "{:?}", panel.texts);
-    assert!(panel.drawn("4% \u{b7} 9h 46m left"), "the running job does not hide it");
+    assert!(
+        panel.drawn("2,246 of 58,650 rows \u{b7} 9h 46m left"),
+        "the running job does not hide it"
+    );
     panel.jobs.clear();
     panel.frame(Vec::new());
     assert!(panel.drawn("PR #2340") && panel.drawn("Waiting"));
@@ -875,6 +890,7 @@ fn five_links() -> LinkBoard {
 fn with_links(text: &str, width: f32, board: LinkBoard) -> Panel {
     let mut panel = Panel::new(text, width);
     panel.links = Some(board);
+    panel.state.section = Section::Links;
     panel.frame(Vec::new());
     panel.frame(Vec::new());
     panel
@@ -1110,14 +1126,13 @@ fn needing(url: &str, title: &str, ago_min: i64) -> Link {
 }
 
 #[test]
-fn four_links_or_more_get_the_type_and_state_chips_with_their_counts_and_a_search_box() {
+fn four_links_or_more_get_only_the_chips_that_split_them_and_no_search_box_under_ten() {
     let panel = with_links(ASKING, 640.0, with_archive());
-    for chip in
-        ["All", "PRs", "Issues", "Artifacts", "Docs and web", "Open", "Needs action", "Done"]
-    {
+    for chip in ["All", "PRs", "Issues", "Artifacts", "Docs and web", "Open", "Done"] {
         assert!(panel.drawn(chip), "{chip}");
     }
-    assert!(panel.drawn("Search links"));
+    assert!(!panel.drawn("Needs action"), "a chip with nothing behind it is left out");
+    assert!(!panel.drawn("Search links"), "seven links get no search box");
     assert!(panel.drawn("7"), "everything: five open and two done, the count tag and the All chip");
     assert!(panel.drawn("2"), "the two PRs and the two done ones both count 2");
 }
@@ -1152,24 +1167,27 @@ fn a_type_chip_keeps_that_kind_and_a_state_chip_toggles() {
 
 #[test]
 fn a_filter_that_keeps_nothing_says_so_and_show_all_brings_every_link_back() {
-    let mut board = LinkBoard::default();
-    for n in 0..4 {
-        board.absorb(&shared(&format!("https://a.dev/{n}"), &format!("Link {n}"), None, n));
-    }
-    let mut panel = with_links(ASKING, 640.0, board);
-    let at = panel.center_of("PRs");
+    let mut panel = with_links(ASKING, 640.0, with_archive());
+    let at = panel.center_of("Done");
     panel.click(at);
-    assert!(panel.drawn("No PRs \u{b7} "), "{:?}", panel.texts);
-    assert!(!panel.drawn("Link 0"));
+    let at = panel.center_of("Artifacts");
+    panel.click(at);
+    assert!(panel.drawn("Nothing is done in artifacts \u{b7} "), "{:?}", panel.texts);
+    assert!(!panel.drawn("Split options compared"));
     let at = panel.center_of("Show all");
     panel.click(at);
-    assert!(panel.drawn("Link 0"));
+    assert!(panel.drawn("Split options compared"));
     assert_eq!(panel.state.links.filter, Filter::default());
 }
 
 #[test]
 fn typing_in_the_search_box_narrows_the_rows_to_the_matching_links() {
-    let mut panel = with_links(ASKING, 640.0, five_links());
+    let mut board = with_archive();
+    for n in 50..53 {
+        let url = format!("https://github.com/o/r/pull/{n}");
+        board.absorb(&shared(&url, &format!("#{n} more work"), None, 400 + i64::from(n)));
+    }
+    let mut panel = with_links(ASKING, 640.0, board);
     let at = panel.center_of("Search links");
     panel.click(at);
     panel.frame(vec![Event::Text("split".to_owned())]);
@@ -1207,6 +1225,7 @@ fn a_row_says_live_for_a_repo_a_forwarder_delivers_for_and_when_it_was_checked_f
     }
     let mut panel = Panel::new(ASKING, 640.0);
     panel.links = Some(board);
+    panel.state.section = Section::Links;
     panel.live = HashSet::from(["o/live".to_owned()]);
     panel.frame(Vec::new());
     panel.frame(Vec::new());
@@ -1258,15 +1277,15 @@ fn rect_of(panel: &Panel, text: &str) -> Rect {
 }
 
 #[test]
-fn the_now_block_says_how_many_steps_are_done_and_how_old_the_report_is() {
+fn the_status_line_says_how_many_steps_are_done_and_how_old_the_report_and_the_note_is_now() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = aged("2m ago");
     panel.frame(Vec::new());
     let word = rect_of(&panel, "Needs you");
     let note = rect_of(&panel, "writing the validator");
     let meta = rect_of(&panel, "3 of 13 steps \u{b7} updated 2m ago");
-    assert!(word.bottom() <= note.top() + 1.0 && note.bottom() <= meta.top() + 1.0);
-    assert_eq!(meta.left(), note.left());
+    assert!((word.center().y - meta.center().y).abs() < 3.0 && meta.left() > word.right());
+    assert!(meta.bottom() <= rect_of(&panel, "Now").top() && note.top() > meta.bottom());
     assert!(
         !panel.drawn("out of date")
             && !panel.texts.iter().any(|(t, _)| t.contains("happened since"))
@@ -1347,6 +1366,7 @@ fn the_jobs_the_links_and_the_last_turn_each_carry_their_own_age() {
         }),
     ];
     panel.links = Some(five_links());
+    panel.state.section = Section::Links;
     panel.last_turn = Some(turn(blocked(), Ok(())));
     panel.blocks = Blocks {
         jobs: Some("1m ago".to_owned()),
@@ -1356,7 +1376,7 @@ fn the_jobs_the_links_and_the_last_turn_each_carry_their_own_age() {
     };
     panel.frame(Vec::new());
     panel.frame(Vec::new());
-    for (head, age) in [("Jobs", "1m ago"), ("LINKS", "5m ago"), ("Done check", "3m ago")] {
+    for (head, age) in [("Now", "1m ago"), ("LINKS", "5m ago"), ("Done check", "3m ago")] {
         let head = rect_of(&panel, head);
         let age = rect_of(&panel, age);
         assert!((head.center().y - age.center().y).abs() < 4.0, "{head:?} {age:?}");
@@ -1399,9 +1419,10 @@ fn a_dated_step_shows_its_day_tag_on_its_own_row_and_the_panel_has_no_second_lis
     panel.frame(Vec::new());
     assert!(!panel.drawn("Coming up"), "{:?}", panel.texts);
     let row = |text: &str| panel.texts.iter().find(|(t, _)| t.starts_with(text)).unwrap().1;
-    let (step, tag) = (row("Reconcile the list"), row("when the partner replies"));
-    assert!((step.center().y - tag.center().y).abs() < 4.0, "{step:?} {tag:?}");
-    assert!(tag.left() > step.right(), "the tag sits after the text");
+    let (step, wait) = (row("Reconcile the list"), row("after the partner replies"));
+    assert!(wait.top() >= step.bottom() - 0.5, "a wait on an event is a line under: {wait:?}");
+    assert!((wait.left() - step.left()).abs() < 0.5);
+    assert!(!panel.texts.iter().any(|(t, _)| t.starts_with("when the partner")));
     assert!(panel.drawn("Retire the old flag") && panel.drawn("Check the opt-out counts"));
 }
 
@@ -1495,11 +1516,14 @@ fn nothing_overlaps_or_runs_off_a_panel_from_200_to_360_wide_with_every_block_on
         panel.frame(Vec::new());
         panel.frame(Vec::new());
         assert_clean(&panel, width);
+        panel.on(Section::Links);
         let at = panel.center_of("Show all 7");
         panel.click(at);
         assert_clean(&panel, width);
         let at = panel.center_of("Done");
         panel.click(at);
+        assert_clean(&panel, width);
+        panel.on(Section::Done);
         assert_clean(&panel, width);
     }
 }
@@ -1510,13 +1534,13 @@ fn a_label_and_its_value_stack_below_360_and_sit_side_by_side_from_360_up() {
     panel.jobs = vec![backfill_job()];
     panel.frame(Vec::new());
     let name = rect_of(&panel, "recap-people-backfill");
-    let right = rect_of(&panel, "4% \u{b7} 9h 46m left");
+    let right = rect_of(&panel, "2,246 of 58,650 rows \u{b7} 9h 46m left");
     assert!(right.top() >= name.bottom() - 0.5, "{name:?} {right:?}");
     let mut wide = Panel::new(SCHEDULED, 520.0);
     wide.jobs = vec![backfill_job()];
     wide.frame(Vec::new());
     let name = rect_of(&wide, "recap-people-backfill");
-    let right = rect_of(&wide, "4% \u{b7} 9h 46m left");
+    let right = rect_of(&wide, "2,246 of 58,650 rows \u{b7} 9h 46m left");
     assert!((right.center().y - name.center().y).abs() < 2.0);
 }
 
@@ -1651,93 +1675,129 @@ fn top(panel: &Panel, text: &str) -> f32 {
         .top()
 }
 
+fn click_tab(panel: &mut Panel, label: &str) {
+    let at = panel.center_of(label);
+    panel.click(at);
+}
+
 #[test]
-fn a_long_run_reads_as_lanes_with_done_and_parked_folded() {
+fn a_long_run_reads_needs_you_then_now_then_the_plan_tab() {
     let panel = long_run_panel(520.0);
     let order = [
+        "Generate and review the album covers",
+        "Needs you \u{b7} 1",
+        "Plug the laptop in: on battery",
+        "Now",
+        "Rebuilding the redo path",
+        "Plan 6",
         "DOING NOW",
         REDO,
         "Hourly review page watch",
-        "NEEDS YOU",
-        "Plug the laptop in: on battery",
         "UP NEXT",
         "Old folders check at 18:00",
         "Redo one cover with better refs",
-        "DONE",
-        "PARKED",
+        "after redo path rebuilt",
     ];
     let tops: Vec<f32> = order.iter().map(|text| top(&panel, text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{order:?} {tops:?}");
-    let counts: Vec<&str> = ["2", "1", "4", "4", "1"].to_vec();
-    for (heading, count) in
-        ["DOING NOW", "NEEDS YOU", "UP NEXT", "DONE", "PARKED"].iter().zip(counts)
-    {
-        let at = panel.texts.iter().find(|(text, _)| text == heading).unwrap().1;
-        let number = panel
-            .texts
-            .iter()
-            .find(|(text, rect)| text == count && (rect.center().y - at.center().y).abs() < 3.0);
-        assert!(number.is_some(), "{heading} count {count} in {:?}", panel.texts);
+    for tab in ["Plan 6", "Done 4"] {
+        assert!(panel.drawn(tab), "{tab} in {:?}", panel.texts);
     }
-    let last = panel.texts.iter().find(|(text, _)| text.starts_with("Last: ")).unwrap();
-    assert_eq!(last.0, format!("Last: {BATCH_4} \u{b7} today"));
-    for hidden in [DARK, BATCH_4_REVIEW, ROUND_3, BATCH_4, PARKED_PHOTOS] {
-        assert!(!panel.drawn(hidden), "{hidden:?} drawn while folded");
+    assert!(!panel.drawn("NEEDS YOU") && !panel.drawn("you"), "no Needs you lane, no you pill");
+    for hidden in [DARK, BATCH_4_REVIEW, ROUND_3, BATCH_4, PARKED_PHOTOS, "DONE", "PARKED"] {
+        assert!(!panel.drawn(hidden), "{hidden:?} drawn on the Plan tab");
     }
-    assert!(!panel.drawn("claimed \u{b7} 200 OK"));
+    assert!(!panel.drawn("when redo path rebuilt"), "a wait is a quiet line, not a pill");
+    assert!(panel.drawn("today"), "a date stays a pill");
     for stage in ["Generate", "Review", "Sign and upload"] {
-        assert!(panel.drawn(stage), "{stage:?} tag or bar");
+        assert!(panel.drawn(stage), "{stage:?} chip");
     }
 }
 
 #[test]
-fn show_opens_the_done_rows_newest_first_with_their_evidence_and_show_less_folds_them() {
+fn the_needs_you_box_is_absent_when_nothing_needs_the_owner_and_the_now_card_moves_up() {
+    let mut ledger = long_run_report();
+    for item in ledger.checklist.iter_mut().flat_map(|phase| phase.items.iter_mut()) {
+        if item.when == Some(tidewatch_core::progress::When::You) {
+            item.when = None;
+        }
+    }
     let mut panel = long_run_panel(520.0);
-    let at = panel.center_of("Show");
-    panel.click(at);
-    assert!(panel.drawn("Show less") && panel.drawn("Show"), "{:?}", panel.texts);
+    let with_box = top(&panel, "Now");
+    panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
+    panel.frame(Vec::new());
+    panel.frame(Vec::new());
+    assert!(
+        !panel.texts.iter().any(|(text, _)| text.starts_with("Needs you")),
+        "{:?}",
+        panel.texts
+    );
+    assert!(top(&panel, "Now") < with_box, "the Now card moves up");
+    assert!(panel.drawn("Plug the laptop in: on battery"), "the step joins Up next");
+}
+
+#[test]
+fn the_doing_now_heading_spins_once_only_while_the_agent_works() {
+    let mut panel = long_run_panel(520.0);
+    panel.shown = Some(State::Working);
+    panel.frame(Vec::new());
+    assert!(panel.drawn("DOING NOW"));
+    panel.shown = Some(State::Waiting);
+    panel.frame(Vec::new());
+    assert!(panel.drawn("DOING NOW") && panel.drawn(REDO));
+}
+
+#[test]
+fn the_done_tab_lists_finished_steps_newest_first_then_parked_and_a_tab_keeps_its_choice() {
+    let mut panel = long_run_panel(520.0);
+    click_tab(&mut panel, "Done 4");
+    assert_eq!(panel.state.section, Section::Done);
     let rows = [BATCH_4, ROUND_3, BATCH_4_REVIEW, DARK];
     let tops: Vec<f32> = rows.iter().map(|text| top(&panel, text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{rows:?} {tops:?}");
-    assert!(top(&panel, "DONE") < tops[0] && tops[3] < top(&panel, "PARKED"));
+    assert!(tops[3] < top(&panel, "PARKED"));
     assert!(panel.drawn("claimed \u{b7} 200 OK"), "{:?}", panel.texts);
-    assert!(!panel.texts.iter().any(|(text, _)| text.starts_with("Last: ")));
-    assert!(!panel.drawn(PARKED_PHOTOS));
-    let at = panel.center_of("Show less");
-    panel.click(at);
-    assert!(!panel.drawn(DARK) && !panel.drawn("Show less"));
-    assert!(panel.texts.iter().any(|(text, _)| text.starts_with("Last: ")));
-}
-
-#[test]
-fn show_opens_the_parked_steps_and_a_tab_keeps_its_folds() {
-    let mut panel = long_run_panel(520.0);
-    let at = panel.texts.iter().filter(|(text, _)| text == "Show").nth(1).unwrap().1.center();
-    panel.click(at);
     assert!(panel.drawn(PARKED_PHOTOS) && panel.drawn("parked until next batch"));
-    assert!(!panel.drawn(DARK));
-    assert!(panel.state.lane_open(LaneKind::Parked) && !panel.state.lane_open(LaneKind::Done));
+    assert!(!panel.drawn("DOING NOW") && !panel.drawn("UP NEXT"));
+    assert!(panel.drawn("Needs you \u{b7} 1") && panel.drawn("Now"), "the top stays put");
+    panel.frame(Vec::new());
+    assert!(panel.drawn(BATCH_4), "the tab stays chosen on the next frame");
+    click_tab(&mut panel, "Plan 6");
+    assert_eq!(panel.state.section, Section::Plan);
+    assert!(panel.drawn("DOING NOW") && !panel.drawn(BATCH_4));
 }
 
 #[test]
-fn a_fold_closes_for_good_when_its_lane_empties() {
+fn switching_tabs_keeps_everything_above_the_tabs_in_place() {
     let mut panel = long_run_panel(520.0);
-    let at = panel.center_of("Show");
-    panel.click(at);
-    assert!(panel.state.lane_open(LaneKind::Done));
+    let marks = ["Needs you \u{b7} 1", "Now", "Plan 6"];
+    let before: Vec<f32> = marks.iter().map(|text| top(&panel, text)).collect();
+    click_tab(&mut panel, "Done 4");
+    let after: Vec<f32> = marks.iter().map(|text| top(&panel, text)).collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn a_chosen_tab_that_empties_falls_back_to_plan() {
+    let mut panel = long_run_panel(520.0);
+    click_tab(&mut panel, "Done 4");
     let mut ledger = long_run_report();
     for item in ledger.checklist.iter_mut().flat_map(|phase| phase.items.iter_mut()) {
-        if item.mark == tidewatch_core::progress::Mark::Done {
+        if matches!(item.mark, tidewatch_core::progress::Mark::Done) {
             item.mark = tidewatch_core::progress::Mark::Todo;
+        }
+        if matches!(item.when, Some(tidewatch_core::progress::When::Parked(_))) {
+            item.when = None;
         }
     }
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
-    assert!(!panel.drawn("DONE") && !panel.state.lane_open(LaneKind::Done));
+    assert!(!panel.texts.iter().any(|(text, _)| text.starts_with("Done ")), "{:?}", panel.texts);
+    assert!(panel.drawn("DOING NOW"), "Plan shows in its place");
 }
 
 #[test]
-fn a_report_from_the_last_turn_draws_its_lanes_dimmed_under_the_one_heading() {
+fn a_report_from_the_last_turn_draws_its_plan_dimmed_under_the_one_heading() {
     let mut panel = long_run_panel(420.0);
     panel.stale = true;
     panel.blocks = Blocks { out_of_date: Some(Why::DoneButTurnRunning), ..aged("1h ago") };
@@ -1745,20 +1805,43 @@ fn a_report_from_the_last_turn_draws_its_lanes_dimmed_under_the_one_heading() {
     let headings = panel.texts.iter().filter(|(t, _)| t == "From the last turn").count();
     assert_eq!(headings, 1, "{:?}", panel.texts);
     assert!(top(&panel, "From the last turn") < top(&panel, "DOING NOW"));
-    assert!(panel.drawn("UP NEXT") && panel.drawn("DONE"));
+    assert!(panel.drawn("UP NEXT"));
 }
 
 #[test]
-fn a_long_run_never_overlaps_or_leaves_the_card_from_200_up_folded_or_open() {
+fn a_long_run_never_overlaps_or_leaves_the_card_from_200_up_on_any_tab() {
     for width in [200.0, 240.0, 300.0, 360.0, 420.0, 640.0] {
         let mut panel = long_run_panel(width);
         assert_clean(&panel, width);
-        let at = panel.center_of("Show");
-        panel.click(at);
+        click_tab(&mut panel, "Done 4");
         assert_clean(&panel, width);
-        let at = panel.texts.iter().find(|(text, _)| text == "Show").unwrap().1.center();
-        panel.click(at);
-        assert_clean(&panel, width);
-        assert!(panel.drawn(PARKED_PHOTOS) && panel.drawn(DARK), "both folds open at {width}");
+        assert!(panel.drawn(PARKED_PHOTOS) && panel.drawn(DARK), "Done tab at {width}");
     }
+}
+
+#[test]
+fn the_decisions_tab_counts_the_unconfirmed_ones_and_lists_them_first_in_orange() {
+    let args = serde_json::json!({
+        "goal": "Cut posters", "state": "working", "now": "cutting",
+        "stages": [
+            { "name": "Build", "kind": "build", "status": "active" },
+            { "name": "Ship", "kind": "ship", "status": "todo" }
+        ],
+        "steps": [{ "stage": "Build", "text": "Cut", "status": "active" }],
+        "decisions": [
+            { "text": "Encrypted copy", "why": "owner said yes" },
+            { "text": "Newer cut wins", "why": "unconfirmed" }
+        ]
+    });
+    let ledger =
+        tidewatch_core::progress_report::ProgressReport::check(args.as_object().unwrap(), None)
+            .unwrap_or_else(|problems| panic!("{problems:?}"))
+            .to_ledger();
+    let mut panel = Panel::new("# Goal\nx\n", 420.0);
+    panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
+    panel.frame(Vec::new());
+    assert!(panel.drawn("Decisions 2") && panel.drawn("\u{b7} 1 ?"), "{:?}", panel.texts);
+    panel.on(Section::Decisions);
+    let first = rect_of(&panel, "Newer cut wins  unconfirmed");
+    assert!(first.bottom() <= rect_of(&panel, "Encrypted copy  owner said yes").top());
 }

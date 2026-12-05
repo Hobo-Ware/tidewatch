@@ -1,6 +1,6 @@
-//! The Progress panel's blocks under the title: Waiting on you, Now, Waiting for, the steps (by
-//! stage for an older ledger, in lanes by what they need for a typed report) with each step's day
-//! tag, and the Decisions, Not verified and Verified lists.
+//! The Progress panel's blocks under the title: Waiting on you, the status line's parts, the steps
+//! (by stage for an older ledger; a typed report's lane headings and calm step rows) with each
+//! step's day tag, and the Not verified and Verified lists.
 
 use egui::epaint::text::TextFormat;
 use egui::{Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -12,11 +12,11 @@ use crate::brand;
 use crate::link_text::Text;
 use crate::panel_blocks::{self, Blocks, Proof, QUIET_PREFIX};
 use crate::progress_model::{
-    Asked, ItemRow, JobNow, Lane, LaneKind, Now, StageRows, StepTag, Tag, TagTone, step_tag,
+    Asked, ItemRow, LaneKind, Now, StageRows, StepTag, Tag, TagTone, step_tag,
 };
-use crate::progress_ring::{paint_mark, tone_color};
+use crate::progress_ring::paint_mark;
+use crate::progress_sections::when_look;
 use crate::progress_view::flow;
-use crate::reader_view::ellipsized;
 use crate::screen_kit::{
     Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, heading, mono, paint_tag, tag_width,
 };
@@ -27,9 +27,6 @@ const MIN_TEXT_W: f32 = 60.0;
 const ROW_GAP: f32 = 10.0;
 const CARD_PAD: f32 = 12.0;
 const LABEL_H: f32 = 22.0;
-const BAR_HEIGHT: f32 = 6.0;
-const BAR_SPACE: f32 = 6.0;
-const NAME_H: f32 = 20.0;
 const TAG_CHARS: usize = 28;
 const TAG_PAD: f32 = 7.0;
 const TAG_GAP: f32 = 10.0;
@@ -37,9 +34,6 @@ const MIN_BESIDE: f32 = 96.0;
 const STAGE_CHARS: usize = 16;
 const CHIP_GAP: f32 = 8.0;
 const META_GAP: f32 = 4.0;
-const TICK_W: f32 = 12.0;
-const TICK_H: f32 = 7.0;
-const TICK_GAP: f32 = 4.0;
 pub(crate) const LIST_LIMIT: usize = 4;
 
 /// How a block draws: its column, whether labels stack over values, and whether it holds a report
@@ -52,34 +46,13 @@ pub(crate) struct Column {
 }
 
 impl Column {
-    fn ink(self, ink: Color32) -> Color32 {
+    pub(crate) fn ink(self, ink: Color32) -> Color32 {
         if self.dim { ink.gamma_multiply(0.6) } else { ink }
     }
 }
 
 fn format(font: FontId, ink: Color32) -> TextFormat {
     TextFormat::simple(font, ink)
-}
-
-/// A wrapped, selectable paragraph in `ink`, `indent` in from the column's left.
-fn paragraph(
-    ui: &mut Ui,
-    column: Column,
-    indent: f32,
-    runs: &[(&str, FontId, Color32)],
-    salt: &str,
-) -> Rect {
-    let painter = ui.painter().clone();
-    let mut text = Text::new();
-    for (run, font, ink) in runs {
-        text.run(run, &format(font.clone(), *ink));
-    }
-    let room = (column.width - indent).max(MIN_TEXT_W);
-    let laid = text.wrapped(room, usize::MAX).lay_out(&painter);
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, laid.size().y), Sense::hover());
-    let fallback = runs.first().map_or(brand::text(), |run| run.2);
-    laid.paint_selectable(ui, ui.id().with(salt), pos2(rect.left() + indent, rect.top()), fallback);
-    rect
 }
 
 /// The label of a section: 13 px semibold, with its count when it has one.
@@ -157,109 +130,6 @@ pub(crate) fn now_parts(now: &Now, blocks: &Blocks) -> Vec<String> {
     parts
 }
 
-pub(crate) fn now_block(ui: &mut Ui, column: Column, now: &Now, blocks: &Blocks) {
-    let painter = ui.painter().clone();
-    let ink = tone_color(now.tone);
-    let word = painter.layout_no_wrap(now.tone.word().to_owned(), heading(TEXT_SECONDARY), ink);
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
-    painter.circle_filled(pos2(rect.left() + 3.0, rect.center().y), 3.0, ink);
-    painter.galley(pos2(rect.left() + 12.0, rect.center().y - word.size().y / 2.0), word, ink);
-    if !now.text.is_empty() {
-        paragraph(
-            ui,
-            column,
-            0.0,
-            &[(&now.text, body(TEXT_BODY), column.ink(brand::text()))],
-            "now-text",
-        );
-    }
-    let parts = now_parts(now, blocks);
-    if !parts.is_empty() {
-        ui.add_space(2.0);
-        paragraph(
-            ui,
-            column,
-            0.0,
-            &[(&parts.join(" \u{b7} "), body(TEXT_SECONDARY), brand::muted())],
-            "now-meta",
-        );
-    }
-    if let Some(job) = &now.job {
-        ui.add_space(8.0);
-        job_line(ui, column, job);
-    }
-}
-
-fn job_line(ui: &mut Ui, column: Column, job: &JobNow) {
-    let painter = ui.painter().clone();
-    let right = job
-        .right
-        .as_ref()
-        .map(|text| painter.layout_no_wrap(text.clone(), body(TEXT_SECONDARY), brand::muted()));
-    let right_w = right.as_ref().map_or(0.0, |galley| galley.size().x + 12.0);
-    let stacked = right.is_some() && (column.stack || column.width - right_w < 96.0);
-    let name_room = if stacked { column.width } else { column.width - right_w };
-    let name =
-        ellipsized(&painter, &job.name, body(TEXT_SECONDARY), brand::soft(), name_room.max(40.0));
-    let rows = if stacked { 2.0 } else { 1.0 };
-    let height = NAME_H * rows + BAR_SPACE + BAR_HEIGHT;
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    painter.galley(
-        pos2(rect.left(), rect.top() + (NAME_H - name.size().y) / 2.0),
-        name,
-        brand::soft(),
-    );
-    if let Some(right) = right {
-        let (x, y) = if stacked {
-            (rect.left(), rect.top() + NAME_H)
-        } else {
-            (rect.right() - right.size().x, rect.top())
-        };
-        painter.galley(pos2(x, y + (NAME_H - right.size().y) / 2.0), right, brand::muted());
-    }
-    let track = Rect::from_min_size(
-        pos2(rect.left(), rect.top() + NAME_H * rows + BAR_SPACE),
-        vec2(rect.width(), BAR_HEIGHT),
-    );
-    let radius = CornerRadius::same(3);
-    painter.rect_filled(track, radius, brand::item_line());
-    if job.fraction > 0.0 {
-        let fill = Rect::from_min_size(track.min, vec2(track.width() * job.fraction, BAR_HEIGHT));
-        painter.rect_filled(fill, radius, brand::teal());
-    }
-}
-
-/// Waiting for: the job, pull request, date or event, on its own line.
-pub(crate) fn waiting_block(ui: &mut Ui, column: Column, what: &str) {
-    let painter = ui.painter().clone();
-    let label =
-        painter.layout_no_wrap("Waiting for".to_owned(), body(TEXT_SECONDARY), brand::muted());
-    if column.stack {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(column.width, label.size().y + 2.0), Sense::hover());
-        painter.galley(rect.left_top(), label, brand::muted());
-        paragraph(ui, column, 0.0, &[(what, body(TEXT_BODY), brand::text())], "waiting-for");
-        return;
-    }
-    let indent = label.size().x + 8.0;
-    let mut text = Text::new();
-    text.run(what, &format(body(TEXT_BODY), brand::text()));
-    let laid = text.wrapped((column.width - indent).max(MIN_TEXT_W), usize::MAX).lay_out(&painter);
-    let height = laid.size().y.max(label.size().y);
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    painter.galley(
-        pos2(rect.left(), rect.top() + (height - label.size().y) / 2.0),
-        label,
-        brand::muted(),
-    );
-    laid.paint_selectable(
-        ui,
-        ui.id().with("waiting-for"),
-        pos2(rect.left() + indent, rect.top()),
-        brand::text(),
-    );
-}
-
 /// What a step row shows under its text: the proof word and the evidence of a finished step, the
 /// reason of a blocked one (amber), the note of any other.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -299,11 +169,11 @@ pub(crate) struct Steps<'a> {
 /// What a step row needs besides the step: the ticks and checks Tidewatch saw, the clock for the
 /// spinner and today for the day tags.
 #[derive(Clone, Copy)]
-struct Facts<'a> {
-    marks: &'a [MarkSeen],
-    checks: &'a [CheckSeen],
-    time: f64,
-    today: Date,
+pub(crate) struct Facts<'a> {
+    pub(crate) marks: &'a [MarkSeen],
+    pub(crate) checks: &'a [CheckSeen],
+    pub(crate) time: f64,
+    pub(crate) today: Date,
 }
 
 /// Draws one step. Returns whether it is under way.
@@ -317,7 +187,16 @@ fn draw_step(
     let (mark, by_tidewatch) = panel_blocks::tick(row.mark, ticked);
     let below = under(row, mark, by_tidewatch, facts.checks);
     let tag = step_tag(row, facts.today);
-    step_row(ui, column, (row.text, mark, below.as_ref(), tag.as_ref(), stage), facts.time);
+    let look = StepLook {
+        text: row.text,
+        mark,
+        below: below.as_ref(),
+        tag: tag.as_ref(),
+        stage,
+        wait: None,
+        dot: false,
+    };
+    step_row(ui, column, &look, facts.time);
     mark == Mark::Doing
 }
 
@@ -338,33 +217,6 @@ pub(crate) fn steps_block(ui: &mut Ui, column: Column, steps: &Steps<'_>) -> boo
     spinning
 }
 
-pub(crate) struct LaneSteps<'a> {
-    pub(crate) lanes: &'a [Lane<'a>],
-    pub(crate) done_open: bool,
-    pub(crate) parked_open: bool,
-    pub(crate) marks: &'a [MarkSeen],
-    pub(crate) checks: &'a [CheckSeen],
-    pub(crate) time: f64,
-    pub(crate) today: Date,
-}
-
-impl LaneSteps<'_> {
-    fn is_open(&self, kind: LaneKind) -> bool {
-        match kind {
-            LaneKind::Done => self.done_open,
-            LaneKind::Parked => self.parked_open,
-            _ => true,
-        }
-    }
-}
-
-/// What drawing the lanes found: whether a step is under way, and the lane whose `Show` was clicked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct LanesDrawn {
-    pub(crate) spinning: bool,
-    pub(crate) toggled: Option<LaneKind>,
-}
-
 fn lane_ink(kind: LaneKind) -> Color32 {
     match kind {
         LaneKind::Doing => brand::working(),
@@ -375,18 +227,23 @@ fn lane_ink(kind: LaneKind) -> Color32 {
     }
 }
 
-/// A lane's heading: its dot, its name in capitals, its count, and at the right `Show` or
-/// `Show less` for a lane that folds. Returns whether that link was clicked.
-fn lane_heading(
+/// A lane's heading: its dot (or the one spinner of a lane under way), its name in capitals, its
+/// count and, when every row shares one stage, that stage's chip. Returns whether it spins.
+pub(crate) fn lane_heading(
     ui: &mut Ui,
     column: Column,
     (kind, count): (LaneKind, usize),
-    open: Option<bool>,
+    (spin, chip): (Option<f64>, Option<&str>),
 ) -> bool {
     let painter = ui.painter().clone();
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
     let mid = rect.center().y;
-    painter.circle_filled(pos2(rect.left() + 4.0, mid), 3.5, column.ink(lane_ink(kind)));
+    let lead = pos2(rect.left() + 4.0, mid);
+    if let Some(time) = spin {
+        paint_mark(&painter, lead, 11.0, Mark::Doing, time);
+    } else {
+        painter.circle_filled(lead, 3.5, column.ink(lane_ink(kind)));
+    }
     let name_ink =
         column.ink(if kind == LaneKind::Parked { brand::faint() } else { brand::soft() });
     let name = painter.layout_no_wrap(kind.title().to_uppercase(), heading(TEXT_TAG), name_ink);
@@ -395,80 +252,48 @@ fn lane_heading(
     painter.galley(at, name, name_ink);
     let number =
         painter.layout_no_wrap(count.to_string(), mono(TEXT_TAG), column.ink(brand::faint()));
+    let number_right = right + 8.0 + number.size().x;
     painter.galley(pos2(right + 8.0, mid - number.size().y / 2.0), number, brand::faint());
-    let Some(open) = open else { return false };
-    let word = if open { "Show less" } else { "Show" };
-    let link = painter.layout_no_wrap(word.to_owned(), body(TEXT_SECONDARY), brand::muted());
-    let area = Rect::from_min_size(
-        pos2(rect.right() - link.size().x - 8.0, rect.top()),
-        vec2(link.size().x + 8.0, LABEL_H),
-    );
-    let response = ui.interact(area, ui.id().with(("lane-show", kind.title())), Sense::click());
-    let ink = if response.hovered() { brand::text() } else { brand::muted() };
-    painter.galley(pos2(area.left() + 4.0, mid - link.size().y / 2.0), link, ink);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-}
-
-/// A folded Done lane: one small tick block per finished step, then the newest one's line.
-fn done_summary(ui: &mut Ui, column: Column, lane: &Lane<'_>, today: Date) {
-    let count = lane.rows.len();
-    let per_row = (((column.width + TICK_GAP) / (TICK_W + TICK_GAP)).floor() as usize).max(1);
-    let rows = count.div_ceil(per_row);
-    let height = rows as f32 * TICK_H + (rows - 1) as f32 * TICK_GAP;
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    let ink = column.ink(brand::done().gamma_multiply(0.6));
-    for index in 0..count {
-        let (line, place) = (index / per_row, index % per_row);
-        let left = rect.left() + place as f32 * (TICK_W + TICK_GAP);
-        let top = rect.top() + line as f32 * (TICK_H + TICK_GAP);
-        let block = Rect::from_min_size(pos2(left, top), vec2(TICK_W, TICK_H));
-        ui.painter().rect_filled(block, CornerRadius::same(2), ink);
-    }
-    let Some(newest) = lane.rows.first() else { return };
-    ui.add_space(6.0);
-    let day = step_tag(&newest.row, today).map(|tag| format!(" \u{b7} {}", tag.text));
-    let font = || body(TEXT_SECONDARY);
-    let muted = column.ink(brand::muted());
-    let faint = column.ink(brand::faint());
-    paragraph(
-        ui,
-        column,
-        0.0,
-        &[
-            ("Last: ", font(), muted),
-            (newest.row.text, font(), muted),
-            (day.as_deref().unwrap_or(""), font(), faint),
-        ],
-        "lane-last",
-    );
-}
-
-/// The steps of a typed report in lanes: Doing now, Needs you, Up next, then Done and Parked
-/// folded until their `Show` is clicked. A lane with no steps is not drawn.
-pub(crate) fn lanes_block(ui: &mut Ui, column: Column, steps: &LaneSteps<'_>) -> LanesDrawn {
-    let facts =
-        Facts { marks: steps.marks, checks: steps.checks, time: steps.time, today: steps.today };
-    let mut drawn = LanesDrawn::default();
-    for (index, lane) in steps.lanes.iter().enumerate() {
-        if index > 0 {
-            ui.add_space(12.0);
-        }
-        let open = steps.is_open(lane.kind);
-        let fold = lane.kind.folds().then_some(open);
-        if lane_heading(ui, column, (lane.kind, lane.rows.len()), fold) {
-            drawn.toggled = Some(lane.kind);
-        }
-        if !open {
-            if lane.kind == LaneKind::Done {
-                done_summary(ui, column, lane, steps.today);
-            }
-            continue;
-        }
-        for step in &lane.rows {
-            drawn.spinning |= draw_step(ui, column, facts, (&step.row, Some(step.stage)));
+    if let Some(chip) = chip {
+        let name = tidewatch_core::text::clip(chip, STAGE_CHARS);
+        let fits = number_right + CHIP_GAP + tag_width(&painter, &name) <= rect.right();
+        if fits {
+            let line = TagFill::Line(column.ink(brand::field_line()));
+            paint_tag(
+                &painter,
+                (number_right + CHIP_GAP, mid),
+                &name,
+                column.ink(brand::muted()),
+                line,
+            );
         }
     }
-    drawn
+    spin.is_some()
+}
+
+/// One step of the calmer page: the stage chip only where `chip` says, a day as a pill and any
+/// other wait as one quiet line under the text, and a filled dot for a step under way when `dot`.
+pub(crate) fn calm_step(
+    ui: &mut Ui,
+    column: Column,
+    facts: Facts<'_>,
+    (row, chip): (&ItemRow<'_>, Option<&str>),
+    dot: bool,
+) {
+    let ticked = panel_blocks::ticked_by_tidewatch(facts.marks, row.text);
+    let (mark, by_tidewatch) = panel_blocks::tick(row.mark, ticked);
+    let below = under(row, mark, by_tidewatch, facts.checks);
+    let when = when_look(row, facts.today);
+    let look = StepLook {
+        text: row.text,
+        mark,
+        below: below.as_ref(),
+        tag: when.pill.as_ref(),
+        stage: chip,
+        wait: when.line.as_deref(),
+        dot: dot && mark == Mark::Doing,
+    };
+    step_row(ui, column, &look, facts.time);
 }
 
 /// The fill and text color of a step's day tag; a ticked day has no fill.
@@ -533,12 +358,19 @@ impl TagLayout {
     }
 }
 
-fn step_row(
-    ui: &mut Ui,
-    column: Column,
-    (text, mark, below, tag, stage): (&str, Mark, Option<&Under>, Option<&StepTag>, Option<&str>),
-    time: f64,
-) {
+/// What one step row draws.
+struct StepLook<'a> {
+    text: &'a str,
+    mark: Mark,
+    below: Option<&'a Under>,
+    tag: Option<&'a StepTag>,
+    stage: Option<&'a str>,
+    wait: Option<&'a str>,
+    dot: bool,
+}
+
+fn step_row(ui: &mut Ui, column: Column, look: &StepLook<'_>, time: f64) {
+    let StepLook { text, mark, below, tag, stage, wait, dot } = *look;
     let painter = ui.painter().clone();
     let muted = matches!(mark, Mark::Skipped);
     let ink = column.ink(if muted { brand::faint() } else { brand::text() });
@@ -579,18 +411,37 @@ fn step_row(
         note.wrapped(room, usize::MAX).lay_out(&painter)
     });
     let note_h = note.as_ref().map_or(0.0, |note| note.size().y + 2.0);
+    let wait = wait.map(|wait| {
+        let mut line = Text::new();
+        line.run(wait, &format(body(TEXT_SECONDARY), column.ink(brand::muted())));
+        line.wrapped(room, usize::MAX).lay_out(&painter)
+    });
+    let wait_h = wait.as_ref().map_or(0.0, |wait| wait.size().y);
     let label_h = label.size().y.max(20.0);
     let meta_block = if widths.is_empty() { 0.0 } else { meta_h + 2.0 };
-    let height = label_h + meta_block + note_h + ROW_GAP;
+    let height = label_h + wait_h + meta_block + note_h + ROW_GAP;
     let (rect, response) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    paint_mark(&painter, pos2(rect.left() + MARK_W / 2.0, rect.top() + 10.0), 14.0, mark, time);
+    let mark_at = pos2(rect.left() + MARK_W / 2.0, rect.top() + 10.0);
+    if dot {
+        painter.circle_filled(mark_at, 3.5, column.ink(brand::teal()));
+    } else {
+        paint_mark(&painter, mark_at, 14.0, mark, time);
+    }
     let id = response.id;
     let label_top = rect.top() + (label_h - label.size().y) / 2.0;
     label.paint_selectable(ui, id.with("label"), pos2(rect.left() + TEXT_X, label_top), ink);
     let chip_ink = column.ink(brand::muted());
     let chip_line = column.ink(brand::field_line());
     let left = rect.left() + TEXT_X;
-    let meta_top = rect.top() + label_h + 2.0;
+    if let Some(wait) = wait {
+        wait.paint_selectable(
+            ui,
+            id.with("wait"),
+            pos2(left, rect.top() + label_h),
+            brand::muted(),
+        );
+    }
+    let meta_top = rect.top() + label_h + wait_h + 2.0;
     if let (Some(name), true) = (chip.as_deref(), chip_inline) {
         let at = (left + end.x + CHIP_GAP, label_top + end.y);
         paint_tag(&painter, at, name, chip_ink, TagFill::Line(chip_line));

@@ -249,3 +249,91 @@ fn a_filter_that_keeps_nothing_says_what_it_asked_for() {
         assert_eq!(got, want);
     }
 }
+
+fn merged_prs(count: u64) -> LinkBoard {
+    let mut board = LinkBoard::default();
+    for number in 1..=count {
+        let url = format!("https://github.com/o/r/pull/{number}");
+        board.absorb(&link(&url, "pr", LinkState::Merged, Status::default(), 10));
+    }
+    board
+}
+
+#[test]
+fn a_chip_shows_only_when_it_keeps_some_links_and_not_all_of_them() {
+    let none = Visible::default();
+    assert_eq!(visible(&merged_prs(3), &Filter::default()), none);
+    assert_eq!(visible(&merged_prs(15), &Filter::default()), none);
+    let mixed = visible(&board(), &Filter::default());
+    assert_eq!(mixed.kinds, [true; 5]);
+    assert_eq!(mixed.buckets, [true, true, true]);
+    assert!(!mixed.search, "8 links are under the search limit");
+    let mut open_prs = merged_prs(4);
+    open_prs.absorb(&link("https://github.com/o/r/pull/9", "open", LinkState::Open, failing(), 5));
+    let got = visible(&open_prs, &Filter::default());
+    assert_eq!(got.kinds, [true, false, false, false, false], "PRs 5 equals All 5");
+    assert_eq!(got.buckets, [true, true, true]);
+    assert!(got.any_chip());
+}
+
+#[test]
+fn the_chip_in_use_and_a_typed_search_always_show() {
+    let filter =
+        Filter { kind: Type::Issues, bucket: Some(Bucket::NeedsAction), search: "x".to_owned() };
+    let got = visible(&merged_prs(5), &filter);
+    assert_eq!(got.kinds, [true, false, true, false, false]);
+    assert_eq!(got.buckets, [false, true, false]);
+    assert!(got.search);
+}
+
+#[test]
+fn the_search_box_needs_ten_links_of_more_than_one_kind() {
+    let mut mixed = board();
+    for number in 10..12 {
+        let url = format!("https://github.com/o/r/pull/{number}");
+        mixed.absorb(&link(&url, "more", LinkState::Open, Status::default(), 90));
+    }
+    let cases = [(board(), false), (mixed, true), (merged_prs(12), false)];
+    for (links, want) in cases {
+        assert_eq!(visible(&links, &Filter::default()).search, want, "{} links", links.len());
+    }
+}
+
+#[test]
+fn one_kind_of_link_reads_as_a_summary() {
+    let mut issues = LinkBoard::default();
+    issues.absorb(&link(
+        "https://github.com/o/r/issues/1",
+        "a",
+        LinkState::Open,
+        Status::default(),
+        1,
+    ));
+    issues.absorb(&link(
+        "https://github.com/o/r/issues/2",
+        "b",
+        LinkState::Closed,
+        Status::default(),
+        2,
+    ));
+    let mut docs = LinkBoard::default();
+    docs.absorb(&link(
+        "https://docs.google.com/document/d/1",
+        "a",
+        LinkState::Unknown,
+        Status::default(),
+        1,
+    ));
+    docs.absorb(&link("https://example.com/notes", "b", LinkState::Unknown, Status::default(), 2));
+    let cases = [
+        (merged_prs(15), Some("all merged PRs")),
+        (merged_prs(1), None),
+        (issues, Some("all issues")),
+        (docs, Some("all docs and web links")),
+        (board(), None),
+        (LinkBoard::default(), None),
+    ];
+    for (links, want) in cases {
+        assert_eq!(summary(&links).as_deref(), want, "{} links", links.len());
+    }
+}

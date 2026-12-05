@@ -12,7 +12,7 @@ use stdusk_egui::ui::icons;
 use tidewatch_core::link_board::{Link, LinkBoard};
 
 use crate::brand;
-use crate::link_filter::{self, Bucket, Filter, Type};
+use crate::link_filter::{self, Bucket, Filter, Type, Visible};
 use crate::link_model::{self, Tone, ink, listed};
 use crate::reader_view::{ellipsized, paint_item};
 use crate::screen_kit::{
@@ -37,7 +37,6 @@ const CHIP_H: f32 = Size::Compact.height();
 const CHIP_GAP: f32 = 6.0;
 const COUNT_GAP: f32 = 6.0;
 const FILTER_PAD: f32 = 8.0;
-const FILTER_FROM: usize = 4;
 const SEARCH_HINT: &str = "Search links";
 const SEARCH_TEXT_H: f32 = 18.0;
 const MIN_TITLE_BESIDE_TAG: f32 = 80.0;
@@ -121,6 +120,7 @@ struct Chip {
     label: &'static str,
     count: usize,
     selected: bool,
+    at: usize,
 }
 
 fn chip_width(painter: &egui::Painter, chip: &Chip) -> f32 {
@@ -130,34 +130,45 @@ fn chip_width(painter: &egui::Painter, chip: &Chip) -> f32 {
     2.0 * Size::Compact.pad() + text.size().x + COUNT_GAP + count.size().x
 }
 
-fn chips_of(links: &Links<'_>, filter: &Filter) -> (Vec<Chip>, Vec<Chip>) {
+/// The chips `visible` keeps, each with its place in `Type::ALL` or `Bucket::ALL`.
+fn chips_of(links: &Links<'_>, filter: &Filter, visible: &Visible) -> (Vec<Chip>, Vec<Chip>) {
     let counts = link_filter::counts(links.board, filter);
     let kinds = Type::ALL
-        .map(|kind| Chip {
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| visible.kinds[*at])
+        .map(|(at, kind)| Chip {
             label: kind.label(),
             count: counts.of_kind(kind),
             selected: filter.kind == kind,
+            at,
         })
-        .into();
+        .collect();
     let buckets = Bucket::ALL
-        .map(|bucket| Chip {
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| visible.buckets[*at])
+        .map(|(at, bucket)| Chip {
             label: bucket.label(),
             count: counts.of_bucket(bucket),
             selected: filter.bucket == Some(bucket),
+            at,
         })
-        .into();
+        .collect();
     (kinds, buckets)
 }
 
 struct FilterLayout {
     kinds: (Vec<f32>, Vec<Pos2>, f32),
     buckets: (Vec<f32>, Vec<Pos2>, f32),
+    search: bool,
     height: f32,
 }
 
 fn filter_layout(
     painter: &egui::Painter,
     chips: &(Vec<Chip>, Vec<Chip>),
+    search: bool,
     avail: f32,
 ) -> FilterLayout {
     let group = |list: &[Chip]| {
@@ -166,8 +177,11 @@ fn filter_layout(
         (widths, at, height)
     };
     let (kinds, buckets) = (group(&chips.0), group(&chips.1));
-    let height = FILTER_PAD + kinds.2 + CHIP_GAP + buckets.2 + CHIP_GAP + CHIP_H + FILTER_PAD;
-    FilterLayout { kinds, buckets, height }
+    let rows = [kinds.2, buckets.2, if search { CHIP_H } else { 0.0 }];
+    let shown: Vec<f32> = rows.into_iter().filter(|height| *height > 0.0).collect();
+    let gaps = CHIP_GAP * shown.len().saturating_sub(1) as f32;
+    let height = FILTER_PAD + shown.iter().sum::<f32>() + gaps + FILTER_PAD;
+    FilterLayout { kinds, buckets, search, height }
 }
 
 pub(crate) fn show(
@@ -176,7 +190,8 @@ pub(crate) fn show(
     links: &Links<'_>,
     view: &mut LinkView,
 ) -> Option<String> {
-    let filtering = links.board.len() >= FILTER_FROM;
+    let visible = link_filter::visible(links.board, &view.filter);
+    let filtering = visible.any_chip() || visible.search;
     if !filtering {
         view.filter = Filter::default();
     }
@@ -184,8 +199,10 @@ pub(crate) fn show(
     let rows = listed(&kept, view.all);
     let fold = link_model::fold_label(kept.len(), view.all);
     let painter = ui.painter().clone();
-    let chips = chips_of(links, &view.filter);
-    let layout = filtering.then(|| filter_layout(&painter, &chips, width - 2.0 * PAD_X));
+    let chips = chips_of(links, &view.filter, &visible);
+    let layout =
+        filtering.then(|| filter_layout(&painter, &chips, visible.search, width - 2.0 * PAD_X));
+    let summary = (!filtering).then(|| link_filter::summary(links.board)).flatten();
     let stacked = stacks(&painter, width, links.stack);
     let row_h = if stacked { ROW_H_STACKED } else { ROW_H };
     let (head_h, age_below) = head_height(&painter, width, links.board.len(), links.age);
@@ -196,7 +213,7 @@ pub(crate) fn show(
         + if fold.is_some() { FOLD_H } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     paint_item(&painter, rect, false);
-    head(ui, rect, links.board.len(), links.age, age_below);
+    head(ui, rect, (links.board.len(), summary.as_deref()), links.age, age_below);
     let tag_col = tag_width(&painter, "Artifact");
     let mut top = rect.top() + head_h;
     if let Some(layout) = &layout {
@@ -274,15 +291,16 @@ fn filter_area(
     let mut clicked_bucket = None;
     for (at, chip) in chips.0.iter().enumerate() {
         let rect = chip_rect(origin, &layout.kinds, at);
-        if paint_chip(ui, rect, chip, ("links-type", at)) {
-            clicked_kind = Some(Type::ALL[at]);
+        if paint_chip(ui, rect, chip, ("links-type", chip.at)) {
+            clicked_kind = Some(Type::ALL[chip.at]);
         }
     }
-    let buckets_origin = origin + vec2(0.0, layout.kinds.2 + CHIP_GAP);
+    let after = |height: f32| if height > 0.0 { height + CHIP_GAP } else { 0.0 };
+    let buckets_origin = origin + vec2(0.0, after(layout.kinds.2));
     for (at, chip) in chips.1.iter().enumerate() {
         let rect = chip_rect(buckets_origin, &layout.buckets, at);
-        if paint_chip(ui, rect, chip, ("links-bucket", at)) {
-            clicked_bucket = Some(Bucket::ALL[at]);
+        if paint_chip(ui, rect, chip, ("links-bucket", chip.at)) {
+            clicked_bucket = Some(Bucket::ALL[chip.at]);
         }
     }
     if let Some(kind) = clicked_kind {
@@ -294,7 +312,10 @@ fn filter_area(
     if clicked_kind.is_some() || clicked_bucket.is_some() {
         ui.ctx().request_repaint();
     }
-    let search_top = buckets_origin.y + layout.buckets.2 + CHIP_GAP;
+    if !layout.search {
+        return;
+    }
+    let search_top = buckets_origin.y + after(layout.buckets.2);
     let search =
         Rect::from_min_size(pos2(origin.x, search_top), vec2(area.width() - 2.0 * PAD_X, CHIP_H));
     search_field(ui, search, &mut view.filter.search);
@@ -395,7 +416,14 @@ fn tone_ink(tone: Tone) -> Color32 {
     }
 }
 
-fn head(ui: &Ui, rect: Rect, count: usize, age: Option<&str>, age_below: bool) {
+/// The card's header: `LINKS`, the count, the summary of a board with no chips, and the age.
+fn head(
+    ui: &Ui,
+    rect: Rect,
+    (count, summary): (usize, Option<&str>),
+    age: Option<&str>,
+    age_below: bool,
+) {
     let painter = ui.painter();
     let mid = rect.top() + HEAD_H / 2.0;
     painter.text(
@@ -408,13 +436,21 @@ fn head(ui: &Ui, rect: Rect, count: usize, age: Option<&str>, age_below: bool) {
     let label = painter.layout_no_wrap("LINKS".to_owned(), heading(TEXT_SECONDARY), brand::soft());
     let left = rect.left() + PAD_X + ICON_PX + 8.0;
     painter.galley(pos2(left, mid - label.size().y / 2.0), label.clone(), brand::soft());
-    paint_tag(
-        painter,
-        (left + label.size().x + 8.0, mid),
-        &count.to_string(),
-        brand::soft(),
-        TagFill::Tint(brand::item_line()),
-    );
+    let count = count.to_string();
+    let tag_left = left + label.size().x + 8.0;
+    paint_tag(painter, (tag_left, mid), &count, brand::soft(), TagFill::Tint(brand::item_line()));
+    if let Some(summary) = summary {
+        let start = tag_left + tag_width(painter, &count) + 8.0;
+        let age_w = age
+            .filter(|_| !age_below)
+            .map_or(0.0, |age| crate::panel_blocks::age_width(painter, age) + 12.0);
+        let room = rect.right() - PAD_X - age_w - start;
+        if room > 24.0 {
+            let text = format!("\u{b7} {summary}");
+            let galley = ellipsized(painter, &text, body(TEXT_SECONDARY), brand::muted(), room);
+            painter.galley(pos2(start, mid - galley.size().y / 2.0), galley, brand::muted());
+        }
+    }
     if let Some(age) = age {
         if age_below {
             let galley = painter.layout_no_wrap(age.to_owned(), body(TEXT_TAG), brand::muted());
