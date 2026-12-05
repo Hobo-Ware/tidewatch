@@ -286,6 +286,14 @@ impl Tidewatch {
             self.show_toast_pill(ui);
             return;
         }
+        if self.preview_showing(active_id) && !self.active_is_draft() {
+            self.show_preview(ui, areas.terminal, active_id, frame);
+            if panels {
+                self.show_panes(ui, &areas, ctx);
+            }
+            self.show_toast_pill(ui);
+            return;
+        }
         if !self.active_is_draft()
             && let Some(name) = self.service_logs_showing()
         {

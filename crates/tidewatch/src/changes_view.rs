@@ -9,6 +9,7 @@ use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, FontId, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use kelp_core::commit::{ChangeKind, FileChange};
 use kelp_core::status::is_folder;
+use stdusk_egui::widgets::{menu_item, style_menu};
 use tidewatch_core::changes::Groups;
 use tidewatch_core::history::Source;
 
@@ -16,6 +17,8 @@ use crate::brand;
 use crate::commit_files::{removed_ink, split_dir, tail_fit, totals};
 use crate::diff_pane::{kind_color, kind_letter};
 use crate::pane_jobs::LineCounts;
+use crate::preview_glue;
+use crate::preview_model::Source as PreviewSource;
 use crate::reader_view::ellipsized;
 use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG};
 use crate::screen_kit::{TagFill, body, heading, mono, paint_tag, selected_ink, selection_row};
@@ -195,8 +198,13 @@ fn list_files(
                         let current = shown == Some(change.path.as_str());
                         let counted = counts.get(change.path.as_str()).copied();
                         let folder = groups.folder_files(&change.path);
-                        if file_row(ui, (group, change), (counted, folder), current) {
-                            picked = Some(change.path.clone());
+                        match file_row(ui, (group, change), (counted, folder), current) {
+                            Some(RowPick::Diff) => picked = Some(change.path.clone()),
+                            Some(RowPick::Preview) => preview_glue::request(
+                                ui.ctx(),
+                                PreviewSource::File(view.dir.join(&change.path)),
+                            ),
+                            None => {}
                         }
                     }
                 }
@@ -240,12 +248,18 @@ fn note_fits(rows: usize, list_h: f32) -> bool {
     (rows as f32 + 1.0) * ROW_H + NOTE_GAP <= list_h
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowPick {
+    Diff,
+    Preview,
+}
+
 fn file_row(
     ui: &mut Ui,
     (group, change): (Group, &FileChange),
     (counts, folder): (Option<LineCounts>, Option<usize>),
     current: bool,
-) -> bool {
+) -> Option<RowPick> {
     let sense = if folder.is_some() { Sense::hover() } else { Sense::click() };
     let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), sense);
     let painter = ui.painter_at(slot);
@@ -299,7 +313,18 @@ fn file_row(
         || change.path.clone(),
         |files| format!("{} - {} untracked", change.path, folder_count(files)),
     );
-    response.on_hover_text(tip).clicked()
+    let response = response.on_hover_text(tip);
+    let mut pick = response.clicked().then_some(RowPick::Diff);
+    if folder.is_none() && change.kind != ChangeKind::Deleted {
+        response.context_menu(|ui| {
+            style_menu(ui);
+            if menu_item(ui, "Preview", "").clicked() {
+                pick = Some(RowPick::Preview);
+                ui.close();
+            }
+        });
+    }
+    pick
 }
 
 fn folder_count(files: usize) -> String {
@@ -548,6 +573,29 @@ mod tests {
         panel.click(row);
         assert_eq!(panel.view.file.as_deref(), Some("d.md"));
         assert!(panel.view.file_open());
+    }
+
+    #[test]
+    fn a_right_click_on_a_file_offers_preview_which_opens_its_worktree_copy() {
+        let mut panel = Panel::new(MANY, true);
+        let row = panel.at("d.md").unwrap();
+        let button = |pressed| Event::PointerButton {
+            pos: row,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        panel.frame(vec![Event::PointerMoved(row)]);
+        panel.frame(vec![button(true)]);
+        panel.frame(vec![button(false)]);
+        panel.frame(Vec::new());
+        let item = panel.at("Preview").expect("the menu offers Preview");
+        panel.click(item);
+        assert_eq!(
+            crate::preview_glue::take_request(&panel.ctx),
+            Some(PreviewSource::File("/work/web/d.md".into()))
+        );
+        assert!(!panel.view.file_open(), "the preview does not open the diff");
     }
 
     #[test]

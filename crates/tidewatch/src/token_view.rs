@@ -238,7 +238,7 @@ fn paint_thumbnail(painter: &Painter, rect: Rect, texture: &egui::TextureHandle)
 
 fn open(ctx: &Context, target: &Target) {
     match target {
-        Target::File(path) => pictures::open_chip(path),
+        Target::File(path) => pictures::open_chip(ctx, path),
         Target::Pasted(number) => {
             ctx.data_mut(|data| data.insert_temp(clicked_id(), *number));
         }

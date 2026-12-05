@@ -247,6 +247,16 @@ impl Tidewatch {
                 ui.label(egui::RichText::new(&row.line).size(TEXT_SECONDARY).color(brand::muted()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(port) = row.port
+                        && quiet_button(ui, &format!("Preview :{port}"), true, Size::Compact)
+                            .on_hover_text(format!("Open localhost:{port} in the preview"))
+                            .clicked()
+                    {
+                        crate::preview_glue::request(
+                            ui.ctx(),
+                            crate::preview_model::from_port(port),
+                        );
+                    }
                     if services_view::is_running(row.word) {
                         if glyph_button(ui, Glyph::Stop, "Stop", Size::Compact).clicked() {
                             command = Some(Command::Stop);

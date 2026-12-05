@@ -17,6 +17,7 @@ fn row(name: &str, word: Word, line: &str) -> Row {
         autostart: true,
         word,
         line: line.to_owned(),
+        port: None,
     }
 }
 
