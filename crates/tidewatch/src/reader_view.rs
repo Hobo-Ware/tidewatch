@@ -109,6 +109,8 @@ pub(crate) struct ViewState {
     pages: HashMap<u64, usize>,
     tidewatch_open: HashSet<u64>,
     turns: Option<(u64, usize, reader_turns::Layout)>,
+    /// Whether the agent worked when `turns` was laid out.
+    turns_run: reader_turns::Run,
     zone: TimeZone,
 }
 
@@ -151,6 +153,7 @@ impl Default for ViewState {
             pages: HashMap::new(),
             tidewatch_open: HashSet::new(),
             turns: None,
+            turns_run: reader_turns::Run::Idle,
             zone: TimeZone::system(),
         }
     }
@@ -166,13 +169,16 @@ impl ViewState {
         self.live.as_mut()
     }
 
-    /// Groups the rows into turns again when they changed since the last frame.
-    fn refresh_turns(&mut self, rows: &Rows) {
+    /// Groups the rows into turns again when they or the agent's run changed since the last frame.
+    fn refresh_turns(&mut self, rows: &Rows, run: reader_turns::Run) {
         let stamp = (rows.revision(), rows.len());
-        if self.turns.as_ref().map(|(revision, len, _)| (*revision, *len)) == Some(stamp) {
+        if self.turns.as_ref().map(|(revision, len, _)| (*revision, *len)) == Some(stamp)
+            && self.turns_run == run
+        {
             return;
         }
-        self.turns = Some((stamp.0, stamp.1, reader_turns::layout(rows)));
+        self.turns_run = run;
+        self.turns = Some((stamp.0, stamp.1, reader_turns::layout_while(rows, run)));
         let first = rows.iter().next().map_or(0, |row| row.seq);
         self.expanded.retain(|key| key & !reader_turns::NOTES_BIT >= first);
         self.pages.retain(|key, _| *key >= first);
@@ -211,7 +217,7 @@ impl ViewState {
     /// Opens the list of calls and the folded updates under every turn, and every Tidewatch message,
     /// as a click on a chip does; only the updates when `notes_only`.
     pub(crate) fn open_turns(&mut self, rows: &Rows, notes_only: bool) {
-        self.refresh_turns(rows);
+        self.refresh_turns(rows, self.turns_run);
         if let Some((_, _, layout)) = &self.turns {
             let keys = layout.groups.iter().filter(|group| !group.calls.is_empty() && !notes_only);
             self.expanded.extend(keys.map(|group| group.key));
@@ -904,7 +910,8 @@ fn transcript(
     }
     let follow = state.scroll.following();
     let scroll_down = follow && std::mem::take(&mut state.stick_pending);
-    state.refresh_turns(rows);
+    let run = if running { reader_turns::Run::Working } else { reader_turns::Run::Idle };
+    state.refresh_turns(rows, run);
     state.page_by_keys(ui.ctx(), view);
     let ViewState {
         heights,
@@ -1139,6 +1146,7 @@ fn transcript(
                                     kind: Kind::Tidewatch(record.reason),
                                     text: record.text.clone(),
                                     pictures: Vec::new(),
+                                    end_turn: false,
                                 };
                                 let fresh = reader_chat_view::is_fresh(
                                     Some(record.at_ms),
@@ -1970,6 +1978,7 @@ mod tests {
                 tool: None,
                 ts: None,
                 images: Vec::new(),
+                end_turn: false,
             });
         }
         let delays = repaint_delays(&rows, 24);
@@ -1982,13 +1991,21 @@ mod tests {
         use tidewatch_core::transcript::{Entry, Role};
         let mut rows = Rows::default();
         rows.push_all(vec![
-            Entry { role: Role::User, text: "hi".into(), tool: None, ts: None, images: Vec::new() },
+            Entry {
+                role: Role::User,
+                text: "hi".into(),
+                tool: None,
+                ts: None,
+                images: Vec::new(),
+                end_turn: false,
+            },
             Entry {
                 role: Role::Assistant,
                 text: "# Title\n\n- a\n- b\n\n```rust\nfn x() {}\n```".into(),
                 tool: None,
                 ts: None,
                 images: Vec::new(),
+                end_turn: false,
             },
             Entry {
                 role: Role::System,
@@ -1996,6 +2013,7 @@ mod tests {
                 tool: None,
                 ts: None,
                 images: Vec::new(),
+                end_turn: false,
             },
         ]);
         let ctx = crate::fonts::test_context();
@@ -2067,6 +2085,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let cases = [
             (&populated, None),
@@ -2143,6 +2162,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let ctx = crate::fonts::test_context();
         let mut state = ViewState::default();
@@ -2196,6 +2216,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let ctx = crate::fonts::test_context();
         let mut state = ViewState::default();
@@ -2235,6 +2256,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let ctx = crate::fonts::test_context();
         let mut state = ViewState { reply: "half a thought".into(), ..ViewState::default() };
@@ -2315,6 +2337,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let draft = crate::review::Draft::default();
         let ctx = egui::Context::default();
@@ -2425,6 +2448,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -2583,6 +2607,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         rows
     }
@@ -2714,6 +2739,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         let ask = report_question();
         let facts = Facts { ask: Some(&ask), ..facts(Some(Prompt::Permission), Turn::Running) };
@@ -2873,6 +2899,7 @@ mod tests {
             }),
             ts: Some(1_700_000_000_000),
             images: Vec::new(),
+            end_turn: false,
         };
         let mut rows = Rows::default();
         rows.push(Entry {
@@ -2881,6 +2908,7 @@ mod tests {
             tool: None,
             ts: Some(1_700_000_000_000),
             images: Vec::new(),
+            end_turn: false,
         });
         for (id, name, summary, error) in [
             ("a", "Bash", "git status", false),
@@ -2896,6 +2924,7 @@ mod tests {
             tool: None,
             ts: Some(1_700_000_060_000),
             images: Vec::new(),
+            end_turn: false,
         });
         rows
     }
@@ -2940,6 +2969,7 @@ mod tests {
             tool: None,
             ts: at,
             images: Vec::new(),
+            end_turn: false,
         };
         let call = |id: &str, phase| Entry {
             role: Role::Tool,
@@ -2953,6 +2983,7 @@ mod tests {
             }),
             ts: at,
             images: Vec::new(),
+            end_turn: false,
         };
         let mut rows = Rows::default();
         rows.push(say(Role::User, "tidy up"));
@@ -3033,6 +3064,7 @@ mod tests {
             tool: None,
             ts: at,
             images: Vec::new(),
+            end_turn: false,
         };
         let call = |id: &str, phase| Entry {
             role: Role::Tool,
@@ -3046,6 +3078,7 @@ mod tests {
             }),
             ts: at,
             images: Vec::new(),
+            end_turn: false,
         };
         let mut rows = Rows::default();
         rows.push(say(Role::User, "build it"));
@@ -3164,6 +3197,7 @@ mod tests {
             tool: None,
             ts: Some(1_700_000_000_000),
             images: Vec::new(),
+            end_turn: false,
         });
         rows.push(Entry {
             role: Role::Tool,
@@ -3177,6 +3211,7 @@ mod tests {
             }),
             ts: Some(1_700_000_000_000),
             images: Vec::new(),
+            end_turn: false,
         });
         let mut frames = Frames::new();
         frames.run(&rows, Turn::Running, vec![]);
@@ -3216,6 +3251,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         assert_eq!(
             permission_tool(&rows, None),
@@ -3237,6 +3273,7 @@ mod tests {
                 tool: None,
                 ts: None,
                 images: Vec::new(),
+                end_turn: false,
             });
             let text = format!("answer {n}: {}", "word ".repeat(words + n % 7 * 30));
             rows.push(Entry {
@@ -3245,6 +3282,7 @@ mod tests {
                 tool: None,
                 ts: None,
                 images: Vec::new(),
+                end_turn: false,
             });
         }
         rows
@@ -3581,7 +3619,14 @@ mod tests {
         for n in 1..=14 {
             let role = if n % 2 == 0 { Role::Assistant } else { Role::User };
             let text = format!("message {n}: {}", "words ".repeat(30));
-            rows.push(Entry { role, text, tool: None, ts: None, images: Vec::new() });
+            rows.push(Entry {
+                role,
+                text,
+                tool: None,
+                ts: None,
+                images: Vec::new(),
+                end_turn: false,
+            });
         }
         rows.push(Entry {
             role: Role::Assistant,
@@ -3589,6 +3634,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         });
         rows
     }
@@ -3890,6 +3936,7 @@ mod tests {
             tool: None,
             ts: Some(5_000),
             images: Vec::new(),
+            end_turn: false,
         });
         let found = drawn_texts(&rows, 900.0);
         assert!(found.iter().any(|text| text.starts_with("You")), "{found:?}");
@@ -3940,6 +3987,7 @@ mod tests {
                 tool: None,
                 ts: Some(at),
                 images: Vec::new(),
+                end_turn: false,
             });
         }
         let found = drawn_texts(&rows, 900.0);
@@ -3965,6 +4013,7 @@ mod tests {
             tool: None,
             ts: Some(now),
             images: Vec::new(),
+            end_turn: false,
         });
         rows.queue_user("then also this", now);
         let found = drawn_texts(&rows, 900.0);
@@ -3976,6 +4025,7 @@ mod tests {
             tool: None,
             ts: Some(now + 1),
             images: Vec::new(),
+            end_turn: false,
         });
         let found = drawn_texts(&rows, 900.0);
         assert!(found.iter().all(|text| text != "Queued"), "{found:?}");
@@ -3993,6 +4043,7 @@ mod tests {
             tool: None,
             ts: Some(now),
             images: Vec::new(),
+            end_turn: false,
         });
         rows.queue_user("why these picks?\n/tmp/a.png\n/tmp/b.png", now);
         assert!(drawn_texts(&rows, 900.0).iter().any(|text| text == "Queued"));
@@ -4005,6 +4056,7 @@ mod tests {
                 Picture::new(Some(3), "image/png", "AAAA"),
                 Picture::new(Some(4), "image/png", "BBBB"),
             ],
+            end_turn: false,
         });
         rows.push(Entry {
             role: Role::Assistant,
@@ -4012,6 +4064,7 @@ mod tests {
             tool: None,
             ts: Some(now + 2),
             images: Vec::new(),
+            end_turn: false,
         });
         let found = drawn_texts(&rows, 900.0);
         assert!(found.iter().all(|text| text != "Queued"), "{found:?}");
@@ -4239,6 +4292,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         rows
     }
@@ -4622,6 +4676,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         let seq = first_seq(&rows);
         let mut frames = Frames::new();
@@ -4651,6 +4706,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         let seq = first_seq(&rows);
         let mut frames = Frames::new();
@@ -4696,6 +4752,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         let seq = first_seq(&rows);
         let mut frames = Frames::new();

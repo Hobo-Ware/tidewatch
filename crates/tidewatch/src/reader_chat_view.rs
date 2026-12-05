@@ -293,7 +293,13 @@ pub(crate) fn queued(
     queue: Queue,
     width: f32,
 ) -> Option<BubbleAction> {
-    let row = Row { seq: key, kind: Kind::User, text: text.to_owned(), pictures: Vec::new() };
+    let row = Row {
+        seq: key,
+        kind: Kind::User,
+        text: text.to_owned(),
+        pictures: Vec::new(),
+        end_turn: false,
+    };
     let meta_line = match queue {
         Queue::Waiting(time) => Meta::Queued(time),
         Queue::NotSeen => Meta::NotSeen,
@@ -1311,7 +1317,13 @@ mod tests {
 
     fn painted_text(text: &str) -> Vec<String> {
         let ctx = crate::fonts::test_context();
-        let row = Row { seq: 1, kind: Kind::User, text: text.to_owned(), pictures: Vec::new() };
+        let row = Row {
+            seq: 1,
+            kind: Kind::User,
+            text: text.to_owned(),
+            pictures: Vec::new(),
+            end_turn: false,
+        };
         let zone = TimeZone::UTC;
         let mut texts = Vec::new();
         for _ in 0..2 {
@@ -1342,6 +1354,7 @@ mod tests {
             kind: Kind::User,
             text: "Read the hover toolbar code.".to_owned(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         let zone = TimeZone::UTC;
         let face = Face::of("Builder", "claude", None);
@@ -1567,7 +1580,13 @@ mod tests {
 
     fn bubble_and_chips(text: &str, pane: f32) -> (Rect, Vec<Rect>, Vec<Rect>, Vec<String>) {
         let ctx = crate::fonts::test_context();
-        let row = Row { seq: 1, kind: Kind::User, text: text.to_owned(), pictures: Vec::new() };
+        let row = Row {
+            seq: 1,
+            kind: Kind::User,
+            text: text.to_owned(),
+            pictures: Vec::new(),
+            end_turn: false,
+        };
         let zone = TimeZone::UTC;
         let mut shapes = Vec::new();
         for _ in 0..2 {
@@ -1640,7 +1659,13 @@ mod tests {
 
     fn inside_chips(text: &str, pane: f32) -> Vec<Rect> {
         let ctx = crate::fonts::test_context();
-        let row = Row { seq: 1, kind: Kind::User, text: text.to_owned(), pictures: Vec::new() };
+        let row = Row {
+            seq: 1,
+            kind: Kind::User,
+            text: text.to_owned(),
+            pictures: Vec::new(),
+            end_turn: false,
+        };
         let zone = TimeZone::UTC;
         let mut found = Vec::new();
         for _ in 0..2 {
@@ -1757,6 +1782,7 @@ mod tests {
             kind: Kind::User,
             text: "In the chat could you also show my avatar?".to_owned(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         let zone = TimeZone::UTC;
         let mut shapes = Vec::new();
@@ -1880,6 +1906,7 @@ mod tests {
             kind: Kind::User,
             text: "ship \u{1f600} it".to_owned(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
@@ -1964,6 +1991,7 @@ mod tests {
             kind: Kind::User,
             text: "Keep going, I will be back in an hour.".to_owned(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         let zone = TimeZone::UTC;
         let mut told = Told {

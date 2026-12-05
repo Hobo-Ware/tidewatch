@@ -347,6 +347,7 @@ pub(crate) fn draw(
                 tool: None,
                 ts: Some(now - ago),
                 images: Vec::new(),
+                end_turn: false,
             });
         }
     }
@@ -1903,6 +1904,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         assert_eq!(queued(&mut tabs, id), 0);
     }
@@ -2046,6 +2048,7 @@ mod tests {
             tool: None,
             ts: Some(now_ms()),
             images: Vec::new(),
+            end_turn: false,
         });
         assert_eq!(queued(&mut tabs, id), 0);
     }

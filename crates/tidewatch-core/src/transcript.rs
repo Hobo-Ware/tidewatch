@@ -103,6 +103,9 @@ pub struct Entry {
     pub ts: Option<i64>,
     /// The pictures the user pasted into a `User` entry, in order (Claude Code only).
     pub images: Vec<Picture>,
+    /// An `Assistant` text of the message Claude Code marked `stop_reason: end_turn`, the one
+    /// that closed the turn; always false for the other CLIs.
+    pub end_turn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +323,7 @@ impl Parser {
             }
             Some("assistant") => {
                 let api_error = line["isApiErrorMessage"].as_bool() == Some(true);
+                let end_turn = line["message"]["stop_reason"].as_str() == Some("end_turn");
                 let mut entries = Vec::new();
                 for block in blocks(content) {
                     match block["type"].as_str() {
@@ -327,7 +331,8 @@ impl Parser {
                             entries.extend(entry(Role::System, block["text"].as_str(), ts));
                         }
                         Some("text") => {
-                            entries.extend(entry(Role::Assistant, block["text"].as_str(), ts));
+                            let said = entry(Role::Assistant, block["text"].as_str(), ts);
+                            entries.extend(said.map(|said| Entry { end_turn, ..said }));
                         }
                         Some("tool_use") => {
                             let id = block["id"].as_str().unwrap_or_default();
@@ -553,6 +558,7 @@ fn entry(role: Role, text: Option<&str>, ts: Option<i64>) -> Option<Entry> {
         tool: None,
         ts,
         images: Vec::new(),
+        end_turn: false,
     })
 }
 
@@ -569,6 +575,7 @@ fn tool_call(name: &str, summary: String, id: Option<&str>, ts: Option<i64>) -> 
         }),
         ts,
         images: Vec::new(),
+        end_turn: false,
     }
 }
 
@@ -592,6 +599,7 @@ fn tool_result(
         }),
         ts,
         images: Vec::new(),
+        end_turn: false,
     }
 }
 
@@ -1156,6 +1164,40 @@ mod tests {
                 (Role::Assistant, "Hello".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_claude_text_whose_message_ended_the_turn_is_marked_end_turn() {
+        let lines = [
+            r#"{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"Checking."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#,
+            r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"All done."}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"No reason yet."}]}}"#,
+        ];
+        let mut parser = Parser::new(Source::Claude);
+        let marked: Vec<(Role, String, bool)> = lines
+            .iter()
+            .flat_map(|line| parser.feed_line(line))
+            .map(|entry| (entry.role, entry.text, entry.end_turn))
+            .collect();
+        assert_eq!(
+            marked,
+            [
+                (Role::Assistant, "Checking.".to_owned(), false),
+                (Role::Tool, String::new(), false),
+                (Role::Assistant, "All done.".to_owned(), true),
+                (Role::Assistant, "No reason yet.".to_owned(), false),
+            ]
+        );
+        let fixture = parse_all(Source::Claude, CLAUDE);
+        assert!(fixture.last().is_some_and(|entry| entry.text == "hello" && entry.end_turn));
+        for (source, text) in [
+            (Source::Codex, CODEX_LIVE),
+            (Source::Codex, CODEX_FUNCTION_CALL),
+            (Source::Gemini, GEMINI),
+            (Source::Copilot, COPILOT),
+        ] {
+            assert!(parse_all(source, text).iter().all(|entry| !entry.end_turn), "{source:?}");
+        }
     }
 
     #[test]

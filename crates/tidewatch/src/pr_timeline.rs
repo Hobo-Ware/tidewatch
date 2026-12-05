@@ -259,6 +259,7 @@ mod tests {
             tool: None,
             ts,
             images: Vec::new(),
+            end_turn: false,
         };
         rows.push_all(vec![
             entry(Role::Assistant, "before", Some(100)),

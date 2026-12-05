@@ -48,6 +48,51 @@ fn noun(kind: ToolKind, count: usize) -> &'static str {
 /// Set on the key of a turn to get the key of its folded updates in the set of open lists.
 pub(crate) const NOTES_BIT: u64 = 1 << 63;
 
+/// Whether the app says the agent is at work. Only the newest turn listens, and only while no user
+/// message and no closing text of the CLI says it is over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Run {
+    #[default]
+    Idle,
+    Working,
+}
+
+/// The calls between two beats of a turn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Work {
+    pub(crate) steps: usize,
+    pub(crate) commands: usize,
+    /// Each file once, however often it was edited.
+    pub(crate) files_edited: usize,
+}
+
+/// What one beat of a turn's timeline is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// A status text the agent wrote on the way.
+    Update,
+    /// An older report of the turn, kept beside the card, with its first line.
+    Earlier(String),
+    /// The report of a finished turn.
+    Card,
+    /// Text the agent wrote after the card, in the same turn.
+    Later,
+    /// The newest text of a turn that still runs, in place of a card.
+    Live,
+    /// A question or notice that arrived inside the turn, at its place.
+    Aside,
+}
+
+/// One text or aside of a turn, in the order the rows came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Beat {
+    pub(crate) row: usize,
+    pub(crate) at: Option<i64>,
+    pub(crate) part: Part,
+    /// The calls since the beat before, or since the turn began.
+    pub(crate) work: Work,
+}
+
 /// One turn of the agent: the rows it wrote, as the indices into the Reader's rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Group {
@@ -56,12 +101,18 @@ pub(crate) struct Group {
     /// The `seq` of that row; the key of the turn's height and of its open list.
     pub(crate) key: u64,
     pub(crate) texts: Vec<usize>,
-    /// The replies, oldest first, as ranges of `texts`. The newest starts at the text after the last
-    /// call that did real work, or at the newest end block before it; an older one is a run of texts
-    /// between two such calls that has an end block. Calls that only report to Tidewatch split none.
-    pages: Vec<Range<usize>>,
-    /// The status updates: the texts in no reply, as indices into the Reader's rows.
-    notes: Vec<usize>,
+    /// The turn's texts and asides in order. The card is the newest text with an end block, else
+    /// the last text the CLI marked as closing the turn, else the texts after the last call that
+    /// did real work (calls that only report to Tidewatch do not count). A running turn has no
+    /// card: its newest text is the live line.
+    pub(crate) beats: Vec<Beat>,
+    /// The calls after the last beat.
+    pub(crate) trailing: Work,
+    /// The texts the bubble shows, as a range of `texts`: the card and what came later, or the
+    /// live line.
+    shown: Range<usize>,
+    /// The status updates, as indices into the Reader's rows.
+    updates: Vec<usize>,
     pub(crate) calls: Vec<usize>,
     /// The call the agent is on, or was on last: the newest one without a result, else the newest.
     pub(crate) current: Option<usize>,
@@ -84,26 +135,37 @@ impl Group {
         self.page(0)
     }
 
-    /// How many replies the turn has: more than one pages with arrows.
-    pub(crate) fn page_count(&self) -> usize {
-        self.pages.len()
+    fn earlier(&self) -> impl DoubleEndedIterator<Item = &Beat> {
+        self.beats.iter().filter(|beat| matches!(beat.part, Part::Earlier(_)))
     }
 
-    /// The texts of the reply `back` pages before the newest, in order; the oldest past the start.
+    /// How many pages the pager has: the earlier reports and the shown texts.
+    pub(crate) fn page_count(&self) -> usize {
+        self.earlier().count() + usize::from(!self.shown.is_empty())
+    }
+
+    /// The texts `back` pages before the newest: the shown texts, then each earlier report, newest
+    /// first; the oldest past the start.
     pub(crate) fn page(&self, back: usize) -> &[usize] {
-        let Some(last) = self.pages.len().checked_sub(1) else { return &[] };
-        &self.texts[self.pages[last - back.min(last)].clone()]
+        let Some(last) = self.page_count().checked_sub(1) else { return &[] };
+        match back.min(last) {
+            0 => &self.texts[self.shown.clone()],
+            back => self
+                .earlier()
+                .nth_back(back - 1)
+                .map_or(&[], |beat| std::slice::from_ref(&beat.row)),
+        }
     }
 
     /// `2 of 3` for the reply `back` pages before the newest; `None` with one reply or none.
     pub(crate) fn page_label(&self, back: usize) -> Option<String> {
-        let count = self.pages.len();
+        let count = self.page_count();
         (count > 1).then(|| format!("{} of {count}", count - back.min(count - 1)))
     }
 
-    /// The status updates folded under the chip, in order: texts in no reply.
+    /// The status updates folded under the chip, in order.
     pub(crate) fn notes(&self) -> &[usize] {
-        &self.notes
+        &self.updates
     }
 
     /// `12 updates`, `1 update`; `None` when the turn has no note to fold.
@@ -148,6 +210,18 @@ impl Group {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+impl Group {
+    /// The folded updates, for the fold row `2 updates · 17 steps · 2m 10s`.
+    pub(crate) fn update_count(&self) -> usize {
+        self.updates.len()
+    }
+
+    pub(crate) fn step_count(&self) -> usize {
+        self.calls.len()
+    }
+}
+
 /// What the view does with a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -167,17 +241,23 @@ pub(crate) struct Layout {
     pub(crate) awaiting: bool,
 }
 
+#[cfg(test)]
+pub(crate) fn layout(rows: &Rows) -> Layout {
+    layout_while(rows, Run::Idle)
+}
+
 /// Groups `rows` into turns. A turn is every agent row between two user messages; a notice or a
 /// question inside it stays a row of its own. A notice right after a reply with an end block (a
 /// background task finished, a wakeup) ends the turn, so what the agent does next gets its own time.
-pub(crate) fn layout(rows: &Rows) -> Layout {
+pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
     let mut out = Layout { slots: Vec::with_capacity(rows.len()), ..Layout::default() };
     let mut open: Option<usize> = None;
     let mut last_boundary = false;
     let mut worked = false;
-    let mut last_block: Option<usize> = None;
     let mut marks: Vec<Vec<Mark>> = Vec::new();
+    let mut edited: Vec<&str> = Vec::new();
     let mut replied = false;
+    let mut ended_by_cli = false;
     for (index, (row, at)) in rows.stamped().enumerate() {
         match &row.kind {
             Kind::User | Kind::Tidewatch(_) | Kind::Review(_) => {
@@ -194,8 +274,10 @@ pub(crate) fn layout(rows: &Rows) -> Layout {
                         anchor: index,
                         key: row.seq,
                         texts: Vec::new(),
-                        pages: Vec::new(),
-                        notes: Vec::new(),
+                        beats: Vec::new(),
+                        trailing: Work::default(),
+                        shown: 0..0,
+                        updates: Vec::new(),
                         calls: Vec::new(),
                         current: None,
                         chips: Vec::new(),
@@ -204,7 +286,7 @@ pub(crate) fn layout(rows: &Rows) -> Layout {
                         closed: false,
                     });
                     worked = false;
-                    last_block = None;
+                    edited.clear();
                     marks.push(Vec::new());
                     out.groups.len() - 1
                 });
@@ -215,28 +297,22 @@ pub(crate) fn layout(rows: &Rows) -> Layout {
                     Slot::Hidden
                 });
                 group.ended_ms = at.or(group.ended_ms);
+                ended_by_cli = row.end_turn;
                 if let Kind::Tool(tool) = &row.kind {
                     replied &= tool.reports();
                     worked |= !tool.reports();
-                    add_call(group, index, tool);
+                    add_call(group, index, tool, &mut edited);
                 } else {
-                    let at_text = group.texts.len();
                     let has_block = end_block::parse(&row.text).is_some();
                     let after_work = std::mem::take(&mut worked);
-                    if after_work {
-                        let from = if has_block { at_text } else { last_block.unwrap_or(at_text) };
-                        group.pages.clear();
-                        group.pages.push(from..at_text + 1);
-                    }
-                    match group.pages.last_mut() {
-                        Some(page) => page.end = at_text + 1,
-                        None => group.pages.push(0..1),
-                    }
-                    if has_block {
-                        last_block = Some(at_text);
-                    }
                     replied = has_block;
-                    marks[at_group].push(Mark { after_work, has_block });
+                    marks[at_group].push(Mark {
+                        beat: group.beats.len(),
+                        after_work,
+                        has_block,
+                        end_turn: row.end_turn,
+                    });
+                    add_beat(group, index, at, &mut edited);
                     group.texts.push(index);
                 }
             }
@@ -253,15 +329,20 @@ pub(crate) fn layout(rows: &Rows) -> Layout {
             | Kind::Compacted
             | Kind::Question(_) => {
                 last_boundary = false;
+                if let Some(group) = open {
+                    add_beat(&mut out.groups[group], index, at, &mut edited);
+                }
                 out.slots.push(Slot::Plain);
             }
         }
     }
     out.awaiting = last_boundary;
+    let live = run == Run::Working && !ended_by_cli && open.is_some();
     let list: Vec<&Row> = rows.iter().collect();
     settle(&mut out.groups, &list);
-    for (group, marks) in out.groups.iter_mut().zip(&marks) {
-        split_replies(group, marks);
+    let newest = out.groups.len().checked_sub(1);
+    for (at, (group, marks)) in out.groups.iter_mut().zip(&marks).enumerate() {
+        sort_texts(group, marks, &list, live && Some(at) == newest);
     }
     out
 }
@@ -269,32 +350,64 @@ pub(crate) fn layout(rows: &Rows) -> Layout {
 /// What `layout` knows of one text of a turn.
 #[derive(Clone, Copy)]
 struct Mark {
+    /// Where the text sits in the turn's beats.
+    beat: usize,
     /// A call that did real work came between it and the text before it.
     after_work: bool,
     has_block: bool,
+    end_turn: bool,
 }
 
-/// Before the newest reply, each run of texts between two real-work calls is an older reply when
-/// one of them has an end block, else status updates.
-fn split_replies(group: &mut Group, marks: &[Mark]) {
-    let Some(newest) = group.pages.pop() else { return };
-    let mut start = 0;
-    for at in 1..=newest.start {
-        if at < newest.start && !marks[at].after_work {
-            continue;
-        }
-        if marks[start..at].iter().any(|mark| mark.has_block) {
-            group.pages.push(start..at);
+fn add_beat(group: &mut Group, row: usize, at: Option<i64>, edited: &mut Vec<&str>) {
+    let work = std::mem::take(&mut group.trailing);
+    group.beats.push(Beat { row, at, part: Part::Aside, work });
+    edited.clear();
+}
+
+/// Gives each text of a turn its part: the card (or the live line while the turn runs), what came
+/// later, the earlier reports and the updates.
+fn sort_texts(group: &mut Group, marks: &[Mark], list: &[&Row], live: bool) {
+    let Some(last) = marks.len().checked_sub(1) else { return };
+    let (card, after) = if live {
+        (last, Part::Later)
+    } else if let Some(at) = marks.iter().rposition(|mark| mark.has_block || mark.end_turn) {
+        let block = marks.iter().rposition(|mark| mark.has_block);
+        (block.unwrap_or(at), Part::Later)
+    } else {
+        (marks.iter().rposition(|mark| mark.after_work).unwrap_or(0), Part::Card)
+    };
+    for (at, mark) in marks.iter().enumerate() {
+        let row = group.texts[at];
+        let part = if at == card && live {
+            Part::Live
+        } else if at == card {
+            Part::Card
+        } else if at > card {
+            after.clone()
+        } else if mark.has_block {
+            Part::Earlier(first_line(&list[row].text).to_owned())
         } else {
-            group.notes.extend(&group.texts[start..at]);
-        }
-        start = at;
+            group.updates.push(row);
+            Part::Update
+        };
+        group.beats[mark.beat].part = part;
     }
-    group.pages.push(newest);
+    group.shown = card..marks.len();
 }
 
-fn add_call(group: &mut Group, index: usize, tool: &Tool) {
+/// The first line of a text that has words on it, trimmed.
+fn first_line(text: &str) -> &str {
+    text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
+}
+
+fn add_call<'a>(group: &mut Group, index: usize, tool: &'a Tool, edited: &mut Vec<&'a str>) {
     group.calls.push(index);
+    group.trailing.steps += 1;
+    group.trailing.commands += usize::from(tool.kind == ToolKind::Command);
+    if tool.kind == ToolKind::Edit && !edited.contains(&tool.label.as_str()) {
+        edited.push(&tool.label);
+        group.trailing.files_edited += 1;
+    }
     match group.chips.iter_mut().find(|chip| chip.kind == tool.kind) {
         Some(chip) => {
             chip.count += 1;
@@ -505,7 +618,14 @@ mod tests {
     use tidewatch_core::transcript::{Entry, Role, ToolCall, ToolPhase};
 
     fn text(role: Role, body: &str, ts: i64) -> Entry {
-        Entry { role, text: body.into(), tool: None, ts: Some(ts), images: Vec::new() }
+        Entry {
+            role,
+            text: body.into(),
+            tool: None,
+            ts: Some(ts),
+            images: Vec::new(),
+            end_turn: false,
+        }
     }
 
     fn call(id: &str, name: &str, summary: &str, ts: i64) -> Entry {
@@ -521,6 +641,7 @@ mod tests {
             }),
             ts: Some(ts),
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -537,6 +658,7 @@ mod tests {
             }),
             ts: Some(ts),
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -734,6 +856,7 @@ mod tests {
             tool: None,
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         };
         let layout = layout(&rows_of(vec![entry(Role::User, "a"), entry(Role::Assistant, "b")]));
         assert_eq!(layout.groups[0].elapsed_ms(), None);
@@ -914,7 +1037,7 @@ mod tests {
             (
                 "answer with end block, report, short reply with end block",
                 vec![("text", BLOCK), ("call", REPORT), ("text", BLOCK_TWO)],
-                vec![BLOCK, BLOCK_TWO],
+                vec![BLOCK_TWO],
                 vec![],
             ),
             (
@@ -1076,7 +1199,7 @@ mod tests {
             (
                 "reply, report call, reply",
                 vec![("text", BLOCK), ("call", REPORT), ("text", BLOCK_TWO)],
-                vec![vec![BLOCK, BLOCK_TWO]],
+                vec![vec![BLOCK], vec![BLOCK_TWO]],
                 vec![],
             ),
             (
@@ -1092,7 +1215,7 @@ mod tests {
                 vec!["still checking"],
             ),
             (
-                "a question and its end block across a report call is one reply",
+                "a question before the end block across a report call is an update",
                 vec![
                     ("text", "Go?"),
                     ("call", "Bash"),
@@ -1100,8 +1223,8 @@ mod tests {
                     ("call", REPORT),
                     ("text", BLOCK),
                 ],
-                vec![vec!["a or b?", BLOCK]],
-                vec!["Go?"],
+                vec![vec![BLOCK]],
+                vec!["Go?", "a or b?"],
             ),
         ];
         for (what, steps, want_pages, want_notes) in cases {
@@ -1110,6 +1233,203 @@ mod tests {
             assert_eq!(notes, want_notes, "{what}");
             let count = want_pages.len();
             assert_eq!(label, (count > 1).then(|| format!("{count} of {count}")), "{what}");
+        }
+    }
+
+    #[test]
+    fn golden_c2_a_short_report_after_a_report_call_keeps_the_full_one_as_an_earlier_page() {
+        let (pages, notes, label) =
+            paged(&[("text", BLOCK), ("call", REPORT), ("text", NOTHING_NEW)]);
+        assert_eq!(pages, [vec![BLOCK.to_owned()], vec![NOTHING_NEW.to_owned()]]);
+        assert_eq!((notes, label.as_deref()), (Vec::<String>::new(), Some("2 of 2")));
+    }
+
+    #[test]
+    fn golden_c1_a_lead_in_right_before_the_report_is_an_update_not_part_of_the_card() {
+        let (pages, notes, _) = paged(&[("text", "Let me write it up."), ("text", BLOCK)]);
+        assert_eq!(pages, [vec![BLOCK.to_owned()]]);
+        assert_eq!(notes, ["Let me write it up."]);
+    }
+
+    fn closing(body: &str, ts: i64) -> Entry {
+        Entry { end_turn: true, ..text(Role::Assistant, body, ts) }
+    }
+
+    fn parts(rows: &Rows, group: &Group) -> Vec<(String, Part)> {
+        let list: Vec<&Row> = rows.iter().collect();
+        group.beats.iter().map(|beat| (list[beat.row].text.clone(), beat.part.clone())).collect()
+    }
+
+    fn part_list(want: &[(&str, Part)]) -> Vec<(String, Part)> {
+        want.iter().map(|(said, part)| ((*said).to_owned(), part.clone())).collect()
+    }
+
+    #[test]
+    fn golden_c1_the_card_holds_only_the_report_and_text_after_it_is_later_with_its_own_time() {
+        let mut after_work = vec![text(Role::User, "go", 1), text(Role::Assistant, BLOCK, 2)];
+        finished_call(&mut after_work, "b", "Bash", false, 3);
+        after_work.push(text(Role::Assistant, "CI is green, merging.", 4));
+        let right_after = vec![
+            text(Role::User, "go", 1),
+            text(Role::Assistant, BLOCK, 2),
+            text(Role::Assistant, "CI is green, merging.", 4),
+        ];
+        for (what, entries) in [("case 1", after_work), ("case 2", right_after)] {
+            let rows = rows_of(entries);
+            let group = layout(&rows).groups[0].clone();
+            assert_eq!(
+                parts(&rows, &group),
+                part_list(&[(BLOCK, Part::Card), ("CI is green, merging.", Part::Later)]),
+                "{what}"
+            );
+            let later: Vec<Option<i64>> = group
+                .beats
+                .iter()
+                .filter(|beat| beat.part == Part::Later)
+                .map(|beat| beat.at)
+                .collect();
+            assert_eq!(later, [Some(4)], "{what}");
+            assert_eq!(group.notes_label(), None, "{what}");
+        }
+    }
+
+    #[test]
+    fn golden_c2_an_earlier_report_is_kept_with_its_time_and_first_line_beside_a_short_card() {
+        for between in ["Bash", REPORT] {
+            let mut entries = vec![text(Role::User, "go", 1), text(Role::Assistant, BLOCK, 2)];
+            finished_call(&mut entries, "b", between, false, 3);
+            entries.push(text(Role::Assistant, NOTHING_NEW, 4));
+            let rows = rows_of(entries);
+            let group = layout(&rows).groups[0].clone();
+            assert_eq!(
+                parts(&rows, &group),
+                part_list(&[(BLOCK, Part::Earlier("Why.".to_owned())), (NOTHING_NEW, Part::Card)]),
+                "{between}"
+            );
+            assert_eq!(group.beats[0].at, Some(2), "{between}");
+            assert_eq!(group.page_label(0).as_deref(), Some("2 of 2"), "{between}");
+        }
+    }
+
+    #[test]
+    fn golden_c3_with_no_end_block_the_card_is_the_last_text_claude_marked_end_turn() {
+        use tidewatch_core::transcript::{Parser, Source};
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"go"}}"#,
+            r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Here is the full answer."}]}}"#,
+            r#"{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"text","text":"Saving the report."},{"type":"tool_use","id":"r1","name":"mcp__tidewatch__update_progress","input":{}}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"r1","content":"saved"}]}}"#,
+            r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Report saved."}]}}"#,
+        ];
+        let mut parser = Parser::new(Source::Claude);
+        let rows = rows_of(lines.iter().flat_map(|line| parser.feed_line(line)).collect());
+        let group = layout(&rows).groups[0].clone();
+        assert_eq!(
+            parts(&rows, &group),
+            part_list(&[
+                ("Here is the full answer.", Part::Update),
+                ("Saving the report.", Part::Update),
+                ("Report saved.", Part::Card),
+            ])
+        );
+        let mut lead_in =
+            vec![text(Role::User, "go", 1), text(Role::Assistant, "Let me write it up.", 2)];
+        finished_call(&mut lead_in, "r", REPORT, false, 3);
+        lead_in.push(closing("Final answer.", 4));
+        let (rows, group) = {
+            let rows = rows_of(lead_in);
+            let group = layout(&rows).groups[0].clone();
+            (rows, group)
+        };
+        let list: Vec<&Row> = rows.iter().collect();
+        let shown: Vec<&str> = group.answers().iter().map(|i| list[*i].text.as_str()).collect();
+        assert_eq!(shown, ["Final answer."]);
+        assert_eq!(
+            group.notes().iter().map(|i| list[*i].text.as_str()).collect::<Vec<_>>(),
+            ["Let me write it up."]
+        );
+    }
+
+    #[test]
+    fn golden_c4_the_timeline_keeps_each_update_s_time_the_work_between_and_asides_in_place() {
+        let mut entries = vec![text(Role::User, "go", 1), text(Role::Assistant, "Reading.", 2)];
+        finished_call(&mut entries, "b1", "Bash", false, 3);
+        finished_call(&mut entries, "b2", "Bash", false, 3);
+        entries.push(call("e1", "Edit", "src/a.rs", 3));
+        entries.push(done("e1", "Edit", false, 3));
+        entries.push(call("e2", "Edit", "src/a.rs", 3));
+        entries.push(done("e2", "Edit", false, 3));
+        entries.push(call("e3", "Edit", "src/b.rs", 3));
+        entries.push(done("e3", "Edit", false, 3));
+        entries.push(text(Role::System, "API error, retrying", 4));
+        entries.push(text(Role::Assistant, "Found it.", 5));
+        finished_call(&mut entries, "r", "Read", false, 6);
+        entries.push(text(Role::Assistant, BLOCK, 7));
+        entries.push(text(Role::User, "thanks", 9));
+        let rows = rows_of(entries);
+        let group = layout(&rows).groups[0].clone();
+        assert_eq!(
+            parts(&rows, &group),
+            part_list(&[
+                ("Reading.", Part::Update),
+                ("API error, retrying", Part::Aside),
+                ("Found it.", Part::Update),
+                (BLOCK, Part::Card),
+            ])
+        );
+        let times: Vec<Option<i64>> = group.beats.iter().map(|beat| beat.at).collect();
+        assert_eq!(times, [Some(2), Some(4), Some(5), Some(7)]);
+        let work: Vec<(usize, usize, usize)> = group
+            .beats
+            .iter()
+            .map(|beat| (beat.work.steps, beat.work.commands, beat.work.files_edited))
+            .collect();
+        assert_eq!(work, [(0, 0, 0), (5, 2, 2), (0, 0, 0), (1, 0, 0)]);
+        assert_eq!(group.trailing, Work::default());
+    }
+
+    #[test]
+    fn golden_c5_a_turn_counts_its_updates_steps_and_how_long_it_took() {
+        let mut entries = vec![text(Role::User, "go", 1), text(Role::Assistant, "Reading.", 2_000)];
+        for n in 0..16 {
+            finished_call(&mut entries, &format!("b{n}"), "Bash", false, 30_000);
+        }
+        entries.push(text(Role::Assistant, "Tests pass.", 60_000));
+        finished_call(&mut entries, "e", "Edit", false, 100_000);
+        entries.push(text(Role::Assistant, BLOCK, 132_000));
+        let group = layout(&rows_of(entries)).groups[0].clone();
+        assert_eq!((group.update_count(), group.step_count()), (2, 17));
+        assert_eq!(group.elapsed_ms().map(duration_label).as_deref(), Some("2m 10s"));
+    }
+
+    #[test]
+    fn golden_c6_a_running_turn_has_no_card_and_shows_its_newest_text_as_the_live_line() {
+        let base = || {
+            let mut entries = vec![text(Role::User, "go", 1), text(Role::Assistant, "Looking.", 2)];
+            finished_call(&mut entries, "b", "Bash", false, 3);
+            entries.push(text(Role::Assistant, BLOCK, 4));
+            finished_call(&mut entries, "r", REPORT, false, 5);
+            entries
+        };
+        let rows = rows_of(base());
+        let running = layout_while(&rows, Run::Working).groups[0].clone();
+        assert_eq!(
+            parts(&rows, &running),
+            part_list(&[("Looking.", Part::Update), (BLOCK, Part::Live)])
+        );
+        let list: Vec<&Row> = rows.iter().collect();
+        assert_eq!(list[running.page(0)[0]].text, BLOCK);
+        let idle = layout_while(&rows, Run::Idle).groups[0].clone();
+        assert_eq!(idle.beats[1].part, Part::Card);
+        let mut closed = base();
+        closed.push(text(Role::User, "thanks", 9));
+        let mut ended = base();
+        ended.push(closing("All set.", 6));
+        for (what, entries) in [("closed by the owner", closed), ("ended by the CLI", ended)] {
+            let rows = rows_of(entries);
+            let group = layout_while(&rows, Run::Working).groups[0].clone();
+            assert!(group.beats.iter().all(|beat| beat.part != Part::Live), "{what}");
+            assert!(group.beats.iter().any(|beat| beat.part == Part::Card), "{what}");
         }
     }
 

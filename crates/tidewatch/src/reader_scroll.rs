@@ -207,7 +207,7 @@ mod tests {
     use crate::reader_rows::Tool;
 
     fn row(seq: u64, text: &str) -> Row {
-        Row { seq, kind: Kind::Assistant, text: text.into(), pictures: Vec::new() }
+        Row { seq, kind: Kind::Assistant, text: text.into(), pictures: Vec::new(), end_turn: false }
     }
 
     #[test]
@@ -270,6 +270,7 @@ mod tests {
             }),
             text: String::new(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         assert_eq!(estimate(&tool, 800.0), TOOL_ROW_H);
         let short = estimate(&row(1, "one"), 800.0);
@@ -284,6 +285,7 @@ mod tests {
             kind: Kind::Review(ids),
             text: "a\nb\nc".into(),
             pictures: Vec::new(),
+            end_turn: false,
         };
         let two = estimate(&review(vec![1, 2]), 800.0);
         let four = estimate(&review(vec![1, 2, 3, 4]), 800.0);
@@ -321,6 +323,7 @@ mod tests {
             kind: Kind::Tidewatch(tidewatch_core::sent::Reason::Away),
             text,
             pictures: Vec::new(),
+            end_turn: false,
         };
         let own = Row { kind: Kind::User, ..said.clone() };
         assert_eq!(estimate(&said, 800.0), estimate(&own, 800.0));
@@ -371,7 +374,13 @@ mod tests {
     #[test]
     fn a_user_row_with_pictures_is_guessed_taller_by_their_chip_rows() {
         let picture = tidewatch_core::transcript_image::Picture::new(Some(1), "image/png", "AAAA");
-        let plain = Row { seq: 1, kind: Kind::User, text: "hi".into(), pictures: Vec::new() };
+        let plain = Row {
+            seq: 1,
+            kind: Kind::User,
+            text: "hi".into(),
+            pictures: Vec::new(),
+            end_turn: false,
+        };
         let with = Row { pictures: vec![picture.clone(), picture], ..plain.clone() };
         let grown = estimate(&with, 1200.0) - estimate(&plain, 1200.0);
         assert_eq!(grown, crate::pictures::CHIP_H + crate::pictures::OVER_TEXT_GAP);

@@ -140,6 +140,7 @@ fn only_the_last_thing_said_between_two_boundaries_is_kept() {
         tool: None,
         ts: Some(10),
         images: Vec::new(),
+        end_turn: false,
     };
     let entries = [said("one"), said("two"), said("three")];
     let marks = [TurnMark { started: false, ts: Some(11), before: 2 }];
