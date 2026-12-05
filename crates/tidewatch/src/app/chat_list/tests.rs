@@ -82,8 +82,8 @@ impl List {
     }
 
     fn rows(&self) -> Vec<pill::Row> {
-        self.tabs
-            .parked_in(self.tabs.active_group())
+        (0..self.sections.len())
+            .flat_map(|group| self.tabs.parked_in(group))
             .map(|(index, tab)| pill::Row {
                 index,
                 name: tab.title.clone(),
@@ -609,15 +609,44 @@ fn nothing_parked_and_nothing_dragged_draws_no_pill() {
 }
 
 #[test]
-fn the_pill_shows_only_in_the_section_of_the_repo_on_show() {
+fn the_pill_sits_under_every_section_whichever_repo_is_on_show() {
     let mut list = two_repos();
     list.tabs.apply(Action::Select(1), || unreachable!());
     list.park(3);
     list.frame(Vec::new());
     list.frame(Vec::new());
     let pill = list.placed().pill.expect("web's pill");
-    let api = list.text("api").unwrap();
-    assert!(pill.bottom() <= api.top(), "{pill:?} {api:?}");
+    let last = list.rects.last().unwrap();
+    assert!(pill.top() >= last.bottom(), "under api's rows too: {pill:?} {last:?}");
+    list.tabs.apply(Action::Select(5), || unreachable!());
+    list.frame(Vec::new());
+    assert_eq!(list.placed().pill, Some(pill), "api on show keeps web's parked tab in the pill");
+    assert!(list.text("Parked 1").is_some(), "{:?}", list.texts);
+}
+
+fn row_rects(list: &List) -> Vec<(usize, Rect)> {
+    let mut rows = list.out.rows.clone();
+    rows.sort_by_key(|(index, _)| *index);
+    rows
+}
+
+#[test]
+fn selecting_a_row_in_another_repo_moves_no_row_and_no_head() {
+    let mut list = two_repos();
+    list.tabs.apply(Action::Select(1), || unreachable!());
+    list.park(3);
+    list.frame(Vec::new());
+    list.frame(Vec::new());
+    let before = row_rects(&list);
+    let heads = (list.text("web"), list.text("api"));
+    let pill = list.placed().pill.expect("the pill shows a parked tab");
+    let api_tab = before.iter().find(|(index, _)| *index == 5).expect("api's tab row").1;
+    list.click(api_tab.center());
+    assert_eq!(list.tabs.active(), 5, "the api tab is selected");
+    list.frame(Vec::new());
+    assert_eq!(row_rects(&list), before, "every row keeps its place");
+    assert_eq!((list.text("web"), list.text("api")), heads, "both heads keep their place");
+    assert_eq!(list.placed().pill, Some(pill), "the pill keeps its place");
 }
 
 fn open_parked_list() -> List {
@@ -682,7 +711,11 @@ fn a_click_on_the_pill_opens_the_list_and_a_click_on_a_row_brings_that_tab_back_
     list.frame(Vec::new());
     let rows = list.placed().rows;
     assert_eq!(rows.len(), 2, "one row per parked tab, in the order of the tabs");
-    assert!(rows[0].top() > list.placed().pill.unwrap().bottom());
+    let pill = list.placed().pill.unwrap();
+    assert!(
+        rows[1].bottom() < pill.top(),
+        "the list opens over the pinned pill: {rows:?} {pill:?}"
+    );
     assert!(list.text("Idle 6h").is_some());
     let second = rows[1].center();
     list.seen.clear();

@@ -13,7 +13,8 @@
 //! - `TIDEWATCH_DEV_NOTES=[<row>@]<path>:<line>[-<last>]:<text>|...`: add those notes to the draft
 //!   review once the tab's notes have loaded, so a capture shows a review across several files. A
 //!   `row@` puts the note on that graph row's commit, a range makes it a block note.
-//! - `TIDEWATCH_DEV_PANEL=progress|changes|history|preview|terminal`: show that tab of the right pane.
+//! - `TIDEWATCH_DEV_PANEL=progress|changes|history|preview|terminal`: show that tab or part of the
+//!   right pane (`preview` once a preview is open); `terminal` starts agent tabs on the raw terminal.
 //! - `TIDEWATCH_DEV_SEARCH=<text>`: type that into the commit search once history loads, focus
 //!   the field and select the first match once it is found.
 //! - `TIDEWATCH_DEV_COMPOSER=<line>|<first>-<last>`: open the note composer on those lines of the
@@ -140,7 +141,6 @@ impl DevPanes {
             Some("changes") => (Some(Panel::Changes), None),
             Some("history") => (Some(Panel::History), None),
             Some("preview") => (None, Some(PaneTab::Preview)),
-            Some("terminal") => (None, Some(PaneTab::Terminal)),
             _ => (None, None),
         };
         Self { panel, pane, search: search.filter(|text| !text.is_empty()), ..self }
@@ -226,6 +226,20 @@ pub(crate) fn note_on_first_added_line(
 mod tests {
     use super::*;
     use kelp_core::diff;
+
+    #[test]
+    fn a_panel_names_a_side_or_the_preview_and_terminal_leaves_the_pane_alone() {
+        use crate::pane_tabs::PaneTab;
+        let of = |name| {
+            let panes = DevPanes::parse(None, None, None, None, None).with_panel(Some(name), None);
+            (panes.panel, panes.pane)
+        };
+        assert_eq!(of("progress"), (Some(Panel::Progress), None));
+        assert_eq!(of("changes"), (Some(Panel::Changes), None));
+        assert_eq!(of("history"), (Some(Panel::History), None));
+        assert_eq!(of("preview"), (None, Some(PaneTab::Preview)));
+        assert_eq!(of("terminal"), (None, None), "the terminal is the middle's, see dev_reader");
+    }
 
     #[test]
     fn review_notes_split_into_path_line_and_text_and_junk_is_skipped() {

@@ -301,7 +301,6 @@ impl Tidewatch {
             return;
         }
         if !self.active_is_draft()
-            && !pane_mode
             && let Some(name) = self.service_logs_showing()
         {
             let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
@@ -346,10 +345,7 @@ impl Tidewatch {
             if agent_name.is_some() { layout::agent_grid(areas.terminal) } else { areas.terminal };
         let grid = TerminalGrid::measure(ui, grid_area, self.terminal_font.in_use());
         let shown = reader_glue::shown(self.tabs.active_pane_mut());
-        if !self.pane_draws_terminal(active_id) {
-            let reader_on = shown == Some(Shown::Reader);
-            self.show_terminal(ui, &grid, agent_name.as_deref(), reader_on, frame);
-        }
+        self.show_terminal(ui, &grid, agent_name.as_deref(), shown == Some(Shown::Reader), frame);
         self.show_reader(ui, areas.terminal, shown, ctx, now, active_id, !frame.keys.modal_open);
 
         if let (Some(view), Some(band)) = (&card, band)
