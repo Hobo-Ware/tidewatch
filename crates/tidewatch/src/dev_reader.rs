@@ -1,6 +1,7 @@
 //! Dev-only switches for the Reader's checks, read once at startup.
 //!
-//! - `TIDEWATCH_DEV_READER=raw`: agent tabs start on the raw terminal instead of the Reader.
+//! - `TIDEWATCH_DEV_READER=raw` (or `TIDEWATCH_DEV_PANEL=terminal`): agent tabs start on the raw
+//!   terminal instead of the Reader.
 //! - `TIDEWATCH_DEV_READER_KEY=<seconds>`: press the Reader chord once, that long after startup, through
 //!   the same key path a real press takes.
 //! - `TIDEWATCH_DEV_ANSWER=allow|deny`: click that permission button once, when the Reader shows one.
@@ -164,6 +165,11 @@ pub(crate) struct DevReader {
     pub(crate) working: bool,
 }
 
+/// The right pane's Terminal tab is gone: `TIDEWATCH_DEV_PANEL=terminal` asks for the middle's.
+fn raw_from_panel(panel: Option<&str>) -> Option<String> {
+    (panel == Some("terminal")).then(|| "raw".to_owned())
+}
+
 fn digit_of(text: &str) -> Option<(egui::Key, char, f64)> {
     let (digit, after) = text.split_once('@').unwrap_or((text, "0"));
     let digit = digit.chars().next().filter(char::is_ascii_digit)?;
@@ -178,7 +184,9 @@ impl DevReader {
         let open_turns = matches!(turns.as_deref(), Some("open" | "notes"));
         let notes_only = turns.as_deref() == Some("notes");
         let parsed = Self::parse(
-            var("TIDEWATCH_DEV_READER").as_deref(),
+            var("TIDEWATCH_DEV_READER")
+                .or_else(|| raw_from_panel(var("TIDEWATCH_DEV_PANEL").as_deref()))
+                .as_deref(),
             var("TIDEWATCH_DEV_READER_KEY").as_deref(),
             var("TIDEWATCH_DEV_ANSWER").as_deref(),
             var("TIDEWATCH_DEV_REPLY").as_deref(),
@@ -455,6 +463,13 @@ impl DevReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_panel_starts_agent_tabs_on_the_raw_terminal() {
+        assert_eq!(raw_from_panel(Some("terminal")).as_deref(), Some("raw"));
+        assert_eq!(raw_from_panel(Some("history")), None);
+        assert_eq!(raw_from_panel(None), None);
+    }
 
     #[test]
     fn no_switches_means_idle() {

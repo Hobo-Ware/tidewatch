@@ -194,10 +194,6 @@ impl Memory {
         self.tabs.get(&id).and_then(|state| state.shown)
     }
 
-    pub(crate) fn pane(&self, id: u64) -> Option<crate::pane_tabs::PaneTab> {
-        self.tabs.get(&id).and_then(|state| state.pane)
-    }
-
     pub(crate) fn forget_except(&mut self, open: impl Fn(u64) -> bool) {
         self.tabs.retain(|id, _| open(*id));
     }
