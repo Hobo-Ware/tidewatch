@@ -501,15 +501,44 @@ fn button(ui: &mut Ui, spec: &Spec) -> Response {
         paint.ink,
     );
     if let (Some(key), Some(key_w)) = (key, key_w) {
-        let cap = Rect::from_min_size(
-            pos2(rect.right() - size.pad() - cap_width(key_w), mid - size.cap_h() / 2.0),
-            vec2(cap_width(key_w), size.cap_h()),
-        );
-        painter.rect_filled(cap, CornerRadius::same(CAP_RADIUS), paint.cap);
-        painter.text(cap.center(), Align2::CENTER_CENTER, key, mono(CAP_FONT), paint.ink);
+        paint_key_cap(painter, (rect.right() - size.pad(), mid), (key, key_w), size, paint);
     }
     kelp_ui::widgets::focus_ring(ui, &response, f32::from(size.radius()));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// The key cap inside a keyed button, its right edge at `right`, centered on `mid`.
+fn paint_key_cap(
+    painter: &Painter,
+    (right, mid): (f32, f32),
+    (key, key_w): (&str, f32),
+    size: Size,
+    paint: Paint,
+) {
+    let cap = Rect::from_min_size(
+        pos2(right - cap_width(key_w), mid - size.cap_h() / 2.0),
+        vec2(cap_width(key_w), size.cap_h()),
+    );
+    painter.rect_filled(cap, CornerRadius::same(CAP_RADIUS), paint.cap);
+    painter.text(cap.center(), Align2::CENTER_CENTER, key, mono(CAP_FONT), paint.ink);
+}
+
+/// A quiet hint that runs something: muted `TEXT_TAG` words, then the shortcut in the key cap of
+/// `primary_button_keyed`, with no border or fill; the words brighten under the pointer.
+pub(crate) fn key_link(ui: &mut Ui, label: &str, key: &str) -> Response {
+    let size = Size::Compact;
+    let font = body(TEXT_TAG);
+    let label_w = text_width(ui, label, font.clone());
+    let key_w = text_width(ui, key, mono(CAP_FONT));
+    let width = label_w + CAP_GAP + cap_width(key_w);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, size.cap_h()), Sense::click());
+    let state = State::pick(true, response.is_pointer_button_down_on(), response.hovered());
+    let ink = if response.hovered() { brand::soft() } else { brand::muted() };
+    let mid = rect.center().y;
+    let painter = ui.painter();
+    painter.text(pos2(rect.left(), mid), Align2::LEFT_CENTER, label, font, ink);
+    paint_key_cap(painter, (rect.right(), mid), (key, key_w), size, paint_of(Look::Primary, state));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn plain(ui: &mut Ui, label: &str, enabled: bool, size: Size, look: Look) -> Response {

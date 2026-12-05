@@ -1,6 +1,7 @@
 //! Draws the command palette: a 52 px search header (a magnifier, the query, the result count),
 //! the results under small group labels with one icon per row (a tab's own avatar for a tab row),
-//! the matched letters in the accent colour and the chord as key caps at the right, and a footer strip with the key hints. Arrows
+//! a tab's branch and status word muted after its label, the matched letters in the accent colour
+//! and the chord as key caps at the right, and a footer strip with the key hints. Arrows
 //! move, Enter runs, Esc or a click outside closes. The list is as tall as its rows, up to
 //! `LIST_MAX`.
 
@@ -38,7 +39,7 @@ pub(crate) enum Outcome {
 }
 
 /// The face a row of the palette wears: the avatar of the tab a tab row switches to or opens.
-/// `faces` is indexed like `Target::Tab`; a tab without one, and every other row, keeps its icon.
+/// `faces` is indexed like `Target::Tab`, every tab of the window in list order; a tab without one, and every other row, keeps its icon.
 pub(crate) fn tab_face<'a>(item: &Item, faces: &'a [Option<Face>]) -> Option<&'a Face> {
     match item.target {
         Target::Tab(index) => faces.get(index)?.as_ref(),
@@ -250,6 +251,19 @@ fn paint_row(ui: &Ui, rect: Rect, (item, face): (&Item, Option<&Face>), hit: &Hi
         let color = if marked { brand::teal_text() } else { ink };
         job.append(&c.to_string(), 0.0, TextFormat::simple(body(TEXT_BODY), color));
     }
+    if !item.detail.is_empty() {
+        let after_label = item.label.chars().count() + 1;
+        for (i, c) in item.detail.chars().enumerate() {
+            let marked = label_marks.contains(&(after_label + i));
+            let color = if marked { brand::teal_text() } else { brand::muted() };
+            let gap = if i == 0 { 8.0 } else { 0.0 };
+            job.append(
+                &c.to_string(),
+                gap,
+                TextFormat::simple(FontId::proportional(TEXT_TAG), color),
+            );
+        }
+    }
     if let Some(alias) = hit.alias {
         let muted = TextFormat::simple(FontId::proportional(TEXT_TAG), brand::muted());
         job.append("also called ", 8.0, muted);
@@ -315,11 +329,15 @@ mod tests {
                 repo: 0,
                 profiles: vec![("builder".into(), "Builder".into())],
             };
+            Self::over(&sources, query, vec![None, Some(Face::of("Zed", "claude", None))])
+        }
+
+        fn over(sources: &Sources, query: &str, faces: Vec<Option<Face>>) -> Self {
             let mut harness = Self {
                 ctx: crate::fonts::test_context(),
                 palette: Palette::open(query),
-                items: items(&sources, Platform::CURRENT),
-                faces: vec![None, Some(Face::of("Zed", "claude", None))],
+                items: items(sources, Platform::CURRENT),
+                faces,
                 texts: Vec::new(),
             };
             harness.frame(Vec::new());
@@ -432,6 +450,63 @@ mod tests {
         harness.text("Message all agents");
         let mut query = Harness::new("message all");
         assert_eq!(query.frame(vec![key(Key::Enter)]), Some(Outcome::Run(Target::MessageAll)));
+    }
+
+    fn two_repos() -> (crate::tabs::Tabs<u32>, Sources) {
+        use crate::palette::TabRow;
+        use crate::tabs::Tabs;
+        use tidewatch_core::panel_view::Tone;
+        let mut tabs = Tabs::new(0);
+        tabs.push_in(0, "calm-comet".into(), 1);
+        tabs.add_group(10);
+        tabs.push_in(1, "login-fix".into(), 11);
+        let facts = [
+            ("main", 0, "main", None),
+            ("calm-comet", 0, "feat/comet", Some(Tone::Working)),
+            ("main", 1, "main", None),
+            ("login-fix", 1, "fix/oauth-redirect", Some(Tone::Needs)),
+        ];
+        let rows = facts
+            .into_iter()
+            .map(|(title, repo, branch, tone)| TabRow::new(title, false).placed(repo, branch, tone))
+            .collect();
+        let sources = Sources {
+            tabs: rows,
+            active: tabs.active(),
+            repos: vec!["web".into(), "api".into()],
+            repo: tabs.active_group(),
+            profiles: Vec::new(),
+        };
+        (tabs, sources)
+    }
+
+    #[test]
+    fn typing_a_branch_of_another_repo_and_enter_selects_that_tab_in_its_repo() {
+        let (mut tabs, sources) = two_repos();
+        assert_eq!(tabs.active_group(), 0);
+        let mut harness = Harness::over(&sources, "", vec![None; sources.tabs.len()]);
+        harness.frame(vec![Event::Text("oauth-red".into())]);
+        assert!(harness.texts.iter().any(|(text, _)| text.starts_with("Switch to api: login-fix")));
+        let Some(Outcome::Run(Target::Tab(index))) = harness.frame(vec![key(Key::Enter)]) else {
+            panic!("Enter runs a tab row");
+        };
+        tabs.apply(crate::tabs::Action::Select(index), || unreachable!());
+        assert_eq!(tabs.active_group(), 1, "the window shows the api repo");
+        assert_eq!(tabs.items()[tabs.active()].title, "login-fix");
+    }
+
+    #[test]
+    fn a_status_word_finds_the_tab_and_its_branch_and_status_follow_the_label() {
+        let (_, sources) = two_repos();
+        let mut harness = Harness::over(&sources, "needs you", vec![None; sources.tabs.len()]);
+        let row = harness
+            .texts
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .find(|text| text.starts_with("Switch to api: login-fix"))
+            .expect("the tab row");
+        assert_eq!(row, "Switch to api: login-fixfix/oauth-redirect \u{b7} needs you");
+        assert_eq!(harness.frame(vec![key(Key::Enter)]), Some(Outcome::Run(Target::Tab(3))));
     }
 
     #[test]

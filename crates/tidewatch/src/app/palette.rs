@@ -1,4 +1,6 @@
-//! The command palette in the app: opening it, what it lists, and running what it picked.
+//! The command palette in the app: opening it, what it lists (every tab of every repo of the
+//! window, with its branch and status word), and running what it picked: a tab of another repo
+//! is selected through the same `Action::Select` a chat row sends, which shows its repo.
 
 use super::Tidewatch;
 use super::repos::RepoCommand;
@@ -32,22 +34,36 @@ impl Tidewatch {
             .into_iter()
             .map(|(id, profile, _)| (id.to_owned(), profile.name.clone()))
             .collect();
-        let group = self.tabs.active_group();
-        let active = self.tabs.in_group(group).position(|(i, _)| i == self.tabs.active());
+        let tabs = self
+            .tabs
+            .items()
+            .iter()
+            .map(|tab| {
+                let main_branch = || {
+                    let dir = self.workspaces.get(tab.group).map(Workspace::dir)?;
+                    self.bases.get(dir)
+                };
+                let branch = match &tab.pane.worktree {
+                    Some(worktree) => Some(worktree.branch.as_str()),
+                    None if tab.pinned => main_branch(),
+                    None => None,
+                };
+                TabRow::new(
+                    crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title),
+                    tab.park.is_some(),
+                )
+                .placed(
+                    tab.group,
+                    branch.unwrap_or_default(),
+                    tab.pane.agent.as_ref().map(|agent| agent.run.shown_tone()),
+                )
+            })
+            .collect();
         Sources {
-            tabs: self
-                .tabs
-                .in_group(group)
-                .map(|(_, tab)| {
-                    TabRow::new(
-                        crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title),
-                        tab.park.is_some(),
-                    )
-                })
-                .collect(),
-            active: active.unwrap_or_default(),
+            tabs,
+            active: self.tabs.active(),
             repos: self.workspaces.iter().map(Workspace::chip_label).collect(),
-            repo: group,
+            repo: self.tabs.active_group(),
             profiles,
         }
     }
@@ -68,7 +84,7 @@ impl Tidewatch {
     }
 
     fn palette_faces(&self) -> Vec<Option<Face>> {
-        self.tabs.in_group(self.tabs.active_group()).map(|(_, tab)| self.tab_face(tab.id)).collect()
+        self.tabs.items().iter().map(|tab| self.tab_face(tab.id)).collect()
     }
 
     pub(super) fn show_palette(&mut self, ctx: &egui::Context) {
@@ -84,13 +100,7 @@ impl Tidewatch {
     fn run_target(&mut self, target: Target, ctx: &egui::Context) {
         match target {
             Target::Command(command) => self.run_command(command, ctx),
-            Target::Tab(index) => {
-                let group = self.tabs.active_group();
-                let picked = self.tabs.in_group(group).nth(index).map(|(i, _)| i);
-                if let Some(i) = picked {
-                    self.dispatch(Action::Select(i), ctx);
-                }
-            }
+            Target::Tab(index) => self.dispatch(Action::Select(index), ctx),
             Target::Repo(group) => self.dispatch(Action::ShowGroup(group), ctx),
             Target::ChangeTab => self.open_change_active(ctx),
             Target::MessageAll => self.open_broadcast(),

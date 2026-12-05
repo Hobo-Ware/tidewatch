@@ -62,7 +62,7 @@ Settings, General, Terminal picks the terminal's font: Built-in, the default, or
 
 ## Keyboard
 
-`Cmd+Shift+P` or `Cmd+K` (`Ctrl+Shift+P` or `Alt+K` on Linux) opens the command palette: type to filter every command, the other open tabs and each agent profile, with a result count, group labels and the letters you typed marked in each result; Enter runs, Esc closes. Settings, Shortcuts, lists every chord for the platform you run on. [docs/shortcuts.md](docs/shortcuts.md) has both columns; a test keeps it equal to the command table in the code. On Linux a plain Ctrl chord would reach the shell, so it uses Ctrl+Shift or Alt where macOS uses Cmd.
+`Cmd+Shift+P` or `Cmd+K` (`Ctrl+Shift+P` or `Alt+K` on Linux) opens the command palette: type to filter every command, the open tabs of every repo and each agent profile, with a result count, group labels and the letters you typed marked in each result; Enter runs, Esc closes. Find any agent from it: type part of a tab's name, its branch, its repo or a status word (working, needs you, done, failed) and Enter switches to that repo and selects the tab; the Find an agent hint under New agent opens it too. Settings, Shortcuts, lists every chord for the platform you run on. [docs/shortcuts.md](docs/shortcuts.md) has both columns; a test keeps it equal to the command table in the code. On Linux a plain Ctrl chord would reach the shell, so it uses Ctrl+Shift or Alt where macOS uses Cmd.
 
 `Cmd+=` and `Cmd+-` (`Ctrl+Shift` on Linux) set the interface size from 80 to 150 percent, and Settings, General, Window has the same choice.
 

@@ -42,6 +42,7 @@ fn section(group: usize, label: &str, folded: bool) -> Section {
 struct Asked {
     today: bool,
     new_tab: bool,
+    palette: bool,
     fold: Option<usize>,
 }
 
@@ -133,6 +134,7 @@ impl List {
         self.rects = rows.into_iter().map(|(_, rect)| rect).collect();
         self.asked.today |= out.today;
         self.asked.new_tab |= out.new_tab;
+        self.asked.palette |= out.palette;
         self.asked.fold = self.asked.fold.or(out.fold);
         self.out = out;
         for action in actions {
@@ -300,14 +302,20 @@ fn the_list_parks_by_the_rows_that_fit_and_one_less_while_the_pill_shows() {
 }
 
 #[test]
-fn the_footer_offers_a_new_agent_and_a_click_on_it_asks_for_one() {
+fn the_footer_offers_a_new_agent_and_a_quiet_find_an_agent_hint_each_click_asks_for_its_own() {
     let mut list = List::new();
     let button = list.text(NEW_AGENT).expect("the New agent button");
     assert!(button.top() > list.rects[3].bottom());
+    let hint = list.text(FIND_AGENT).expect("the Find an agent hint");
+    let cap = list.text(&crate::commands::palette_keys()).expect("the palette key as a cap");
+    assert!(hint.top() > button.bottom(), "under the button");
+    assert!(cap.left() > hint.right() && (cap.center().y - hint.center().y).abs() < 2.0);
+    assert!(hint.bottom() < HEIGHT, "inside the footer's band");
+    assert!(list.texts.iter().all(|(text, _)| !text.starts_with("Repos")), "no repo keys");
     list.click(button.center());
-    assert!(list.asked.new_tab);
-    let hint = list.texts.iter().find(|(text, _)| text.starts_with("Repos ")).expect("repo keys");
-    assert!(hint.0.contains(&crate::commands::palette_keys()), "{}", hint.0);
+    assert!(list.asked.new_tab && !list.asked.palette);
+    list.click(hint.center());
+    assert!(list.asked.palette);
 }
 
 #[test]
