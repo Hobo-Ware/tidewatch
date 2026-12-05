@@ -21,7 +21,7 @@ use crate::due::{
     Due, Key, ask_blocked, ask_text, due_items, next_to_start, secs_to_midnight, tell_all,
 };
 use crate::job_glue;
-use crate::job_model::{agent_of, lane_line};
+use crate::job_model::{agent_of, today_line};
 use crate::link_model;
 use crate::notify;
 use crate::outbox::{Offer, Origin, Send};
@@ -504,7 +504,7 @@ impl Tidewatch {
             row.job_line = self
                 .job_live
                 .board(row.tab_id)
-                .and_then(|board| lane_line(board, now_ms, self.job_agent(row.tab_id)));
+                .and_then(|board| today_line(board, now_ms, self.job_agent(row.tab_id), &zone));
         }
     }
 

@@ -96,6 +96,8 @@ pub(crate) struct Report {
     pub(crate) focus: Option<bool>,
     /// A main tab to split as it was saved: the tab, the shape and the folder its new shells open in.
     pub(crate) splits: Vec<MainSplit>,
+    /// The Today sections each restored repo had open, by its folder.
+    pub(crate) today: Vec<(PathBuf, Vec<String>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -253,6 +255,7 @@ impl Host {
                         report.notice = join_notices(report.notice.take(), applied.notice);
                         report.focus = report.focus.or(applied.focus);
                         report.splits.extend(applied.splits);
+                        report.today.extend(applied.today);
                     }
                 }
                 Done::Reopened(done) => reopened(*done, tabs, spawn, now, &mut report.toasts),
@@ -319,6 +322,9 @@ impl Host {
             report.focus = Some(plan.focus_mode);
         }
         report.notice = plan.toast();
+        if !plan.today_open.is_empty() {
+            report.today.push((plan.dir.clone(), plan.today_open.clone()));
+        }
         report.splits.extend(
             plan.main_splits.clone().zip(tabs.main_id(group)).map(|(shape, tab)| MainSplit {
                 tab,

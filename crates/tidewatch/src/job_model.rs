@@ -446,5 +446,23 @@ pub(crate) fn lane_line(board: &JobBoard, now_ms: i64, agent: Agent) -> Option<S
     Some(parts.join(" \u{b7} "))
 }
 
+/// The Today screen's line for a tab: `next check 14:05` (the zone's clock) while its lead job is
+/// a timed wait that is not over yet, else the lane line.
+pub(crate) fn today_line(
+    board: &JobBoard,
+    now_ms: i64,
+    agent: Agent,
+    zone: &TimeZone,
+) -> Option<String> {
+    let job = board.lead()?;
+    let next = job
+        .expected_end_ms()
+        .filter(|_| job.is_timed() && job.state == JobState::Running)
+        .filter(|end| *end > now_ms)
+        .and_then(|end| jiff::Timestamp::from_millisecond(end).ok())
+        .map(|end| format!("next check {}", end.to_zoned(zone.clone()).strftime("%H:%M")));
+    next.or_else(|| lane_line(board, now_ms, agent))
+}
+
 #[cfg(test)]
 mod tests;

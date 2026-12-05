@@ -95,7 +95,10 @@ impl Tidewatch {
     fn finish_repo_close(&mut self, group: usize) {
         let layout =
             self.tabs.main_id(group).and_then(|id| self.main_splits.get(&id)).map(Splits::layout);
-        let view = WindowView::of(group, &self.workspaces[group], self.focus).with_splits(layout);
+        let workspace = &self.workspaces[group];
+        let view = WindowView::of(group, workspace, self.focus)
+            .with_splits(layout)
+            .with_today(self.today_folds.of(workspace.dir()));
         let window = saved_window(&view, &self.tabs);
         let gone = self.tabs.remove_group(group);
         if gone.is_empty() {

@@ -233,6 +233,8 @@ pub struct WindowPlan {
     pub skipped: Vec<Skipped>,
     /// How the main tab's terminal was split, when the window's main tab comes back.
     pub main_splits: Option<SavedSplit>,
+    /// The Today sections left open for this repo, as saved.
+    pub today_open: Vec<String>,
 }
 
 impl WindowPlan {
@@ -335,6 +337,7 @@ fn plan_one(
         tabs,
         skipped,
         main_splits: window.main_splits.clone().filter(|_| window_missing.is_none()),
+        today_open: window.today_open.clone(),
     }
 }
 
@@ -690,6 +693,7 @@ mod tests {
             tabs,
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         }
     }
 

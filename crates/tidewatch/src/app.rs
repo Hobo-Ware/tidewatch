@@ -236,6 +236,7 @@ pub(crate) struct Tidewatch {
     progress_ui: progress_view::Memory,
     checklist: overview_checklist::Host,
     overview_state: crate::overview_view::State,
+    today_folds: crate::today_folds::Folds,
     ask_given: HashMap<u64, crate::ask_model::Answered>,
     slash: slash_glue::Host,
     files: crate::files_glue::Host,
@@ -519,6 +520,7 @@ impl Tidewatch {
             progress_ui: progress_view::Memory::default(),
             checklist: overview_checklist::Host::new(),
             overview_state: crate::overview_fake::initial_state(),
+            today_folds: crate::today_folds::Folds::default(),
             ask_given: HashMap::new(),
             slash: slash_glue::Host::new(),
             files: crate::files_glue::Host::new(),
@@ -732,7 +734,12 @@ impl eframe::App for Tidewatch {
         }
         self.saver.flush(
             self.restore.settled(),
-            workspaces::window_views(&self.workspaces, self.focus, &self.tabs, &self.main_splits),
+            workspaces::window_views(
+                &self.workspaces,
+                (self.focus, &self.today_folds),
+                &self.tabs,
+                &self.main_splits,
+            ),
             &self.tabs,
         );
         self.amphetamine.shutdown();

@@ -1,8 +1,11 @@
-//! The Overview screen (Cmd+0): it replaces the terminal area with a header (title, summary, repo
-//! chips), a main column (the Needs you inbox, the Agents panel with a full-width row per agent,
-//! Finished today) and a right rail (Coming up, Poofed today, Running elsewhere). A click on a row
-//! jumps to its tab. Also the icon button in the tab strip that opens it, with a badge counting
-//! the tabs that need you.
+//! The Today screen (Cmd+0, the Overview): it replaces the terminal area with a header (the title,
+//! with the agent counts as its tooltip, and the repo chips with two repos or more), a main column
+//! (Needs you now, Moving, then To-dos and Idle folded) and a right rail (Coming up, then Waiting
+//! on events, Parked, Finished today and Poofed today folded, then Running elsewhere). When the
+//! rail stacks under the column, Coming up moves up under Moving, so the screen reads in the order
+//! of the plan. A count is drawn once: in its section's head. A click on a row jumps to its
+//! tab. Also the icon button in the tab strip that opens it, with a badge counting the tabs that
+//! need you.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Painter, Pos2, Rect, ScrollArea, Sense,
@@ -17,7 +20,7 @@ use crate::brand;
 use crate::commands::Command;
 use crate::mascot::{self, Pose};
 use crate::overview::{Board, Overview, PoofedRow, RepoChip, WORKING_CAP, capped, repo_ink};
-use crate::overview_agents::{Density, Lane, density, finished_shown, finished_today};
+use crate::overview_agents::{Density, Lane, density, finished_today};
 use crate::overview_agents_view::{self, Group};
 use crate::overview_inbox::{self, Inbox};
 use crate::overview_inbox_view;
@@ -28,6 +31,7 @@ use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
 use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, TEXT_TITLE, button_width, heading};
 use crate::status_view;
+use crate::today_folds::Fold;
 use tidewatch_core::panel_view::Tone;
 
 const BUTTON_H: f32 = ICON_BOX;
@@ -47,6 +51,7 @@ const CHIP_ROWS_MAX: usize = 3;
 const MASCOT_H: f32 = 120.0;
 const BADGE_H: f32 = 16.0;
 const GRID_ICON: &str = "\u{E464}";
+const TITLE: &str = "Today";
 
 /// The right rail's width: 340 from a 1400 point window up, 290 below that.
 fn rail_width(total: f32) -> f32 {
@@ -123,19 +128,8 @@ fn paint_badge(ui: &egui::Ui, button: Rect, count: usize) {
     ui.painter().galley(badge.center() - galley.size() / 2.0, galley, colors::bg());
 }
 
-/// A part of the Overview that folds its rest in or out in place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Fold {
-    Working,
-    Poofed,
-    Finished,
-    Events,
-    Parked,
-    Todos,
-    FinishedTodos,
-}
-
-/// What the Overview keeps while the app runs, and forgets with it: nothing is saved.
+/// What the screen keeps: the repo chip for the session only, and the open sections, which the
+/// app saves per repo (`today_folds`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct State {
     /// The repo chip picked, `None` for All.
@@ -202,6 +196,8 @@ pub(crate) fn show(
     let inbox = overview_inbox::build(&board, &agenda);
     let rail = agenda::rail(&agenda);
     let zone = TimeZone::system();
+    let rows = board.needs.iter().chain(&board.working).chain(&board.waiting).chain(&board.idle);
+    let done = finished_today(rows, sections.now_secs, &zone);
     let mut out = Out::default();
     let body = Rect::from_min_max(
         pos2(area.left() + SIDE, area.top() + head_h),
@@ -222,13 +218,8 @@ pub(crate) fn show(
             child
         };
         let mut main = column(top, main_w);
-        main_column(
-            &mut main,
-            (main_w, body.height()),
-            (&board, &inbox),
-            (state, (sections.now_secs, &zone)),
-            &mut out,
-        );
+        let dated: &[Day] = if stacked { &rail.dated } else { &[] };
+        main_column(&mut main, (main_w, body.height()), (&board, &inbox, dated), state, &mut out);
         let rail_at = if stacked {
             pos2(top.x, main.min_rect().bottom() + SECTION_GAP)
         } else {
@@ -236,9 +227,13 @@ pub(crate) fn show(
         };
         let rail_w = if stacked { width } else { rail_w };
         let mut rail_ui = column(rail_at, rail_w);
-        overview_rail::show(&mut rail_ui, rail_w, &rail, &poofed, state, &mut out);
+        let dated: &[Day] = if stacked { &[] } else { &rail.dated };
+        let lists = overview_rail::Lists { dated, rail: &rail, finished: &done, poofed: &poofed };
+        overview_rail::show(&mut rail_ui, rail_w, &lists, (state, &zone), &mut out);
         let empty_rail = poofed.is_empty()
-            && agenda::count(&rail.dated) + rail.events.len() + rail.parked.len() == 0;
+            && done.is_empty()
+            && dated.is_empty()
+            && rail.events.len() + rail.parked.len() == 0;
         let gap = if empty_rail { 0.0 } else { SECTION_GAP };
         rail_ui.add_space(gap);
         below(&mut rail_ui);
@@ -266,12 +261,7 @@ fn chip_label(label: &str) -> String {
 fn header(ui: &mut Ui, area: Rect, board: &Board, state: &mut State) -> f32 {
     let (left, right) = (area.left() + SIDE, area.right() - SIDE);
     let painter = ui.painter().clone();
-    let title = painter.layout_no_wrap("Overview".to_owned(), heading(TEXT_PAGE), brand::text());
-    let summary = painter.layout_no_wrap(
-        board.summary(),
-        FontId::proportional(TEXT_SECONDARY),
-        brand::soft(),
-    );
+    let title = painter.layout_no_wrap(TITLE.to_owned(), heading(TEXT_PAGE), brand::text());
     let all: usize = board.chips.iter().map(|chip| chip.count).sum();
     let mut chips: Vec<Option<&RepoChip>> = vec![None];
     chips.extend(board.chips.iter().map(Some));
@@ -279,14 +269,18 @@ fn header(ui: &mut Ui, area: Rect, board: &Board, state: &mut State) -> f32 {
     let total: f32 = widths.iter().sum::<f32>() + CHIP_GAP * widths.len().saturating_sub(1) as f32;
     let row_top = area.top() + 16.0;
     let mid = row_top + CHIP_H / 2.0;
-    let room = right - left - title.size().x - 14.0 - summary.size().x - 24.0;
+    let room = right - left - title.size().x - 24.0;
     let inline = total <= room;
-    painter.galley(pos2(left, mid - title.size().y / 2.0), title.clone(), brand::text());
-    painter.galley(
-        pos2(left + title.size().x + 14.0, mid - summary.size().y / 2.0 + 2.0),
-        summary,
-        brand::soft(),
-    );
+    let title_at = pos2(left, mid - title.size().y / 2.0);
+    let title_rect = Rect::from_min_size(title_at, title.size());
+    painter.galley(title_at, title, brand::text());
+    if board.total() > 0 {
+        ui.interact(title_rect, ui.id().with("today-title"), Sense::hover())
+            .on_hover_text(board.summary());
+    }
+    if board.chips.len() < 2 {
+        return 16.0 + CHIP_H + 14.0;
+    }
     let wide = right - left;
     let wrapped = if inline {
         let mut x = right - total;
@@ -428,13 +422,14 @@ fn empty(ui: &mut Ui) {
     });
 }
 
-/// What the main column draws, top to bottom: the Needs you inbox, the Agents panel (rows show up
-/// to four step lines when everything fits the `viewport` height, else two) and Finished today.
+/// What the main column draws, top to bottom: Needs you now, Moving (rows show up to four step
+/// lines when everything fits the `viewport` height, else two), Coming up when `dated` holds it
+/// (the stacked layout), then To-dos and Idle folded.
 fn main_column(
     ui: &mut Ui,
     (width, viewport): (f32, f32),
-    (board, inbox): (&Board, &Inbox),
-    (state, when): (&mut State, (i64, &TimeZone)),
+    (board, inbox, dated): (&Board, &Inbox, &[Day]),
+    state: &mut State,
     out: &mut Out,
 ) {
     if board.total() == 0 && inbox == &Inbox::default() {
@@ -447,10 +442,41 @@ fn main_column(
         used += overview_inbox_view::height(inbox.now.len()) + SECTION_GAP;
         ui.add_space(SECTION_GAP);
     }
+    let (working, _) = capped(&board.working, WORKING_CAP, state.is_open(Fold::Working));
+    let more = (board.working.len() > WORKING_CAP)
+        .then(|| if state.is_open(Fold::Working) { "Show fewer" } else { "Show all" }.to_owned());
+    let group = |lane, rows, total, more| Group { lane, rows, total, titled: true, more };
+    let groups: Vec<Group<'_>> = [
+        group(Lane::Working, working, board.working.len(), more),
+        group(Lane::Waiting, board.waiting.as_slice(), board.waiting.len(), None),
+    ]
+    .into_iter()
+    .filter(|group| !group.rows.is_empty())
+    .collect();
+    let idle = Group {
+        lane: Lane::Idle,
+        rows: board.idle.as_slice(),
+        total: board.idle.len(),
+        titled: false,
+        more: None,
+    };
+    let expanded = overview_agents_view::height(&groups, Density::Expanded);
+    let density = density(used, expanded, viewport);
+    if !groups.is_empty() {
+        let drawn = overview_agents_view::show(ui, width, "Moving", &groups, density);
+        out.jump = out.jump.or(drawn.jump);
+        if drawn.toggled {
+            state.toggle(Fold::Working);
+        }
+        ui.add_space(SECTION_GAP);
+    }
+    if !dated.is_empty() {
+        out.agenda = out.agenda.or(overview_rail::coming_up(ui, width, dated));
+        ui.add_space(SECTION_GAP);
+    }
     if !inbox.todos.is_empty() || !inbox.finished.is_empty() {
         let open = (state.is_open(Fold::Todos), state.is_open(Fold::FinishedTodos));
         let drawn = overview_inbox_view::todos(ui, width, inbox, open, board, out);
-        used += drawn.height + SECTION_GAP;
         ui.add_space(SECTION_GAP);
         if drawn.toggled_todos {
             state.toggle(Fold::Todos);
@@ -459,55 +485,17 @@ fn main_column(
             state.toggle(Fold::FinishedTodos);
         }
     }
-    if board.total() == 0 {
-        return;
-    }
-    let (working, _) = capped(&board.working, WORKING_CAP, state.is_open(Fold::Working));
-    let more = (board.working.len() > WORKING_CAP).then(|| {
-        if state.is_open(Fold::Working) {
-            "Show fewer".to_owned()
-        } else {
-            format!("Show all {}", board.working.len())
+    if !idle.rows.is_empty() {
+        let drawn =
+            overview_agents_view::idle(ui, width, &idle, (state.is_open(Fold::Idle), density));
+        out.jump = out.jump.or(drawn.jump);
+        if drawn.toggled {
+            state.toggle(Fold::Idle);
         }
-    });
-    let group = |lane, rows, total, more| Group { lane, rows, total, more };
-    let groups: Vec<Group<'_>> = [
-        group(Lane::Needs, board.needs.as_slice(), board.needs.len(), None),
-        group(Lane::Working, working, board.working.len(), more),
-        group(Lane::Waiting, board.waiting.as_slice(), board.waiting.len(), None),
-        group(Lane::Idle, board.idle.as_slice(), board.idle.len(), None),
-    ]
-    .into_iter()
-    .filter(|group| !group.rows.is_empty())
-    .collect();
-    let density = density(used, overview_agents_view::height(&groups, Density::Expanded), viewport);
-    let drawn = overview_agents_view::show(ui, width, &groups, density, board.total());
-    out.jump = out.jump.or(drawn.jump);
-    if drawn.toggled {
-        state.toggle(Fold::Working);
+        ui.add_space(SECTION_GAP);
     }
-    used += overview_agents_view::height(&groups, density) + SECTION_GAP;
-    ui.add_space(SECTION_GAP);
-    let rows = board.needs.iter().chain(&board.working).chain(&board.waiting).chain(&board.idle);
-    let done = finished_today(rows, when.0, when.1);
-    if done.is_empty() {
-        return;
-    }
-    let room = viewport - used - overview_agents_view::finished_chrome();
-    let shown = finished_shown(done.len(), room, state.is_open(Fold::Finished));
-    let (jump, toggled) = overview_agents_view::finished(
-        ui,
-        width,
-        &done,
-        (shown, state.is_open(Fold::Finished)),
-        when.1,
-    );
-    out.jump = out.jump.or(jump);
-    if toggled {
-        state.toggle(Fold::Finished);
-    }
-    ui.add_space(SECTION_GAP);
 }
+
 pub(crate) fn section_frame(painter: &Painter, rect: Rect, needs: bool) {
     let (fill, line) = if needs {
         (brand::needs_fill(), brand::struggle_line())
@@ -521,6 +509,52 @@ pub(crate) fn section_frame(painter: &Painter, rect: Rect, needs: bool) {
         Stroke::new(1.0, line),
         StrokeKind::Inside,
     );
+}
+
+/// The height of a folded section: its head alone.
+pub(crate) const FOLD_HEAD_H: f32 = SECTION_PAD * 2.0 + SECTION_HEAD_H;
+
+/// The head of a section that folds, at the top of `section`: a chevron, `title` (with its count)
+/// and a muted caption. True when clicked.
+pub(crate) fn fold_head(
+    ui: &mut Ui,
+    painter: &Painter,
+    section: Rect,
+    (title, caption): (&str, &str),
+    open: bool,
+) -> bool {
+    let head = Rect::from_min_size(section.min, vec2(section.width(), FOLD_HEAD_H));
+    let key = title.split(" \u{b7} ").next().unwrap_or(title);
+    let resp = ui.interact(head, ui.id().with(("fold-head", key)), Sense::click());
+    let ink = if resp.hovered() { brand::text() } else { brand::soft() };
+    let mid = head.center().y;
+    chevron(painter, pos2(section.left() + SECTION_PAD + 4.0, mid), open, ink);
+    let drawn = painter.text(
+        pos2(section.left() + SECTION_PAD + 18.0, mid),
+        Align2::LEFT_CENTER,
+        title,
+        heading(TEXT_TAG + 1.0),
+        ink,
+    );
+    if !caption.is_empty() {
+        painter.text(
+            pos2(drawn.right() + 8.0, mid),
+            Align2::LEFT_CENTER,
+            caption,
+            FontId::proportional(TEXT_TAG),
+            brand::faint(),
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn chevron(painter: &Painter, at: Pos2, open: bool, ink: Color32) {
+    let points = if open {
+        vec![at + vec2(-4.0, -2.0), at + vec2(4.0, -2.0), at + vec2(0.0, 3.0)]
+    } else {
+        vec![at + vec2(-2.0, -4.0), at + vec2(-2.0, 4.0), at + vec2(3.0, 0.0)]
+    };
+    painter.add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
 }
 
 pub(crate) struct Head<'a> {

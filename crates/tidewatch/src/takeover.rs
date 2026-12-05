@@ -676,6 +676,7 @@ pub(crate) fn window_plan(
         }],
         skipped: Vec::new(),
         main_splits: None,
+        today_open: Vec::new(),
     })
 }
 

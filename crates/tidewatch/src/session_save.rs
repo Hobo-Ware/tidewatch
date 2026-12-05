@@ -21,6 +21,7 @@ use crate::park::Park;
 use crate::repo::Workspace;
 use crate::split::Layout;
 use crate::tabs::{Tab, Tabs};
+use crate::today_folds::Fold;
 
 /// What one workspace of the window says: its tab group, its folder, whether that is the Other
 /// group, and focus mode.
@@ -31,6 +32,7 @@ pub(crate) struct WindowView<'a> {
     pub(crate) other: bool,
     pub(crate) focus: bool,
     pub(crate) splits: Option<&'a Layout>,
+    pub(crate) today: &'a [Fold],
 }
 
 impl<'a> WindowView<'a> {
@@ -41,7 +43,12 @@ impl<'a> WindowView<'a> {
             other: matches!(workspace, Workspace::Other { .. }),
             focus,
             splits: None,
+            today: &[],
         }
+    }
+
+    pub(crate) fn with_today(self, today: &'a [Fold]) -> Self {
+        Self { today, ..self }
     }
 
     pub(crate) fn with_splits(self, splits: Option<&'a Layout>) -> Self {
@@ -219,6 +226,7 @@ pub(crate) fn saved_window<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> SavedW
         tabs: saved,
         parked,
         main_splits: view.split_shape().map(Layout::to_saved),
+        today_open: view.today.iter().map(|fold| fold.name().to_owned()).collect(),
     }
 }
 
@@ -229,6 +237,7 @@ pub(crate) fn signature<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> u64 {
     view.other.hash(&mut hasher);
     view.focus.hash(&mut hasher);
     view.split_shape().hash(&mut hasher);
+    view.today.hash(&mut hasher);
     let mut active = 0;
     for (upto_active, parking, tab) in kept(tabs, view) {
         active += usize::from(upto_active);
@@ -261,7 +270,7 @@ mod tests {
     const DIR: &str = "/work/web";
 
     fn view(focus: bool) -> WindowView<'static> {
-        WindowView { group: 0, dir: Path::new(DIR), other: false, focus, splits: None }
+        WindowView { group: 0, dir: Path::new(DIR), other: false, focus, splits: None, today: &[] }
     }
 
     fn worktree(name: &str) -> Worktree {
@@ -330,6 +339,17 @@ mod tests {
     }
 
     #[test]
+    fn the_open_today_sections_are_saved_with_the_repo_and_move_the_signature() {
+        let tabs = tabs();
+        let open = [Fold::Todos, Fold::Poofed];
+        let folded = view(false);
+        let opened = view(false).with_today(&open);
+        assert_ne!(signature(&folded, &tabs), signature(&opened, &tabs));
+        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["todos", "poofed"]);
+        assert_eq!(saved_window(&folded, &tabs).today_open, Vec::<String>::new());
+    }
+
+    #[test]
     fn a_window_view_says_whether_the_folder_is_a_repo_or_the_other_group() {
         let repo =
             Workspace::Repo(crate::repo::Repo { root: PathBuf::from(DIR), label: "web".into() });
@@ -353,6 +373,7 @@ mod tests {
                 tabs: vec![SavedTab::Main],
                 parked: Vec::new(),
                 main_splits: None,
+                today_open: Vec::new(),
             }
         );
     }
@@ -523,6 +544,7 @@ mod tests {
             other: true,
             focus: false,
             splits: None,
+            today: &[],
         };
         let saved = saved_window(&other, &tabs);
         assert!(saved.other);
@@ -732,6 +754,7 @@ mod tests {
             other: false,
             focus: false,
             splits: None,
+            today: &[],
         };
         let api = saved_window(&other, &tabs);
         assert_eq!((web.tabs.len(), web.active), (2, 1));
@@ -750,6 +773,7 @@ mod tests {
             other: false,
             focus: false,
             splits: None,
+            today: &[],
         };
         let (web_before, api_before) = (signature(&view(false), &tabs), signature(&other, &tabs));
         tabs.push_in(api, "b".into(), pane(Body::Shell(2), Some(worktree("b")), None));

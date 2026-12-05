@@ -49,6 +49,9 @@ impl Tidewatch {
         if let Some(focus) = report.focus {
             self.focus = focus;
         }
+        for (repo, open) in &report.today {
+            self.today_folds.restore(repo, open);
+        }
         for MainSplit { tab, shape, dir } in report.splits {
             self.restore_main_splits(tab, &shape, &dir, ctx);
         }

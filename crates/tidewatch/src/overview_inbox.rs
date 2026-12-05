@@ -209,8 +209,14 @@ pub(crate) fn build(board: &Board, days: &[Day]) -> Inbox {
 }
 
 /// `oldest waits 2h 10m · holds up 2 agents`; a part with no fact behind it is left out.
+/// The agents held up are named only when they outnumber the rows: the head already shows that
+/// count, and one number is never drawn twice.
 pub(crate) fn summary(entries: &[Entry]) -> String {
-    let oldest = entries.iter().filter_map(|entry| entry.waited).max_by(f64::total_cmp);
+    let held = held_up(entries);
+    summary_of(entries, if held == entries.len() { 0 } else { held })
+}
+
+fn held_up(entries: &[Entry]) -> usize {
     let mut held: Vec<u64> = entries
         .iter()
         .flat_map(|entry| &entry.who)
@@ -219,11 +225,16 @@ pub(crate) fn summary(entries: &[Entry]) -> String {
         .collect();
     held.sort_unstable();
     held.dedup();
+    held.len()
+}
+
+fn summary_of(entries: &[Entry], held: usize) -> String {
+    let oldest = entries.iter().filter_map(|entry| entry.waited).max_by(f64::total_cmp);
     let mut parts = Vec::new();
     if let Some(oldest) = oldest {
         parts.push(format!("oldest waits {}", fmt_elapsed(oldest)));
     }
-    match held.len() {
+    match held {
         0 => {}
         1 => parts.push("holds up 1 agent".to_owned()),
         n => parts.push(format!("holds up {n} agents")),
@@ -428,7 +439,7 @@ mod tests {
             working(2, "b", &you_step("Plug it in")),
         ];
         let entries = build(&board(rows), &[]).now;
-        assert_eq!(summary(&entries), "oldest waits 2h 10m \u{b7} holds up 1 agent");
+        assert_eq!(summary(&entries), "oldest waits 2h 10m");
         let days = [day(vec![decide_item(0, "Approve", "closed", None)])];
         assert_eq!(summary(&build(&board(vec![]), &days).now), "");
     }
@@ -507,7 +518,23 @@ mod tests {
         assert!(inbox.now.iter().all(|entry| entry.kind == Kind::Decision));
         assert_eq!(inbox.todos.len() + inbox.finished.len(), 47);
         assert_eq!(inbox.finished.len(), 26);
-        assert_eq!(summary(&inbox.now), "oldest waits 1m \u{b7} holds up 3 agents");
+        assert_eq!(summary(&inbox.now), "oldest waits 1m");
         assert_eq!(summary(&inbox.todos), "holds up 3 agents");
+    }
+
+    #[test]
+    fn the_summary_names_the_agents_held_up_only_when_they_outnumber_the_rows() {
+        let shared = "# Goal\nx\n\n## Status\nstate: waiting\n\n## Needs you\n- Ship it?\n";
+        let cases = [
+            (vec![asking(1, "a", 600.0, shared)], "oldest waits 10m"),
+            (
+                vec![asking(1, "a", 600.0, shared), asking(2, "b", 60.0, shared)],
+                "oldest waits 10m \u{b7} holds up 2 agents",
+            ),
+        ];
+        for (rows, want) in cases {
+            let entries = build(&board(rows), &[]).now;
+            assert_eq!(summary(&entries), want);
+        }
     }
 }

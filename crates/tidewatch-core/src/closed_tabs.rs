@@ -142,6 +142,7 @@ impl Closed {
             tabs: vec![tab],
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         }
     }
 }

@@ -90,6 +90,7 @@ impl Fixture {
             tabs,
             parked: Vec::new(),
             main_splits: None,
+            today_open: Vec::new(),
         };
         Session { windows: vec![window] }.save(&self.paths).unwrap();
     }
@@ -118,6 +119,7 @@ impl Fixture {
         self.report.notice = report.notice.or_else(|| self.report.notice.take());
         self.report.focus = report.focus.or(self.report.focus);
         self.report.splits.extend(report.splits);
+        self.report.today.extend(report.today);
     }
 
     fn begin(&mut self) {
@@ -209,6 +211,7 @@ fn a_poofed_summary_tab_comes_back_as_a_summary_with_its_park_mark_and_saves_aga
             keep: false,
         }],
         main_splits: None,
+        today_open: Vec::new(),
     };
     Session { windows: vec![window] }.save(&f.paths).unwrap();
     f.begin();
@@ -218,7 +221,8 @@ fn a_poofed_summary_tab_comes_back_as_a_summary_with_its_park_mark_and_saves_aga
     let tab = &f.tabs.items()[2];
     assert!(tab.pane.agent.is_none() && tab.pane.worktree.is_none());
     assert_eq!(tab.park, Some(Park { why: crate::park::Why::Idle, since_ms: 9 }));
-    let view = WindowView { group: 0, dir: &f.repo, other: false, focus: false, splits: None };
+    let view =
+        WindowView { group: 0, dir: &f.repo, other: false, focus: false, splits: None, today: &[] };
     assert_eq!(saved_window(&view, &f.tabs).tabs[2], poofed);
 }
 
@@ -240,6 +244,7 @@ fn the_split_of_the_main_tab_is_handed_to_the_app_with_the_tab_and_the_folder() 
         tabs: vec![SavedTab::Main],
         parked: Vec::new(),
         main_splits: Some(shape.clone()),
+        today_open: Vec::new(),
     };
     Session { windows: vec![window] }.save(&f.paths).unwrap();
     f.begin();
@@ -265,6 +270,7 @@ fn parked_and_never_park_marks_come_back_on_the_tabs_they_were_saved_with() {
             SavedPark { tab: 2, why: None, since_ms: 0, keep: true },
         ],
         main_splits: None,
+        today_open: Vec::new(),
     };
     Session { windows: vec![window] }.save(&f.paths).unwrap();
     f.begin();
@@ -620,6 +626,7 @@ fn saved_window(dir: &Path, focus_mode: bool, tabs: Vec<SavedTab>) -> SavedWindo
         tabs,
         parked: Vec::new(),
         main_splits: None,
+        today_open: Vec::new(),
     }
 }
 
@@ -656,6 +663,37 @@ fn a_second_repo_comes_back_in_its_own_group_and_never_takes_the_window_from_the
     assert_eq!(f.report.leftovers.as_ref().map(Vec::len), Some(0));
     f.tabs.apply(Action::NextGroup, || unreachable!());
     assert_eq!(f.tabs.items()[f.tabs.active()].title, busy.name(), "its saved active tab");
+}
+
+#[test]
+fn each_repo_brings_back_the_today_sections_it_had_open() {
+    let mut f = Fixture::new(false);
+    let api_repo = second_repo(&f);
+    let open = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    Session {
+        windows: vec![
+            SavedWindow {
+                today_open: open(&["todos"]),
+                ..saved_window(&f.repo, false, vec![SavedTab::Main])
+            },
+            SavedWindow {
+                today_open: open(&["idle", "poofed"]),
+                ..saved_window(&api_repo, false, vec![SavedTab::Main])
+            },
+        ],
+    }
+    .save(&f.paths)
+    .unwrap();
+    let group = f.tabs.add_group(Pane::shell("api main".to_owned()));
+    f.host.enqueue(group, &api(&api_repo));
+    f.begin();
+    f.until_settled();
+    let mut today = f.report.today.clone();
+    today.sort();
+    let mut want =
+        vec![(f.repo.clone(), open(&["todos"])), (api_repo.clone(), open(&["idle", "poofed"]))];
+    want.sort();
+    assert_eq!(today, want);
 }
 
 #[test]

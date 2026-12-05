@@ -87,6 +87,7 @@ fn window(dir: &Path, tabs: Vec<SavedTab>) -> SavedWindow {
         tabs,
         parked: Vec::new(),
         main_splits: None,
+        today_open: Vec::new(),
     }
 }
 

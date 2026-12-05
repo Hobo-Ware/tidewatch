@@ -317,6 +317,19 @@ fn the_lane_line_is_percent_then_eta_and_never_empty() {
 }
 
 #[test]
+fn the_today_line_names_the_next_check_of_a_timed_wait_and_else_reads_as_the_lane_line() {
+    let mut timed = JobBoard::default();
+    timed.report(&Report { eta_s: Some(600), ..Report::named("watch the deploy") }, NOON);
+    let today = |board: &JobBoard, now| today_line(board, now, Agent::Working, &TimeZone::UTC);
+    assert_eq!(today(&timed, NOON).as_deref(), Some("next check 12:10"));
+    let late = NOON + 11 * MIN;
+    assert_eq!(today(&timed, late), lane_line(&timed, late, Agent::Working));
+    assert!(today(&timed, late).is_some_and(|line| !line.starts_with("next check")));
+    assert_eq!(today(&orders(), NOON).as_deref(), Some("21% \u{b7} 1h 51m"));
+    assert_eq!(today(&JobBoard::default(), NOON), None);
+}
+
+#[test]
 fn a_silent_background_launch_is_a_quiet_line_before_the_finished_ones() {
     let mut board = orders();
     board.report(

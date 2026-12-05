@@ -174,6 +174,7 @@ fn only_main(workspace: &Workspace) -> SavedWindow {
         tabs: vec![SavedTab::Main],
         parked: Vec::new(),
         main_splits: None,
+        today_open: Vec::new(),
     }
 }
 

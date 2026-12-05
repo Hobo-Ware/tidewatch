@@ -264,7 +264,9 @@ impl Job {
         Some(self.updated_ms.max(self.expected_end_ms().unwrap_or(0)) + QUIET_GONE_AFTER_MS)
     }
 
-    fn expected_end_ms(&self) -> Option<i64> {
+    /// When a timed job's reporter expects it to end (unix ms).
+    #[must_use]
+    pub fn expected_end_ms(&self) -> Option<i64> {
         let (at_ms, secs) = self.eta_hint?;
         Some(at_ms + i64::try_from(secs).ok()? * 1000)
     }

@@ -1,19 +1,24 @@
-//! The right rail of the Overview: Coming up by day, the folded groups of what waits on an event
-//! and what is parked, then Poofed today (the last three, the rest on Show all). Running
-//! elsewhere is drawn under them by the caller.
+//! The right rail of the Today screen: Coming up, then the folded sections (what waits on an event,
+//! what is parked, Finished today and Poofed today) under one another, each opening in place.
+//! Running elsewhere is drawn under them by the caller. When the rail stacks under the main column,
+//! the column draws Coming up (`coming_up`) and the rail starts at the folded sections.
 
-use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
+use jiff::tz::TimeZone;
 
 use crate::agenda::{self, Day, Item, Mark, Rail};
 use crate::brand;
-use crate::overview::{POOFED_CAP, PoofedRow, capped, poofed_header};
+use crate::overview::{PoofedRow, poofed_header};
+use crate::overview_agents::Finished;
+use crate::overview_agents_view;
 use crate::overview_view::{
-    Fold, HEAD_GAP, Head, Out, SECTION_GAP, SECTION_HEAD_H, SECTION_PAD, State, ghost, repo_label,
-    section_frame, section_head,
+    FOLD_HEAD_H, HEAD_GAP, Head, Out, SECTION_GAP, SECTION_HEAD_H, SECTION_PAD, State, fold_head,
+    repo_label, section_frame, section_head,
 };
 use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
-use crate::screen_kit::{Size, TagFill, body, heading, paint_tag, tag_width};
+use crate::screen_kit::{TagFill, body, heading, paint_tag, tag_width};
+use crate::today_folds::Fold;
 
 const DAY_H: f32 = 22.0;
 const DAY_GAP: f32 = 6.0;
@@ -26,12 +31,20 @@ const TEXT_X: f32 = 16.0;
 const TAG_GAP: f32 = 6.0;
 const ABOUT: &str = "about";
 
+/// What the rail lists.
+pub(crate) struct Lists<'a> {
+    /// Coming up's days, empty when the main column draws them.
+    pub(crate) dated: &'a [Day],
+    pub(crate) rail: &'a Rail,
+    pub(crate) finished: &'a [Finished],
+    pub(crate) poofed: &'a [PoofedRow],
+}
+
 pub(crate) fn show(
     ui: &mut Ui,
     width: f32,
-    rail: &Rail,
-    poofed: &[PoofedRow],
-    state: &mut State,
+    lists: &Lists<'_>,
+    (state, zone): (&mut State, &TimeZone),
     out: &mut Out,
 ) {
     let mut drawn = false;
@@ -41,28 +54,32 @@ pub(crate) fn show(
         }
         drawn = true;
     };
-    if !rail.dated.is_empty() {
+    if !lists.dated.is_empty() {
         gap(ui);
-        out.agenda = out.agenda.or(coming_up(ui, width, &rail.dated));
+        out.agenda = out.agenda.or(coming_up(ui, width, lists.dated));
     }
-    if !rail.events.is_empty() {
+    if !lists.rail.events.is_empty() {
         gap(ui);
-        out.agenda = out.agenda.or(folded(
-            ui,
-            width,
-            ("Waiting on events", Fold::Events),
-            &rail.events,
-            state,
-        ));
+        let events = ("Waiting on events", Fold::Events);
+        out.agenda = out.agenda.or(folded(ui, width, events, &lists.rail.events, state));
     }
-    if !rail.parked.is_empty() {
+    if !lists.rail.parked.is_empty() {
         gap(ui);
-        out.agenda =
-            out.agenda.or(folded(ui, width, ("Parked", Fold::Parked), &rail.parked, state));
+        let parked = ("Parked", Fold::Parked);
+        out.agenda = out.agenda.or(folded(ui, width, parked, &lists.rail.parked, state));
     }
-    if !poofed.is_empty() {
+    if !lists.finished.is_empty() {
         gap(ui);
-        out.poofed = out.poofed.or(poofed_today(ui, width, poofed, state));
+        let open = state.is_open(Fold::Finished);
+        let (jump, toggled) = overview_agents_view::finished(ui, width, lists.finished, open, zone);
+        out.jump = out.jump.or(jump);
+        if toggled {
+            state.toggle(Fold::Finished);
+        }
+    }
+    if !lists.poofed.is_empty() {
+        gap(ui);
+        out.poofed = out.poofed.or(poofed_today(ui, width, lists.poofed, state));
     }
 }
 
@@ -76,28 +93,17 @@ fn folded(
 ) -> Option<usize> {
     let open = state.is_open(fold);
     let body_h = if open { HEAD_GAP + items.len() as f32 * ITEM_H } else { 0.0 };
-    let height = SECTION_PAD * 2.0 + SECTION_HEAD_H + body_h;
+    let height = FOLD_HEAD_H + body_h;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
     section_frame(&painter, rect, false);
-    let head = Rect::from_min_size(rect.min, vec2(width, SECTION_PAD * 2.0 + SECTION_HEAD_H));
-    let resp = ui.interact(head, ui.id().with(("rail-fold", title)), Sense::click());
-    let ink = if resp.hovered() { brand::text() } else { brand::soft() };
-    let mid = head.center().y;
-    chevron(&painter, pos2(rect.left() + SECTION_PAD + 4.0, mid), open, ink);
-    painter.text(
-        pos2(rect.left() + SECTION_PAD + 18.0, mid),
-        Align2::LEFT_CENTER,
-        format!("{title} \u{b7} {}", items.len()),
-        heading(TEXT_TAG + 1.0),
-        ink,
-    );
-    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+    let title = format!("{title} \u{b7} {}", items.len());
+    if fold_head(ui, &painter, rect, (&title, ""), open) {
         state.toggle(fold);
     }
     let mut clicked = None;
     if open {
-        let mut y = head.bottom() + HEAD_GAP - SECTION_PAD;
+        let mut y = rect.top() + FOLD_HEAD_H + HEAD_GAP - SECTION_PAD;
         for item in items {
             let row = Rect::from_min_size(
                 pos2(rect.left() + SECTION_PAD - 6.0, y),
@@ -112,16 +118,8 @@ fn folded(
     clicked
 }
 
-fn chevron(painter: &Painter, at: egui::Pos2, open: bool, ink: egui::Color32) {
-    let points = if open {
-        vec![at + vec2(-4.0, -2.0), at + vec2(4.0, -2.0), at + vec2(0.0, 3.0)]
-    } else {
-        vec![at + vec2(-2.0, -4.0), at + vec2(-2.0, 4.0), at + vec2(3.0, 0.0)]
-    };
-    painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
-}
-
-fn coming_up(ui: &mut Ui, width: f32, days: &[Day]) -> Option<usize> {
+/// Coming up: the dated days, each item a row that opens its tab.
+pub(crate) fn coming_up(ui: &mut Ui, width: f32, days: &[Day]) -> Option<usize> {
     let body_h: f32 = days
         .iter()
         .enumerate()
@@ -231,29 +229,27 @@ fn item_row(ui: &mut Ui, painter: &Painter, rect: Rect, item: &Item) -> bool {
 }
 
 fn poofed_today(ui: &mut Ui, width: f32, rows: &[PoofedRow], state: &mut State) -> Option<usize> {
-    let (shown, _) = capped(rows, POOFED_CAP, state.is_open(Fold::Poofed));
-    let button = (rows.len() > POOFED_CAP).then(|| {
-        if state.is_open(Fold::Poofed) {
-            "Show fewer".to_owned()
-        } else {
-            format!("Show all {}", rows.len())
-        }
-    });
-    let more_h = if button.is_some() { 8.0 + Size::Compact.height() } else { 0.0 };
-    let height =
-        SECTION_PAD * 2.0 + SECTION_HEAD_H + HEAD_GAP + shown.len() as f32 * POOFED_ROW_H + more_h;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let open = state.is_open(Fold::Poofed);
+    let body_h = if open { HEAD_GAP + rows.len() as f32 * POOFED_ROW_H } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, FOLD_HEAD_H + body_h), Sense::hover());
     let painter = ui.painter_at(rect);
     section_frame(&painter, rect, false);
-    let count = poofed_header(rows);
-    section_head(
-        &painter,
-        rect,
-        &Head { title: "Poofed today", caption: "", count: &count, dot: None, ink: brand::text() },
+    if fold_head(ui, &painter, rect, ("Poofed today", ""), open) {
+        state.toggle(Fold::Poofed);
+    }
+    painter.text(
+        pos2(rect.right() - SECTION_PAD, rect.top() + FOLD_HEAD_H / 2.0),
+        Align2::RIGHT_CENTER,
+        poofed_header(rows),
+        FontId::proportional(TEXT_TAG + 1.0),
+        brand::muted(),
     );
-    let mut y = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
+    if !open {
+        return None;
+    }
+    let mut y = rect.top() + FOLD_HEAD_H + HEAD_GAP - SECTION_PAD;
     let mut clicked = None;
-    for (index, row) in shown.iter().enumerate() {
+    for (index, row) in rows.iter().enumerate() {
         let line = Rect::from_min_size(
             pos2(rect.left() + SECTION_PAD - 6.0, y),
             vec2(width - SECTION_PAD * 2.0 + 12.0, POOFED_ROW_H),
@@ -304,11 +300,6 @@ fn poofed_today(ui: &mut Ui, width: f32, rows: &[PoofedRow], state: &mut State) 
             clicked = Some(row.index);
         }
         y += POOFED_ROW_H;
-    }
-    if let Some(label) = button
-        && ghost(ui, pos2(rect.left() + SECTION_PAD, y + 8.0), &label)
-    {
-        state.toggle(Fold::Poofed);
     }
     clicked
 }

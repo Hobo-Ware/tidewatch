@@ -64,6 +64,7 @@ pub(crate) fn saved_window(
         tabs: vec![tab],
         parked: Vec::new(),
         main_splits: None,
+        today_open: Vec::new(),
     })
 }
 

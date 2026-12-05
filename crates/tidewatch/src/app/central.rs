@@ -203,12 +203,18 @@ impl Tidewatch {
             poofed: &poofed,
             now_secs: i64::try_from(tidewatch_core::clock::now_secs()).unwrap_or(0),
         };
+        let repo = self.workspace().dir().to_path_buf();
         let mut state = std::mem::take(&mut self.overview_state);
+        state.opened = self.today_folds.of(&repo).to_vec();
+        let opened = state.opened.clone();
         let out = overview_view::show(ui, area, &data, &mut state, &sections, |ui| {
             if let Some(card) = &card {
                 clicked = takeover_view::line(ui, card, line_open, reveal);
             }
         });
+        if state.opened != opened {
+            self.today_folds.set(&repo, state.opened.clone());
+        }
         self.overview_state = state;
         if let Some(row) = out.agenda.and_then(|index| rows.get(index)) {
             self.open_scheduled(row, ctx);
