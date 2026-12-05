@@ -8,6 +8,8 @@ use kelp_ui::graph::GraphAction;
 use kelp_ui::theme as kelp_theme;
 use tidewatch_core::sent::{Reason, because};
 
+use super::frame::FrameIntent;
+use super::terminal::TerminalGrid;
 use super::{Tidewatch, wall_ms};
 use crate::checkout::{self, Plan};
 use crate::diff_pane::{PaneAction, PaneOut};
@@ -16,11 +18,14 @@ use crate::folder_panel::{self, Shown};
 use crate::folder_view;
 use crate::last_turn::LastTurn;
 use crate::outbox::Send;
+use crate::pane_tabs::{self, PaneTab};
 use crate::panel_blocks::{Blocks, Kept};
+use crate::reader::Shown as ReaderShown;
 use crate::repo::Workspace;
 use crate::tab_view::ViewSpec;
 use crate::{
-    diff_pane, flow_glue, history_pane, job_model, layout, meeseeks_model, pane_jobs, progress_view,
+    diff_pane, flow_glue, history_pane, job_model, layout, meeseeks_model, pane_jobs,
+    progress_view, reader_glue,
 };
 
 impl Tidewatch {
@@ -142,8 +147,10 @@ impl Tidewatch {
         ui: &mut egui::Ui,
         areas: &layout::Layout,
         ctx: &egui::Context,
+        frame: &FrameIntent,
     ) {
         let active_id = self.tabs.items()[self.tabs.active()].id;
+        let pane_mode = self.pane_mode(active_id);
         let job_agent = self.job_agent(active_id);
         let stale = self.ledger_stale(active_id);
         let last_turn = self.last_turn(active_id);
@@ -250,6 +257,9 @@ impl Tidewatch {
             state: self.progress_ui.tab(active_id),
             face,
             folder,
+            pane: pane_mode.then(|| history_pane::PaneIn {
+                file_open: view.as_ref().is_some_and(|view| view.file_open()),
+            }),
         };
         let Some(view) = view else {
             let Some(Shown::Folder(scan)) = &in_folder else {
@@ -271,11 +281,33 @@ impl Tidewatch {
             agent.folder_pick = Some(root);
         }
         let now_unix = flow_glue::unix_now();
-        let pane = match (side, view.file_open()) {
-            (false, _) => diff_pane::show(ui, areas.diff, view, extras.as_ref(), now_unix),
-            (true, true) => file_view::show(ui, areas.diff, view, extras.as_ref(), &chip, now_unix),
-            (true, false) => PaneOut::default(),
+        let diff_area = match shown.body {
+            Some((PaneTab::Diff, rect)) => Some(rect),
+            _ if pane_mode => None,
+            _ => Some(areas.diff),
         };
+        let pane = match (side, view.file_open(), diff_area) {
+            (false, _, _) => diff_pane::show(ui, areas.diff, view, extras.as_ref(), now_unix),
+            (true, true, Some(area)) => {
+                file_view::show(ui, area, view, extras.as_ref(), &chip, now_unix)
+            }
+            (true, _, _) => PaneOut::default(),
+        };
+        if let Some(pick) = shown.pick {
+            let state = self.progress_ui.tab(active_id);
+            pane_tabs::remember(state, pick);
+            match pick {
+                pane_tabs::Pick::LastFile => {
+                    if !view.toggle_file_view() {
+                        self.show_toast("Open a file from Files or History first", ctx);
+                    }
+                }
+                _ => view.back_to_terminal(),
+            }
+            ctx.request_repaint();
+        }
+        let body = shown.body.filter(|(tab, _)| *tab != PaneTab::Diff);
+        let view = self.views.get_mut(&active_id).expect("the view was drawn this frame");
         if pane.back {
             view.back_to_terminal();
         }
@@ -314,7 +346,83 @@ impl Tidewatch {
         if let Some(label) = clicked_ref {
             self.double_clicked_ref(&label, ctx);
         }
+        if let Some((tab, rect)) = body {
+            self.show_pane_body(ui, tab, rect, frame);
+        }
     }
+
+    /// Whether the window draws the chat-first right pane: the side layout with its panes showing
+    /// on a tab with a view.
+    pub(super) fn pane_mode(&self, active_id: u64) -> bool {
+        self.side_layout() && self.panes_showing() && self.views.contains_key(&active_id)
+    }
+
+    /// The pane tab the window itself draws over the middle's own content this frame, if any.
+    pub(super) fn pane_chosen(&self, active_id: u64) -> Option<PaneTab> {
+        if !self.pane_mode(active_id) {
+            return None;
+        }
+        if self.views.get(&active_id).is_some_and(crate::tab_view::TabView::file_open) {
+            return Some(PaneTab::Diff);
+        }
+        self.progress_ui.pane(active_id)
+    }
+
+    fn show_pane_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab: PaneTab,
+        rect: egui::Rect,
+        frame: &FrameIntent,
+    ) {
+        let active_id = frame.active_id;
+        let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
+        match tab {
+            PaneTab::Preview => {
+                let area = rect.expand(layout::CARD_MARGIN);
+                if !self.preview.show(ui, area, active_id, keys_free) {
+                    pane_note(ui, rect, pane_tabs::empty_text(tab, false));
+                }
+            }
+            PaneTab::Terminal => {
+                if let Some(key) = self.service_logs_showing() {
+                    self.show_service_logs(ui, rect, &key, keys_free, frame.keys.modal_open);
+                } else if self.pane_draws_terminal(active_id) {
+                    let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref();
+                    let name = agent.map(|agent| agent.profile_name.clone());
+                    let grid = TerminalGrid::measure(
+                        ui,
+                        rect.shrink(layout::TERMINAL_PAD),
+                        self.terminal_font.in_use(),
+                    );
+                    self.show_terminal(ui, &grid, name.as_deref(), false, frame);
+                } else {
+                    let agent = self.tabs.agent(active_id).is_some();
+                    pane_note(ui, rect, pane_tabs::empty_text(tab, agent));
+                }
+            }
+            PaneTab::Progress | PaneTab::Files | PaneTab::Diff | PaneTab::History => {}
+        }
+    }
+
+    /// Whether the agent's raw terminal goes in the pane's Terminal tab: the middle shows the
+    /// Reader in its place.
+    pub(super) fn pane_draws_terminal(&mut self, active_id: u64) -> bool {
+        self.pane_chosen(active_id) == Some(PaneTab::Terminal)
+            && reader_glue::shown(self.tabs.active_pane_mut()) == Some(ReaderShown::Reader)
+    }
+}
+
+fn pane_note(ui: &egui::Ui, rect: egui::Rect, text: &str) {
+    let painter = ui.painter();
+    let galley = painter.layout(
+        text.to_owned(),
+        crate::screen_kit::body(13.0),
+        crate::brand::muted(),
+        (rect.width() - 48.0).max(80.0),
+    );
+    let at = egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 32.0);
+    painter.galley(at, galley, crate::brand::muted());
 }
 
 fn paint_empty_panes(ui: &egui::Ui, areas: &layout::Layout, side: bool) {

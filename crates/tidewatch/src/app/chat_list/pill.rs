@@ -1,4 +1,4 @@
-//! The Parked pill, right after the strip's `/` and before the main tab, and the list it opens.
+//! The Parked pill, at the end of the chat list section of the repo on show, and the list it opens.
 
 use egui::{
     Align2, Color32, CornerRadius, Id, Margin, Pos2, Rect, RectAlign, Sense, Stroke, StrokeKind,
@@ -90,10 +90,6 @@ pub(crate) fn width(ui: &Ui, count: usize) -> f32 {
     let galley = ui.painter().layout_no_wrap(label(count), body(LABEL_SIZE), brand::soft());
     let stack = FACE + FACE_STEP * (count.min(MOST_FACES) - 1) as f32;
     PAD_LEFT + stack + GAP + galley.size().x + CHEVRON_GAP + CHEVRON_W + PAD_RIGHT
-}
-
-pub(crate) fn widest(ui: &Ui) -> f32 {
-    width(ui, 99)
 }
 
 pub(crate) struct Output {

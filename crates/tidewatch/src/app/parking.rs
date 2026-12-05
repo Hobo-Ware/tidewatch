@@ -7,7 +7,7 @@ use std::time::Duration;
 use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::prefs::ParkAfter;
 
-use super::strip::needs_you;
+use super::chat_list::needs_you;
 use super::{Tidewatch, wall_ms};
 use crate::agent_run::AgentRun;
 use crate::pane::{AgentTab, Body, Pane};

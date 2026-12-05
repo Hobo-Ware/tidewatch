@@ -147,6 +147,7 @@ fn a_folder_tab_draws_the_picker_and_the_history_rows_of_the_picked_repo_and_the
                 state,
                 face: None,
                 folder: Some(Head { repos: head.repos, picked: head.picked, open: false }),
+                pane: None,
             };
             history_pane::show(ui, rect, &mut view, avatars, true, panel)
         });
@@ -184,7 +185,8 @@ fn a_folder_with_no_repo_draws_its_path_the_line_and_the_recent_files() {
     let mut screen = Screen::new();
     let draw = |screen: &mut Screen, events: Vec<Event>| {
         screen.run(events, |ui, rect, _, state| {
-            let panel = Panel { agent: "", progress: None, state, face: None, folder: None };
+            let panel =
+                Panel { agent: "", progress: None, state, face: None, folder: None, pane: None };
             history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
         });
     };
@@ -207,7 +209,8 @@ fn an_empty_folder_still_says_so_and_never_draws_an_empty_panel() {
     let mut screen = Screen::new();
     let draw = |screen: &mut Screen, events: Vec<Event>| {
         screen.run(events, |ui, rect, _, state| {
-            let panel = Panel { agent: "", progress: None, state, face: None, folder: None };
+            let panel =
+                Panel { agent: "", progress: None, state, face: None, folder: None, pane: None };
             history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
         });
     };

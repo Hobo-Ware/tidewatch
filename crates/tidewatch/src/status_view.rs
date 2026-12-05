@@ -3,7 +3,7 @@
 //! you or is done costs no frames.
 
 use crate::brand;
-use egui::{Color32, Id, LayerId, Order, Pos2, Rect, pos2};
+use egui::{Color32, Id, LayerId, Order, Pos2};
 use tidewatch_core::panel_view::Tone;
 use tidewatch_core::progress::State;
 use tidewatch_core::status::{AgentStatus, Reason};
@@ -97,10 +97,6 @@ pub(crate) fn is_animated(tone: Tone) -> bool {
 pub(crate) fn pulse(time: f64) -> f32 {
     let wave = 0.5 - 0.5 * (time * PULSE_HZ * std::f64::consts::TAU).cos();
     PULSE_LOW + (1.0 - PULSE_LOW) * wave as f32
-}
-
-pub(crate) fn dot_center(tab: Rect, trailing: f32) -> Pos2 {
-    pos2(tab.right() - trailing, tab.center().y)
 }
 
 /// Paints the status dot at the right end of a tab, on the layer `draw_tab` uses for its own edge

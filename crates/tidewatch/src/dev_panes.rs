@@ -13,7 +13,7 @@
 //! - `TIDEWATCH_DEV_NOTES=[<row>@]<path>:<line>[-<last>]:<text>|...`: add those notes to the draft
 //!   review once the tab's notes have loaded, so a capture shows a review across several files. A
 //!   `row@` puts the note on that graph row's commit, a range makes it a block note.
-//! - `TIDEWATCH_DEV_PANEL=progress|changes|history`: show that side of the History card.
+//! - `TIDEWATCH_DEV_PANEL=progress|changes|history|preview|terminal`: show that tab of the right pane.
 //! - `TIDEWATCH_DEV_SEARCH=<text>`: type that into the commit search once history loads, focus
 //!   the field and select the first match once it is found.
 //! - `TIDEWATCH_DEV_COMPOSER=<line>|<first>-<last>`: open the note composer on those lines of the
@@ -43,6 +43,7 @@ pub(crate) struct DevPanes {
     pub(crate) notes: Vec<DevNote>,
     pub(crate) composer: Option<(u32, u32)>,
     pub(crate) panel: Option<Panel>,
+    pub(crate) pane: Option<crate::pane_tabs::PaneTab>,
     pub(crate) search: Option<String>,
     pub(crate) search_step: bool,
 }
@@ -133,13 +134,16 @@ impl DevPanes {
     }
 
     fn with_panel(self, panel: Option<&str>, search: Option<String>) -> Self {
-        let panel = match panel {
-            Some("progress") => Some(Panel::Progress),
-            Some("changes") => Some(Panel::Changes),
-            Some("history") => Some(Panel::History),
-            _ => None,
+        use crate::pane_tabs::PaneTab;
+        let (panel, pane) = match panel {
+            Some("progress") => (Some(Panel::Progress), None),
+            Some("changes") => (Some(Panel::Changes), None),
+            Some("history") => (Some(Panel::History), None),
+            Some("preview") => (None, Some(PaneTab::Preview)),
+            Some("terminal") => (None, Some(PaneTab::Terminal)),
+            _ => (None, None),
         };
-        Self { panel, search: search.filter(|text| !text.is_empty()), ..self }
+        Self { panel, pane, search: search.filter(|text| !text.is_empty()), ..self }
     }
 
     fn with_notes(self, notes: Option<&str>) -> Self {
@@ -163,6 +167,7 @@ impl DevPanes {
             notes: Vec::new(),
             composer: None,
             panel: None,
+            pane: None,
             search: None,
             search_step: false,
         }
@@ -174,6 +179,7 @@ impl DevPanes {
         self.pick_row.is_some()
             || self.open.is_some()
             || self.panel.is_some()
+            || self.pane.is_some()
             || self.search.is_some()
             || self.search_step
     }
