@@ -2,6 +2,7 @@
 
 use egui::{Color32, Rect, Ui, pos2};
 use stdusk_egui::colors;
+use tidewatch_core::prefs::Density;
 use tidewatch_core::status::{AgentStatus, Reason};
 
 use crate::brand;
@@ -33,6 +34,8 @@ pub(crate) struct Line {
     pub(crate) reader_available: bool,
     /// The agent runs with remote control on.
     pub(crate) remote: Option<Pill>,
+    /// How much of each turn the Reader shows; offered while the Reader is on.
+    pub(crate) density: Option<Density>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +51,7 @@ pub(crate) struct Out {
     /// The profile chip was pressed: open Change this tab.
     pub(crate) change: bool,
     pub(crate) remote: Option<remote_pill::Action>,
+    pub(crate) density: Option<Density>,
 }
 
 /// A tab that waits for its first message with its agent up, or still printing its banner.
@@ -88,6 +92,7 @@ pub(crate) fn line_of<T>(
             link: session.link().map(str::to_owned),
             saved_on: agent.launched.as_ref().is_some_and(|launched| launched.remote),
         }),
+        density: None,
     })
 }
 
@@ -135,9 +140,18 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     let id = ui.id().with("status-line");
     let switch = segmented::show(ui, id, rect.right() - RIGHT_PAD, y, &labels, active);
     let mut text_right = switch.left;
+    let mut density = None;
+    if let Some(on) = line.density.filter(|_| line.reader_on) {
+        let labels = Density::ALL.map(Density::label);
+        let active = Density::ALL.iter().position(|density| *density == on).unwrap_or(1);
+        let id = ui.id().with("reader-density");
+        let shown = segmented::show(ui, id, text_right - PILL_GAP, y, &labels, active);
+        text_right = shown.left;
+        density = shown.clicked.map(|index| Density::ALL[index]);
+    }
     let mut remote = None;
     if let Some(pill) = &line.remote {
-        let shown = remote_pill::show(ui, switch.left - PILL_GAP, y, pill, popover);
+        let shown = remote_pill::show(ui, text_right - PILL_GAP, y, pill, popover);
         text_right = shown.left;
         remote = shown.action;
     }
@@ -160,7 +174,7 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
         text(&mut x, note, 13.0, brand::muted());
     }
     let change = who_chip(ui, &painter, pos2(x, y), &line.who, text_right - 8.0);
-    Out { choice: switch.clicked.map(|index| choices[index]), change, remote }
+    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, density }
 }
 
 /// Who runs the tab as a chip with a chevron: pressing it opens Change this tab. Returns whether

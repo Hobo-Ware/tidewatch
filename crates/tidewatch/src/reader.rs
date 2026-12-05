@@ -324,6 +324,12 @@ impl Reader {
         self.link = Link::Found;
     }
 
+    /// `TIDEWATCH_DEV_SEE=turns`: seeded entries take the path a transcript's do, links found included.
+    pub(crate) fn dev_add(&mut self, entries: Vec<Entry>) {
+        self.add(entries);
+        self.link = Link::Found;
+    }
+
     pub(crate) fn needs_start(&self) -> bool {
         self.link == Link::Idle && self.feed.is_none()
     }

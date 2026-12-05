@@ -280,6 +280,7 @@ pub(crate) fn draw(
         .then_some(Ready { profile: &agent.profile_name, agent_id: &agent.run.agent_id });
     let root = pane.worktree.as_ref().map(|worktree| worktree.path.as_path());
     let turn = match agent.run.status() {
+        _ if dev.working => Turn::Running,
         AgentStatus::Working | AgentStatus::NeedsYou(_) => Turn::Running,
         _ => Turn::Finished,
     };

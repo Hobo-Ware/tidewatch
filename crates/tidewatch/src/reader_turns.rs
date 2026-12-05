@@ -2,7 +2,7 @@
 //! message with one row of counted chips instead of one line per tool call. Pure, no egui: the
 //! grouping of rows, the chip counts and the words and times the view prints.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use jiff::tz::TimeZone;
@@ -10,7 +10,8 @@ use jiff::tz::TimeZone;
 use crate::job_model::clock_label;
 use crate::reader_rows::{Kind, Row, Rows, Tool, ToolKind};
 use tidewatch_core::end_block;
-use tidewatch_core::text::plural;
+use tidewatch_core::prefs::Density;
+use tidewatch_core::text::{clip, plural};
 
 /// One chip of the summary row: how many calls of a kind, and how many of them failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,9 +46,6 @@ fn noun(kind: ToolKind, count: usize) -> &'static str {
     }
 }
 
-/// Set on the key of a turn to get the key of its folded updates in the set of open lists.
-pub(crate) const NOTES_BIT: u64 = 1 << 63;
-
 /// Whether the app says the agent is at work. Only the newest turn listens, and only while no user
 /// message and no closing text of the CLI says it is over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,8 +60,52 @@ pub(crate) enum Run {
 pub(crate) struct Work {
     pub(crate) steps: usize,
     pub(crate) commands: usize,
+    pub(crate) edits: usize,
     /// Each file once, however often it was edited.
     pub(crate) files_edited: usize,
+}
+
+impl Work {
+    fn add(&mut self, more: &Self) {
+        self.steps += more.steps;
+        self.commands += more.commands;
+        self.edits += more.edits;
+        self.files_edited += more.files_edited;
+    }
+
+    /// `ran 4 commands, edited 3 files, 2 other steps`: the quiet line between two updates.
+    pub(crate) fn words(&self) -> String {
+        let others = self.steps.saturating_sub(self.commands + self.edits);
+        let mut parts = Vec::new();
+        if self.commands > 0 {
+            parts.push(format!("ran {}", plural(self.commands, "command", "commands")));
+        }
+        if self.files_edited > 0 {
+            parts.push(format!("edited {}", plural(self.files_edited, "file", "files")));
+        }
+        if others > 0 {
+            let noun =
+                if parts.is_empty() { ("step", "steps") } else { ("other step", "other steps") };
+            parts.push(plural(others, noun.0, noun.1));
+        }
+        parts.join(", ")
+    }
+}
+
+/// One line of a turn's timeline: the work between two beats, as the calls `first..first + steps`
+/// of the turn, or a beat drawn in its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Line {
+    Work { first: usize, work: Work },
+    Beat(usize),
+}
+
+/// A turn's timeline cut at its card: what the open fold shows above the card, and what comes
+/// after it (the later texts, with the work before each).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Timeline {
+    pub(crate) before: Vec<Line>,
+    pub(crate) after: Vec<Line>,
 }
 
 /// What one beat of a turn's timeline is.
@@ -129,38 +171,76 @@ impl Group {
         Some((self.ended_ms? - self.started_ms?).max(0))
     }
 
-    /// The texts the bubble shows of the newest reply, in order.
-    #[cfg(test)]
+    /// The texts of the card and what came after it, or the live line, in order.
     pub(crate) fn answers(&self) -> &[usize] {
-        self.page(0)
+        &self.texts[self.shown.clone()]
     }
 
-    fn earlier(&self) -> impl DoubleEndedIterator<Item = &Beat> {
-        self.beats.iter().filter(|beat| matches!(beat.part, Part::Earlier(_)))
+    /// The earlier reports, newest first.
+    pub(crate) fn earlier(&self) -> impl Iterator<Item = &Beat> {
+        self.beats.iter().rev().filter(|beat| matches!(beat.part, Part::Earlier(_)))
     }
 
-    /// How many pages the pager has: the earlier reports and the shown texts.
-    pub(crate) fn page_count(&self) -> usize {
-        self.earlier().count() + usize::from(!self.shown.is_empty())
+    /// The report of a finished turn.
+    pub(crate) fn card(&self) -> Option<&Beat> {
+        self.beats.iter().find(|beat| beat.part == Part::Card)
     }
 
-    /// The texts `back` pages before the newest: the shown texts, then each earlier report, newest
-    /// first; the oldest past the start.
-    pub(crate) fn page(&self, back: usize) -> &[usize] {
-        let Some(last) = self.page_count().checked_sub(1) else { return &[] };
-        match back.min(last) {
-            0 => &self.texts[self.shown.clone()],
-            back => self
-                .earlier()
-                .nth_back(back - 1)
-                .map_or(&[], |beat| std::slice::from_ref(&beat.row)),
+    /// The newest text of a turn that still runs.
+    pub(crate) fn live(&self) -> Option<&Beat> {
+        self.beats.iter().find(|beat| beat.part == Part::Live)
+    }
+
+    /// `2 updates · 17 steps`, `1 update`, `3 steps`: what the fold row says; `None` with nothing
+    /// to fold.
+    pub(crate) fn fold_label(&self) -> Option<String> {
+        let steps = (!self.calls.is_empty()).then(|| self.steps_label());
+        let parts: Vec<String> = self.notes_label().into_iter().chain(steps).collect();
+        (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+    }
+
+    /// The timeline of the turn in row order. The work of a beat that is not drawn (an earlier
+    /// report, an aside `in_place` turns down) goes into the next work line. A running turn has no
+    /// card, so all of it is above.
+    pub(crate) fn timeline(&self, in_place: impl Fn(usize) -> bool) -> Timeline {
+        let mut out = Timeline::default();
+        let card = self.beats.iter().position(|beat| beat.part == Part::Card);
+        let mut carry = (0, Work::default());
+        let mut first = 0;
+        let flush = |line: &mut Vec<Line>, carry: &mut (usize, Work)| {
+            let (at, work) = std::mem::take(carry);
+            if work.steps > 0 {
+                line.push(Line::Work { first: at, work });
+            }
+        };
+        for (at, beat) in self.beats.iter().enumerate() {
+            if carry.1.steps == 0 {
+                carry.0 = first;
+            }
+            carry.1.add(&beat.work);
+            first += beat.work.steps;
+            let drawn = match &beat.part {
+                Part::Update | Part::Later | Part::Card | Part::Live => true,
+                Part::Aside => in_place(beat.row),
+                Part::Earlier(_) => false,
+            };
+            if !drawn {
+                continue;
+            }
+            let side =
+                if card.is_some_and(|card| at > card) { &mut out.after } else { &mut out.before };
+            flush(side, &mut carry);
+            if !matches!(beat.part, Part::Card | Part::Live) {
+                side.push(Line::Beat(at));
+            }
         }
-    }
-
-    /// `2 of 3` for the reply `back` pages before the newest; `None` with one reply or none.
-    pub(crate) fn page_label(&self, back: usize) -> Option<String> {
-        let count = self.page_count();
-        (count > 1).then(|| format!("{} of {count}", count - back.min(count - 1)))
+        if carry.1.steps == 0 {
+            carry.0 = first;
+        }
+        carry.1.add(&self.trailing);
+        let side = if card.is_some() { &mut out.after } else { &mut out.before };
+        flush(side, &mut carry);
+        out
     }
 
     /// The status updates folded under the chip, in order.
@@ -172,11 +252,6 @@ impl Group {
     pub(crate) fn notes_label(&self) -> Option<String> {
         let count = self.notes().len();
         (count > 0).then(|| format!("{count} {}", if count == 1 { "update" } else { "updates" }))
-    }
-
-    /// The key of the folded updates in the set of open lists.
-    pub(crate) fn notes_key(&self) -> u64 {
-        self.key | NOTES_BIT
     }
 
     /// `18 steps`, `1 step`: what the toggle chip says.
@@ -210,9 +285,8 @@ impl Group {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 impl Group {
-    /// The folded updates, for the fold row `2 updates · 17 steps · 2m 10s`.
     pub(crate) fn update_count(&self) -> usize {
         self.updates.len()
     }
@@ -220,7 +294,65 @@ impl Group {
     pub(crate) fn step_count(&self) -> usize {
         self.calls.len()
     }
+
+    /// How many pages the old pager had: the earlier reports and the shown texts.
+    pub(crate) fn page_count(&self) -> usize {
+        self.earlier().count() + usize::from(!self.shown.is_empty())
+    }
+
+    /// The texts `back` pages before the newest: the shown texts, then each earlier report, newest
+    /// first; the oldest past the start.
+    pub(crate) fn page(&self, back: usize) -> &[usize] {
+        let Some(last) = self.page_count().checked_sub(1) else { return &[] };
+        match back.min(last) {
+            0 => self.answers(),
+            back => {
+                self.earlier().nth(back - 1).map_or(&[], |beat| std::slice::from_ref(&beat.row))
+            }
+        }
+    }
+
+    /// `2 of 3` for the reply `back` pages before the newest; `None` with one reply or none.
+    pub(crate) fn page_label(&self, back: usize) -> Option<String> {
+        let count = self.page_count();
+        (count > 1).then(|| format!("{} of {count}", count - back.min(count - 1)))
+    }
 }
+
+/// Whether a turn's fold is open: what the owner set for it, else the density's default (closed
+/// for Answers and while the turn runs).
+pub(crate) fn fold_open(folds: &HashMap<u64, bool>, density: Density, group: &Group) -> bool {
+    folds.get(&group.key).copied().unwrap_or(density != Density::Answers && group.live().is_none())
+}
+
+/// `Builder · 18:06 · 2m 10s` for a finished turn (its end time and how long it took),
+/// `Builder · working` for one that runs.
+pub(crate) fn head_label(profile: &str, group: &Group, live: bool, zone: &TimeZone) -> String {
+    if live {
+        return format!("{profile} \u{b7} working");
+    }
+    let end = group.ended_ms.or(group.started_ms).and_then(|at| clock_label(at, zone));
+    let took = group.elapsed_ms().filter(|ms| *ms >= 1000).map(duration_label);
+    [Some(profile.to_owned()), end, took].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+/// One step as the Everything timeline names it: the command itself, `edited Cargo.toml`, `read
+/// a.rs`, an MCP tool by its name.
+pub(crate) fn step_words(tool: &Tool, name: &str, argument: &str) -> String {
+    let leaf = argument.rsplit('/').next().unwrap_or(argument);
+    let words = match tool.kind {
+        ToolKind::Command => argument.to_owned(),
+        ToolKind::Edit => format!("edited {leaf}"),
+        ToolKind::Read => format!("read {leaf}"),
+        ToolKind::Search => format!("searched {argument}"),
+        ToolKind::Agent => format!("agent {argument}"),
+        ToolKind::Other => name.rsplit(':').next().unwrap_or(name).replace(['_', '-'], " "),
+    };
+    let words = words.trim();
+    if words.is_empty() { name.to_owned() } else { clip(words, STEP_CHARS) }
+}
+
+const STEP_CHARS: usize = 48;
 
 /// What the view does with a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +369,8 @@ pub(crate) enum Slot {
 pub(crate) struct Layout {
     pub(crate) slots: Vec<Slot>,
     pub(crate) groups: Vec<Group>,
+    /// The notices and questions that arrived inside a turn: their row, and the turn.
+    pub(crate) asides: HashMap<usize, usize>,
     /// The newest row is the user's message and the agent has not answered yet.
     pub(crate) awaiting: bool,
 }
@@ -331,6 +465,7 @@ pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
                 last_boundary = false;
                 if let Some(group) = open {
                     add_beat(&mut out.groups[group], index, at, &mut edited);
+                    out.asides.insert(index, group);
                 }
                 out.slots.push(Slot::Plain);
             }
@@ -404,6 +539,7 @@ fn add_call<'a>(group: &mut Group, index: usize, tool: &'a Tool, edited: &mut Ve
     group.calls.push(index);
     group.trailing.steps += 1;
     group.trailing.commands += usize::from(tool.kind == ToolKind::Command);
+    group.trailing.edits += usize::from(tool.kind == ToolKind::Edit);
     if tool.kind == ToolKind::Edit && !edited.contains(&tool.label.as_str()) {
         edited.push(&tool.label);
         group.trailing.files_edited += 1;
@@ -425,13 +561,6 @@ fn settle(groups: &mut [Group], list: &[&Row]) {
         group.current = group.calls.iter().rev().find(unfinished).or(group.calls.last()).copied();
         group.chips.sort_by_key(|chip| ToolKind::ALL.iter().position(|kind| *kind == chip.kind));
     }
-}
-
-/// The page after one step from `back` pages before the newest: older or newer, held between the
-/// newest (0) and the oldest of `count`.
-pub(crate) fn step_page(back: usize, count: usize, older: bool) -> usize {
-    let oldest = count.saturating_sub(1);
-    if older { (back + 1).min(oldest) } else { back.min(oldest).saturating_sub(1) }
 }
 
 /// Flips turn `key` in the set of turns whose list is open.
@@ -483,133 +612,6 @@ pub(crate) fn live_verb(kind: ToolKind) -> &'static str {
         ToolKind::Read => "Reading",
         ToolKind::Search => "Searching",
     }
-}
-
-/// One line of the open list: `$ git status` for a command, `edit  src/a.rs` for the rest.
-pub(crate) fn list_line(tool: &Tool, name: &str, argument: &str) -> String {
-    let verb = match tool.kind {
-        ToolKind::Command => return format!("$ {argument}"),
-        ToolKind::Edit => "edit",
-        ToolKind::Read => "read",
-        ToolKind::Search => "search",
-        ToolKind::Agent => "agent",
-        ToolKind::Other => name,
-    };
-    if argument.is_empty() { verb.to_owned() } else { format!("{verb}  {argument}") }
-}
-
-/// One call of a turn as the open list reads it: its row, the tool, and the label split into the
-/// tool's name and its argument (paths already shortened to the worktree).
-pub(crate) struct Call<'a> {
-    pub(crate) tool: &'a Tool,
-    pub(crate) name: &'a str,
-    pub(crate) argument: String,
-}
-
-/// What a section of the open list shows.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Body {
-    /// Each file once, in the order first met.
-    Files(Vec<String>),
-    /// The calls, one line each, as indices into the turn's calls.
-    Lines(Vec<usize>),
-    /// Other tools, one entry per server: its tools, each once with a count when repeated.
-    Servers(Vec<(String, Vec<String>)>),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Section {
-    pub(crate) kind: ToolKind,
-    pub(crate) head: String,
-    pub(crate) body: Body,
-}
-
-/// The open list of a turn: a section per kind of call, in the order Read, Edit, Command, Search,
-/// Agent, Other, each with a head such as `Read 3 files`.
-pub(crate) fn sections(calls: &[Call<'_>]) -> Vec<Section> {
-    let order = [
-        ToolKind::Read,
-        ToolKind::Edit,
-        ToolKind::Command,
-        ToolKind::Search,
-        ToolKind::Agent,
-        ToolKind::Other,
-    ];
-    let mut out = Vec::new();
-    for kind in order {
-        let of_kind: Vec<usize> =
-            (0..calls.len()).filter(|index| calls[*index].tool.kind == kind).collect();
-        if of_kind.is_empty() {
-            continue;
-        }
-        let (head, body) = match kind {
-            ToolKind::Read | ToolKind::Edit => {
-                let mut files: Vec<String> = Vec::new();
-                for index in &of_kind {
-                    let path = &calls[*index].argument;
-                    if !path.is_empty() && !files.contains(path) {
-                        files.push(path.clone());
-                    }
-                }
-                let verb = if kind == ToolKind::Read { "Read" } else { "Edited" };
-                (
-                    format!("{verb} {}", plural(files.len().max(1), "file", "files")),
-                    Body::Files(files),
-                )
-            }
-            ToolKind::Command => (
-                format!("Ran {}", plural(of_kind.len(), "command", "commands")),
-                Body::Lines(of_kind),
-            ),
-            ToolKind::Search => (
-                format!("Ran {}", plural(of_kind.len(), "search", "searches")),
-                Body::Lines(of_kind),
-            ),
-            ToolKind::Agent => (
-                format!("Started {}", plural(of_kind.len(), "agent", "agents")),
-                Body::Lines(of_kind),
-            ),
-            ToolKind::Other => (
-                format!("Used {}", plural(of_kind.len(), "other tool", "other tools")),
-                servers(calls, &of_kind),
-            ),
-        };
-        out.push(Section { kind, head, body });
-    }
-    out
-}
-
-fn servers(calls: &[Call<'_>], of_kind: &[usize]) -> Body {
-    let mut list: Vec<(String, Vec<(String, usize)>)> = Vec::new();
-    for index in of_kind {
-        let name = calls[*index].name;
-        let (server, tool) = name.split_once(':').unwrap_or((name, ""));
-        let at = if let Some(at) = list.iter().position(|(known, _)| known == server) {
-            at
-        } else {
-            list.push((server.to_owned(), Vec::new()));
-            list.len() - 1
-        };
-        if tool.is_empty() {
-            continue;
-        }
-        let tool = tool.replace('_', " ");
-        match list[at].1.iter_mut().find(|(known, _)| *known == tool) {
-            Some((_, count)) => *count += 1,
-            None => list[at].1.push((tool, 1)),
-        }
-    }
-    Body::Servers(
-        list.into_iter()
-            .map(|(server, tools)| {
-                let tools = tools
-                    .into_iter()
-                    .map(|(tool, count)| if count > 1 { format!("{tool} x{count}") } else { tool })
-                    .collect();
-                (server, tools)
-            })
-            .collect(),
-    )
 }
 
 #[cfg(test)]
@@ -936,18 +938,115 @@ mod tests {
         assert_eq!(span_label(at(16, 2, 5), None, &zone).as_deref(), Some("16:02"));
     }
 
+    fn timeline_turn() -> (Rows, Group) {
+        let mut entries = vec![text(Role::User, "go", 1_000)];
+        finished_call(&mut entries, "a", "Bash", false, 2_000);
+        entries.push(text(Role::Assistant, "Tests pass.", 3_000));
+        finished_call(&mut entries, "b", "Edit", false, 4_000);
+        finished_call(&mut entries, "c", "Bash", true, 5_000);
+        entries.push(text(Role::Assistant, BLOCK, 6_000));
+        finished_call(&mut entries, "d", "Read", false, 7_000);
+        entries.push(text(Role::Assistant, "Pushed.", 8_000));
+        let rows = rows_of(entries);
+        let group = layout(&rows).groups[0].clone();
+        (rows, group)
+    }
+
     #[test]
-    fn a_list_line_is_the_command_or_the_verb_and_its_target() {
-        let tool = |kind| Tool {
-            kind,
-            label: String::new(),
-            output: String::new(),
-            error: false,
-            done: true,
-        };
-        assert_eq!(list_line(&tool(ToolKind::Command), "Bash", "git status"), "$ git status");
-        assert_eq!(list_line(&tool(ToolKind::Edit), "Edit", "src/a.rs"), "edit  src/a.rs");
-        assert_eq!(list_line(&tool(ToolKind::Other), "TodoWrite", ""), "TodoWrite");
+    fn the_timeline_puts_updates_and_work_above_the_card_and_later_texts_below_it() {
+        let (_, group) = timeline_turn();
+        let timeline = group.timeline(|_| true);
+        let shape: Vec<String> = timeline
+            .before
+            .iter()
+            .chain(&timeline.after)
+            .map(|line| match line {
+                Line::Work { work, .. } => {
+                    format!("work {} {} {}", work.steps, work.commands, work.edits)
+                }
+                Line::Beat(at) => format!("beat {:?}", group.beats[*at].part),
+            })
+            .collect();
+        assert_eq!(shape, ["work 1 1 0", "beat Update", "work 2 1 1", "work 1 0 0", "beat Later"]);
+        assert_eq!(timeline.before.len(), 3);
+        let Line::Work { first, work } = &timeline.before[2] else { panic!("{timeline:?}") };
+        assert_eq!((*first, work.steps, work.commands, work.edits), (1, 2, 1, 1));
+    }
+
+    #[test]
+    fn the_fold_follows_the_density_until_the_owner_sets_it_and_stays_shut_while_live() {
+        let (_, group) = timeline_turn();
+        let mut folds = HashMap::new();
+        assert!(!fold_open(&folds, Density::Answers, &group));
+        assert!(fold_open(&folds, Density::Updates, &group));
+        assert!(fold_open(&folds, Density::Everything, &group));
+        folds.insert(group.key, false);
+        assert!(!fold_open(&folds, Density::Everything, &group));
+        let mut entries =
+            vec![text(Role::User, "go", 1_000), text(Role::Assistant, "Tests pass.", 2_000)];
+        entries.push(call("a", "Bash", "x", 3_000));
+        let rows = rows_of(entries);
+        let live = layout_while(&rows, Run::Working).groups[0].clone();
+        assert!(live.live().is_some());
+        assert!(!fold_open(&HashMap::new(), Density::Everything, &live));
+    }
+
+    #[test]
+    fn the_header_says_working_while_live_and_the_end_time_and_duration_after() {
+        let (_, group) = timeline_turn();
+        let zone = TimeZone::UTC;
+        assert_eq!(head_label("Agent", &group, true, &zone), "Agent \u{b7} working");
+        let label = head_label("Agent", &group, false, &zone);
+        assert!(label.starts_with("Agent \u{b7} ") && label.ends_with(" \u{b7} 6s"), "{label}");
+    }
+
+    #[test]
+    fn the_fold_row_counts_the_updates_and_the_steps() {
+        let (_, group) = timeline_turn();
+        assert_eq!(group.fold_label().as_deref(), Some("1 update \u{b7} 4 steps"));
+        let rows = rows_of(vec![text(Role::User, "go", 1), text(Role::Assistant, "Hi.", 2)]);
+        assert_eq!(layout(&rows).groups[0].fold_label(), None);
+    }
+
+    #[test]
+    fn a_step_is_named_by_its_command_or_its_verb_and_the_file() {
+        let cases = [
+            (
+                ToolKind::Command,
+                "Bash",
+                "git switch -c release-0.4.0",
+                "git switch -c release-0.4.0",
+            ),
+            (ToolKind::Edit, "Edit", "crates/app/Cargo.toml", "edited Cargo.toml"),
+            (ToolKind::Read, "Read", "src/a.rs", "read a.rs"),
+            (ToolKind::Search, "Grep", "fn main", "searched fn main"),
+            (ToolKind::Other, "tidewatch:update_progress", "", "update progress"),
+            (ToolKind::Other, "TodoWrite", "", "TodoWrite"),
+        ];
+        for (kind, name, argument, want) in cases {
+            assert_eq!(step_words(&tool(kind, "", false), name, argument), want, "{name}");
+        }
+        let long = "cargo test --workspace --all-targets -- --nocapture --test-threads 1";
+        assert!(
+            step_words(&tool(ToolKind::Command, "", false), "Bash", long).chars().count()
+                <= STEP_CHARS + 3
+        );
+    }
+
+    #[test]
+    fn the_work_line_counts_commands_and_edited_files_and_names_the_rest_as_steps() {
+        let work =
+            |steps, commands, edits, files_edited| Work { steps, commands, edits, files_edited };
+        let cases = [
+            (work(4, 4, 0, 0), "ran 4 commands"),
+            (work(12, 9, 3, 3), "ran 9 commands, edited 3 files"),
+            (work(1, 1, 0, 0), "ran 1 command"),
+            (work(6, 2, 2, 1), "ran 2 commands, edited 1 file, 2 other steps"),
+            (work(3, 0, 0, 0), "3 steps"),
+        ];
+        for (work, want) in cases {
+            assert_eq!(work.words(), want, "{work:?}");
+        }
     }
 
     fn texts_turn(notes: usize, running: bool) -> (Rows, Group) {
@@ -1458,23 +1557,6 @@ mod tests {
     }
 
     #[test]
-    fn a_step_pages_older_or_newer_and_stops_at_both_ends() {
-        let cases = [
-            (0, 3, true, 1),
-            (1, 3, true, 2),
-            (2, 3, true, 2),
-            (2, 3, false, 1),
-            (0, 3, false, 0),
-            (7, 3, false, 1),
-            (0, 1, true, 0),
-            (0, 0, true, 0),
-        ];
-        for (back, count, older, want) in cases {
-            assert_eq!(step_page(back, count, older), want, "{back} of {count}, older {older}");
-        }
-    }
-
-    #[test]
     fn a_question_before_the_report_call_shows_with_the_done_block_as_one_answer() {
         let mut entries = vec![
             text(Role::User, "write the migration", 1),
@@ -1568,18 +1650,6 @@ mod tests {
     }
 
     #[test]
-    fn the_folded_updates_open_on_their_own_key_apart_from_the_calls() {
-        let (_, group) = texts_turn(3, false);
-        assert_ne!(group.notes_key(), group.key);
-        assert_eq!(group.notes_key() & !NOTES_BIT, group.key);
-        let mut open = HashSet::new();
-        toggle(&mut open, group.notes_key());
-        assert!(open.contains(&group.notes_key()) && !open.contains(&group.key));
-        toggle(&mut open, group.notes_key());
-        assert_eq!(open.len(), 0);
-    }
-
-    #[test]
     fn the_open_list_flips_per_turn() {
         let mut open = HashSet::new();
         toggle(&mut open, 3);
@@ -1591,48 +1661,6 @@ mod tests {
 
     fn tool(kind: ToolKind, label: &str, error: bool) -> Tool {
         Tool { kind, label: label.to_owned(), output: String::new(), error, done: true }
-    }
-
-    #[test]
-    fn the_open_list_groups_calls_by_kind_files_once_and_other_tools_by_server() {
-        let tools = [
-            (tool(ToolKind::Command, "Bash  cargo fmt", false), "Bash", "cargo fmt"),
-            (tool(ToolKind::Read, "Read  src/a.rs", false), "Read", "src/a.rs"),
-            (tool(ToolKind::Read, "Read  src/a.rs", false), "Read", "src/a.rs"),
-            (tool(ToolKind::Read, "Read  src/b.rs", false), "Read", "src/b.rs"),
-            (tool(ToolKind::Edit, "Edit  src/a.rs", false), "Edit", "src/a.rs"),
-            (tool(ToolKind::Other, "x", false), "github:get_issue", ""),
-            (tool(ToolKind::Other, "x", false), "github:list_comments", ""),
-            (tool(ToolKind::Other, "x", false), "github:get_issue", ""),
-            (tool(ToolKind::Other, "x", false), "docs:search", ""),
-            (tool(ToolKind::Other, "x", false), "TodoWrite", ""),
-        ];
-        let calls: Vec<Call<'_>> = tools
-            .iter()
-            .map(|(tool, name, argument)| Call { tool, name, argument: (*argument).to_owned() })
-            .collect();
-        let got: Vec<(String, Body)> =
-            sections(&calls).into_iter().map(|section| (section.head, section.body)).collect();
-        let want = vec![
-            (
-                "Read 2 files".to_owned(),
-                Body::Files(vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()]),
-            ),
-            ("Edited 1 file".to_owned(), Body::Files(vec!["src/a.rs".to_owned()])),
-            ("Ran 1 command".to_owned(), Body::Lines(vec![0])),
-            (
-                "Used 5 other tools".to_owned(),
-                Body::Servers(vec![
-                    (
-                        "github".to_owned(),
-                        vec!["get issue x2".to_owned(), "list comments".to_owned()],
-                    ),
-                    ("docs".to_owned(), vec!["search".to_owned()]),
-                    ("TodoWrite".to_owned(), vec![]),
-                ]),
-            ),
-        ];
-        assert_eq!(got, want);
     }
 
     #[test]
