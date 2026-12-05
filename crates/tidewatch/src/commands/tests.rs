@@ -307,8 +307,22 @@ fn the_file_view_chords() {
 }
 
 #[test]
+fn cmd_k_is_a_second_chord_for_the_palette() {
+    let quick = TABLE.iter().find(|entry| entry.id == super::QUICK_PALETTE).unwrap();
+    assert_eq!(quick.command, Command::Palette);
+    assert_eq!(quick.chord(Platform::Mac).unwrap().label(), "Cmd+K");
+    assert_eq!(quick.chord(Platform::Linux).unwrap().label(), "Alt+K");
+    assert_eq!(Command::Palette.id(), "palette", "the palette keeps its own id");
+    for platform in PLATFORMS {
+        let chord = quick.chord(platform).unwrap();
+        let got = pressed_with(platform, press(platform, chord), |_| true);
+        assert_eq!(got, [Command::Palette], "{platform:?}");
+    }
+}
+
+#[test]
 fn every_command_knows_its_id() {
-    for entry in &TABLE {
+    for entry in TABLE.iter().filter(|entry| entry.id != super::QUICK_PALETTE) {
         assert_eq!(entry.command.id(), entry.id);
     }
 }
@@ -347,16 +361,23 @@ mod gate {
     ];
 
     fn allowed(gate: Gate) -> Vec<Command> {
-        TABLE.iter().map(|entry| entry.command).filter(|command| gate.allows(*command)).collect()
+        let mut allowed: Vec<Command> = TABLE
+            .iter()
+            .map(|entry| entry.command)
+            .filter(|command| gate.allows(*command))
+            .collect();
+        allowed.dedup();
+        allowed
     }
 
     #[test]
     fn an_open_workspace_takes_every_global_chord_but_the_file_view_keys() {
-        let all: Vec<_> = TABLE
+        let mut all: Vec<_> = TABLE
             .iter()
             .map(|e| e.command)
             .filter(|c| c.global() && !c.in_file_view_only())
             .collect();
+        all.dedup();
         assert_eq!(allowed(NONE), all);
         assert!(allowed(NONE).contains(&Command::FileView));
     }

@@ -17,6 +17,7 @@ impl Tidewatch {
                 view.back_to_terminal();
             }
             self.overview = false;
+            self.progress_ui.tab(active_id).pane = Some(crate::pane_tabs::PaneTab::Preview);
             self.preview.open(active_id, source, ctx);
         }
         if self.preview.dev_hide_due(active_id, now) {

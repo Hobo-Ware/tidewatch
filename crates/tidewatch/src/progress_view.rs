@@ -108,6 +108,7 @@ pub(crate) fn folder_side_shown(chosen: Option<Side>, has_ledger: bool, first: S
 pub(crate) struct TabState {
     pub(crate) chosen: Option<Side>,
     pub(crate) shown: Option<Side>,
+    pub(crate) pane: Option<crate::pane_tabs::PaneTab>,
     seen: Option<u64>,
     seen_links: Option<u64>,
     all_entries: [bool; 3],
@@ -191,6 +192,10 @@ impl Memory {
 
     pub(crate) fn shown(&self, id: u64) -> Option<Side> {
         self.tabs.get(&id).and_then(|state| state.shown)
+    }
+
+    pub(crate) fn pane(&self, id: u64) -> Option<crate::pane_tabs::PaneTab> {
+        self.tabs.get(&id).and_then(|state| state.pane)
     }
 
     pub(crate) fn forget_except(&mut self, open: impl Fn(u64) -> bool) {

@@ -49,6 +49,7 @@ On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or A
 | Keyboard shortcuts | `Cmd+/` | `Ctrl+Shift+/` |
 | Open repo | `Cmd+O` | `Ctrl+Shift+O` |
 | Command palette | `Cmd+Shift+P` | `Ctrl+Shift+P` |
+| Command palette, short key | `Cmd+K` | `Alt+K` |
 | Move sessions to Tidewatch | palette only | palette only |
 | Amphetamine | palette only | palette only |
 | Toggle away | palette only | palette only |

@@ -4,8 +4,7 @@
 //! on events, Parked, Finished today and Poofed today folded, then Running elsewhere). When the
 //! rail stacks under the column, Coming up moves up under Moving, so the screen reads in the order
 //! of the plan. A count is drawn once: in its section's head. A click on a row jumps to its
-//! tab. Also the icon button in the tab strip that opens it, with a badge counting the tabs that
-//! need you.
+//! tab. Also the face and the count of the Today row in the chat list.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Painter, Pos2, Rect, ScrollArea, Sense,
@@ -15,7 +14,6 @@ use jiff::tz::TimeZone;
 use stdusk_egui::colors;
 
 use crate::agenda::{self, Day};
-use crate::app::strip::{ICON_BOX, ICON_GLYPH};
 use crate::brand;
 use crate::commands::Command;
 use crate::mascot::{self, Pose};
@@ -36,7 +34,6 @@ use crate::todo_answers::{Answers, TodoClick};
 use tidewatch_core::civil_date::Date;
 use tidewatch_core::panel_view::Tone;
 
-const BUTTON_H: f32 = ICON_BOX;
 const SIDE: f32 = crate::layout::EDGE;
 const COLUMN_GAP: f32 = 16.0;
 const STACK_BELOW: f32 = 1000.0;
@@ -53,6 +50,7 @@ const CHIP_ROWS_MAX: usize = 3;
 const MASCOT_H: f32 = 120.0;
 const BADGE_H: f32 = 16.0;
 const GRID_ICON: &str = "\u{E464}";
+const FACE_GLYPH: f32 = 16.0;
 const TITLE: &str = "Today";
 
 /// The right rail's width: 340 from a 1400 point window up, 290 below that.
@@ -60,46 +58,19 @@ fn rail_width(total: f32) -> f32 {
     if total >= 1300.0 { 340.0 } else { 290.0 }
 }
 
-pub(crate) const BUTTON_W: f32 = ICON_BOX;
-
-/// The tab strip's Overview button. `needs` is how many tabs wait on you in each repo; none draws no
-/// badge.
-pub(crate) fn button(ui: &mut egui::Ui, active: bool, needs: &[(String, usize)]) -> egui::Response {
-    let total: usize = needs.iter().map(|(_, count)| count).sum();
-    let (rect, resp) = ui.allocate_exact_size(vec2(BUTTON_W, BUTTON_H), Sense::click());
-    let hovered = resp.hovered();
-    if active {
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0, brand::teal()),
-            StrokeKind::Inside,
-        );
-    } else if hovered {
-        ui.painter().rect_filled(rect, 8.0, colors::hover());
-    }
-    let ink = if active {
-        brand::teal()
-    } else if hovered {
-        colors::fg()
-    } else {
-        colors::dim()
-    };
-    ui.painter().text(
-        rect.center(),
+/// The Today row's face in the chat list: the grid glyph on a teal plate.
+pub(crate) fn paint_today_face(painter: &Painter, face: Rect) {
+    painter.circle_filled(face.center(), face.width() / 2.0, brand::teal());
+    painter.text(
+        face.center(),
         Align2::CENTER_CENTER,
         GRID_ICON,
-        FontId::proportional(ICON_GLYPH),
-        ink,
+        FontId::proportional(FACE_GLYPH),
+        brand::sidebar(),
     );
-    if total > 0 {
-        paint_badge(ui, rect, total);
-    }
-    resp.on_hover_text(button_tip(&Command::Overview.keys(), needs))
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn button_tip(keys: &str, needs: &[(String, usize)]) -> String {
+pub(crate) fn button_tip(keys: &str, needs: &[(String, usize)]) -> String {
     let waiting: Vec<&(String, usize)> = needs.iter().filter(|(_, count)| *count > 0).collect();
     let total: usize = waiting.iter().map(|(_, count)| count).sum();
     let who = match total {
@@ -117,17 +88,16 @@ fn button_tip(keys: &str, needs: &[(String, usize)]) -> String {
     }
 }
 
-fn paint_badge(ui: &egui::Ui, button: Rect, count: usize) {
+/// The amber count of the tabs that need you, centered on `center`.
+pub(crate) fn paint_count(painter: &Painter, center: Pos2, count: usize) {
     let text = if count > 9 { "9+".to_owned() } else { count.to_string() };
     let font = FontId::monospace(TEXT_TAG);
-    let galley = ui.painter().layout_no_wrap(text, font, colors::bg());
+    let galley = painter.layout_no_wrap(text, font, colors::bg());
     let width = (galley.size().x + 8.0).max(BADGE_H);
-    let badge =
-        Rect::from_min_size(pos2(button.right() - width, button.top() + 1.0), vec2(width, BADGE_H));
+    let badge = Rect::from_center_size(center, vec2(width, BADGE_H));
     let fill = status_view::color(Tone::Needs).unwrap_or(Color32::YELLOW);
-    ui.painter().rect_filled(badge.expand(2.0), BADGE_H, colors::titlebar());
-    ui.painter().rect_filled(badge, BADGE_H, fill);
-    ui.painter().galley(badge.center() - galley.size() / 2.0, galley, colors::bg());
+    painter.rect_filled(badge, BADGE_H, fill);
+    painter.galley(badge.center() - galley.size() / 2.0, galley, colors::bg());
 }
 
 /// What the screen keeps: the repo chip for the session only, and the open sections, which the

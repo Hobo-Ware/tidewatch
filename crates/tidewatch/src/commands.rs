@@ -358,7 +358,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 43] = [
+pub(crate) const TABLE: [Entry; 44] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -567,6 +567,13 @@ pub(crate) const TABLE: [Entry; 43] = [
         (cmd(Key::P).shift(), ctrl(Key::P).shift()),
     ),
     entry(
+        QUICK_PALETTE,
+        "Command palette, short key",
+        Group::App,
+        Command::Palette,
+        (cmd(Key::K), alt(Key::K)),
+    ),
+    entry(
         "confirm",
         "Confirm the dialog",
         Group::Dialogs,
@@ -577,6 +584,17 @@ pub(crate) const TABLE: [Entry; 43] = [
     unbound("amphetamine", "Amphetamine", Group::App, Command::Amphetamine),
     unbound("away", "Toggle away", Group::App, Command::Away),
 ];
+
+const QUICK_PALETTE: &str = "palette-short";
+
+/// The palette's short chord, `Cmd+K` on macOS, for hints that name one key.
+pub(crate) fn palette_keys() -> String {
+    TABLE
+        .iter()
+        .find(|entry| entry.id == QUICK_PALETTE)
+        .and_then(|entry| entry.chord(Platform::CURRENT))
+        .map_or_else(String::new, Chord::label)
+}
 
 fn entry_of(command: Command) -> Option<&'static Entry> {
     TABLE.iter().find(|entry| entry.command == command)

@@ -1,6 +1,7 @@
-//! The sections of the Today screen that fold, and which of them are open for each repo. The open
-//! ones of a repo are saved with it in `session.toml` (`SavedWindow::today_open`), so a restart
-//! finds them as they were; every section starts folded.
+//! The sections that fold, per repo: those of the Today screen, which start folded and are kept
+//! by name while open, and the repo's section of the chat list, which starts open and is kept by
+//! name while folded. A repo's names are saved with it in `session.toml`
+//! (`SavedWindow::today_open`), so a restart finds them as they were.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,10 +18,12 @@ pub(crate) enum Fold {
     Parked,
     Todos,
     FinishedTodos,
+    /// The repo's section of the chat list, kept while folded.
+    ChatsFolded,
 }
 
 impl Fold {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Working,
         Self::Idle,
         Self::Poofed,
@@ -29,6 +32,7 @@ impl Fold {
         Self::Parked,
         Self::Todos,
         Self::FinishedTodos,
+        Self::ChatsFolded,
     ];
 
     /// The name the session file keeps.
@@ -42,6 +46,7 @@ impl Fold {
             Self::Parked => "parked",
             Self::Todos => "todos",
             Self::FinishedTodos => "finished_todos",
+            Self::ChatsFolded => "chats_folded",
         }
     }
 
@@ -63,6 +68,20 @@ impl Folds {
 
     pub(crate) fn set(&mut self, repo: &Path, open: Vec<Fold>) {
         self.open.insert(repo.to_path_buf(), open);
+    }
+
+    pub(crate) fn has(&self, repo: &Path, fold: Fold) -> bool {
+        self.of(repo).contains(&fold)
+    }
+
+    pub(crate) fn flip(&mut self, repo: &Path, fold: Fold) {
+        let mut open = self.of(repo).to_vec();
+        if open.contains(&fold) {
+            open.retain(|kept| *kept != fold);
+        } else {
+            open.push(fold);
+        }
+        self.set(repo, open);
     }
 
     /// What a restored repo saved, unless the owner already folded something there since the
@@ -99,6 +118,22 @@ mod tests {
         assert_eq!(folds.of(api), []);
         folds.set(web, Vec::new());
         assert_eq!(folds.of(web), []);
+    }
+
+    #[test]
+    fn a_flip_folds_one_repos_chat_section_and_keeps_its_today_sections() {
+        let (web, api) = (Path::new("/work/web"), Path::new("/work/api"));
+        let mut folds = Folds::default();
+        folds.set(web, vec![Fold::Todos]);
+        folds.flip(web, Fold::ChatsFolded);
+        assert!(folds.has(web, Fold::ChatsFolded));
+        assert!(!folds.has(api, Fold::ChatsFolded));
+        assert_eq!(folds.of(web), [Fold::Todos, Fold::ChatsFolded]);
+        folds.flip(web, Fold::ChatsFolded);
+        assert_eq!(folds.of(web), [Fold::Todos]);
+        let mut restored = Folds::default();
+        restored.restore(api, &["chats_folded".to_owned()]);
+        assert!(restored.has(api, Fold::ChatsFolded));
     }
 
     #[test]

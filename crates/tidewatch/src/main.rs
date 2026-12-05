@@ -175,6 +175,7 @@ mod palette;
 mod palette_view;
 mod pane;
 mod pane_jobs;
+mod pane_tabs;
 mod panel_blocks;
 mod panel_fake;
 mod panel_host;

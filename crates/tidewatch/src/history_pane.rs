@@ -27,10 +27,12 @@ use crate::agent_avatar;
 use crate::brand;
 use crate::commit_files::{self, Spot};
 use crate::folder_view;
+use crate::pane_tabs::{self, PaneTab};
 use crate::progress_view::{self, Side, TabState};
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::mono;
 use crate::screen_kit::{TagFill, paint_tag, tag_width};
+use crate::screen_kit::{body, heading};
 use crate::search_bar;
 use crate::selectable;
 use crate::tab_view::TabView;
@@ -61,6 +63,13 @@ pub(crate) struct Panel<'a> {
     pub(crate) state: &'a mut TabState,
     pub(crate) face: Option<Face<'a>>,
     pub(crate) folder: Option<folder_view::Head<'a>>,
+    /// The chat-first window's right pane: the header is the row of pane tabs.
+    pub(crate) pane: Option<PaneIn>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PaneIn {
+    pub(crate) file_open: bool,
 }
 
 #[derive(Default)]
@@ -68,6 +77,9 @@ pub(crate) struct Out {
     pub(crate) graph: Option<GraphAction>,
     pub(crate) progress: Option<progress_view::Action>,
     pub(crate) repo: Option<PathBuf>,
+    pub(crate) pick: Option<pane_tabs::Pick>,
+    /// A pane tab the window draws itself (Preview, Diff, Terminal) and the room under the tabs.
+    pub(crate) body: Option<(PaneTab, Rect)>,
 }
 
 /// The pane is a card in both layouts. `side` is the layout where a click on a commit opens its
@@ -82,7 +94,7 @@ pub(crate) fn show(
     side: bool,
     panel: Panel<'_>,
 ) -> Out {
-    let Panel { agent, progress, state, face, folder } = panel;
+    let Panel { agent, progress, state, face, folder, pane } = panel;
     paint_card(ui, rect);
     let header = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + layout::CHROME_H));
     let first = progress.as_ref().map_or(Side::Progress, |input| input.first);
@@ -91,29 +103,48 @@ pub(crate) fn show(
     let attention = progress.as_ref().and_then(progress_view::Input::attention);
     let alerts = progress.as_ref().and_then(|input| input.link_alerts);
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
-    let loaded = view.loaded.as_ref();
-    let info = Header {
-        title: branch_title(loaded.and_then(|l| l.branch.as_deref())),
-        badge: view.changes().len(),
-        base: loaded.and_then(|l| l.base.as_ref()),
-        picker: folder.as_ref(),
-        sides: progress_view::sides(progress.is_some()),
-    };
-    let chosen = show_card_header(ui, header, &info, (shown, dot), face.as_ref());
-    if let Some(chose) = chosen.side {
-        state.chosen = Some(chose);
+    let mut pick = None;
+    let mut repo = None;
+    if let Some(PaneIn { file_open }) = pane {
+        let facts = pane_tabs::Facts { file_open, chosen: state.pane, side: shown };
+        let tab = pane_tabs::shown(facts);
+        let row = TabRow {
+            tabs: pane_tabs::tabs(progress.is_some()),
+            shown: tab,
+            files: view.changes().len(),
+            dot,
+        };
+        pick = pane_tab_row(ui, header, &row).map(pane_tabs::pick);
+        if tab.side().is_none() {
+            state.shown = None;
+            let below = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
+            return Out { pick, body: Some((tab, below)), ..Out::default() };
+        }
+    } else {
+        let loaded = view.loaded.as_ref();
+        let info = Header {
+            title: branch_title(loaded.and_then(|l| l.branch.as_deref())),
+            badge: view.changes().len(),
+            base: loaded.and_then(|l| l.base.as_ref()),
+            picker: folder.as_ref(),
+            sides: progress_view::sides(progress.is_some()),
+        };
+        let chosen = show_card_header(ui, header, &info, (shown, dot), face.as_ref());
+        if let Some(chose) = chosen.side {
+            state.chosen = Some(chose);
+        }
+        repo = chosen.repo;
     }
-    let repo = chosen.repo;
     let below = Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max);
     match (shown, progress.as_ref()) {
         (Side::Progress, Some(input)) => {
             let panel = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
             let progress = progress_view::show(ui, panel, input, state);
-            return Out { graph: None, progress, repo };
+            return Out { progress, repo, pick, ..Out::default() };
         }
         (Side::Changes, _) => {
             changes_view::show(ui, below, view, side);
-            return Out { repo, ..Out::default() };
+            return Out { repo, pick, ..Out::default() };
         }
         _ => {}
     }
@@ -130,7 +161,70 @@ pub(crate) fn show(
             commit_files::show(ui, view, spot, &waiting);
         }
     });
-    Out { graph: action, progress: None, repo }
+    Out { graph: action, repo, pick, ..Out::default() }
+}
+
+/// The right pane's tabs: which there are, which shows, the Files count and the Progress dot.
+struct TabRow {
+    tabs: &'static [PaneTab],
+    shown: PaneTab,
+    files: usize,
+    dot: bool,
+}
+
+const TAB_PAD_X: f32 = 10.0;
+const TAB_GAP: f32 = 2.0;
+const TAB_H: f32 = 28.0;
+const TAB_FONT: f32 = 13.5;
+const TAB_COUNT_GAP: f32 = 6.0;
+
+/// Draws the row of pane tabs at the left of `header`; the tab clicked that is not the one shown.
+fn pane_tab_row(ui: &mut Ui, header: Rect, row: &TabRow) -> Option<PaneTab> {
+    let painter = ui.painter().clone();
+    painter.hline(header.x_range(), header.bottom(), Stroke::new(1.0, brand::card_line()));
+    let mut x = header.left() + CARD_PAD - TAB_PAD_X;
+    let mut clicked = None;
+    for &tab in row.tabs {
+        let on = tab == row.shown;
+        let font = if on { heading(TAB_FONT) } else { body(TAB_FONT) };
+        let label = painter.layout_no_wrap(tab.label().to_owned(), font, brand::text());
+        let count = (tab == PaneTab::Files && row.files > 0).then(|| {
+            painter.layout_no_wrap(row.files.to_string(), body(TEXT_SECONDARY), brand::teal_text())
+        });
+        let count_w = count.as_ref().map_or(0.0, |count| TAB_COUNT_GAP + count.size().x);
+        let width = label.size().x + count_w + 2.0 * TAB_PAD_X;
+        let rect =
+            Rect::from_min_size(pos2(x, header.center().y - TAB_H / 2.0), vec2(width, TAB_H));
+        if rect.right() > header.right() - CARD_PAD / 2.0 {
+            break;
+        }
+        let response = ui.interact(rect, ui.id().with(("pane-tab", tab)), Sense::click());
+        if on {
+            painter.rect_filled(rect, 6.0, brand::segment_on());
+        } else if response.hovered() {
+            painter.rect_filled(rect, 6.0, brand::item());
+        }
+        let ink = if on || response.hovered() { brand::text() } else { brand::soft() };
+        let text_y = rect.center().y - label.size().y / 2.0;
+        let label_w = label.size().x;
+        painter.galley(pos2(rect.left() + TAB_PAD_X, text_y), label, ink);
+        if let Some(count) = count {
+            let at = pos2(
+                rect.left() + TAB_PAD_X + label_w + TAB_COUNT_GAP,
+                rect.center().y - count.size().y / 2.0,
+            );
+            painter.galley(at, count, brand::teal_text());
+        }
+        if tab == PaneTab::Progress && row.dot {
+            painter.circle_filled(rect.right_top() + vec2(-4.0, 6.0), DOT_R, brand::needs());
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() && !on {
+            clicked = Some(tab);
+        }
+        x = rect.right() + TAB_GAP;
+    }
+    clicked
 }
 
 /// The panel of a folder tab that holds no git repo: the same card and header, with the folder's
@@ -493,6 +587,8 @@ mod tests {
         shapes: Vec<egui::epaint::ClippedShape>,
         texts: Vec<(String, egui::Rect)>,
         out: Out,
+        pane: Option<PaneIn>,
+        picks: Vec<pane_tabs::Pick>,
     }
 
     impl Card {
@@ -511,6 +607,8 @@ mod tests {
                 shapes: Vec::new(),
                 texts: Vec::new(),
                 out: Out::default(),
+                pane: None,
+                picks: Vec::new(),
             };
             card.frame(Vec::new());
             card.frame(Vec::new());
@@ -519,7 +617,7 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 600.0))),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 600.0))),
                 events,
                 focused: true,
                 ..RawInput::default()
@@ -528,6 +626,8 @@ mod tests {
                 (&mut self.view, &mut self.avatars, &self.ledger, &mut self.state);
             let (with_ledger, stale) = (self.with_ledger, self.stale);
             let face = self.face.clone();
+            let pane = self.pane;
+            let width = if pane.is_some() { 600.0 } else { 420.0 };
             let last_turn = self.last_turn.clone();
             let no_live = std::collections::HashSet::new();
             let mut out = Out::default();
@@ -556,11 +656,16 @@ mod tests {
                     marks: &[],
                     checks: &[],
                 });
-                let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 600.0));
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 600.0));
                 let face = face.as_ref().map(|avatar| Face { tab: 1, avatar });
-                let panel = Panel { agent: "", progress, state: &mut *state, face, folder: None };
+                let panel =
+                    Panel { agent: "", progress, state: &mut *state, face, folder: None, pane };
                 out = show(ui, rect, view, avatars, true, panel);
             });
+            if let Some(pick) = out.pick {
+                pane_tabs::remember(&mut self.state, pick);
+                self.picks.push(pick);
+            }
             self.out = out;
             self.shapes.clone_from(&output.shapes);
             self.texts.clear();
@@ -585,6 +690,56 @@ mod tests {
             self.frame(vec![button(false)]);
             self.frame(Vec::new());
         }
+    }
+
+    fn pane_card(file_open: bool) -> Card {
+        let mut card = Card::new(true);
+        card.pane = Some(PaneIn { file_open });
+        card.frame(Vec::new());
+        card.frame(Vec::new());
+        card
+    }
+
+    #[test]
+    fn the_right_pane_header_is_the_six_tabs_in_the_board_order() {
+        let card = pane_card(false);
+        let labels = ["Preview", "Progress", "Files", "Diff", "History", "Terminal"];
+        let xs: Vec<f32> = labels
+            .iter()
+            .map(|label| card.at(label).unwrap_or_else(|| panic!("{label}: {:?}", card.texts)).x)
+            .collect();
+        assert!(xs.windows(2).all(|pair| pair[0] < pair[1]), "{xs:?}");
+        assert_eq!(card.state.shown, Some(Side::Progress), "a tab with a ledger opens on Progress");
+        assert!(card.at("Write it").is_some());
+    }
+
+    #[test]
+    fn preview_and_terminal_hand_their_room_to_the_window_and_leave_no_card_side_shown() {
+        let mut card = pane_card(false);
+        for (label, tab) in [("Preview", PaneTab::Preview), ("Terminal", PaneTab::Terminal)] {
+            let at = card.at(label).unwrap();
+            card.click(at);
+            assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::Choose(tab)));
+            assert_eq!(card.out.body.map(|(shown, _)| shown), Some(tab), "{label}");
+            assert_eq!(card.state.shown, None, "Cmd+F stays off while {label} shows");
+            assert!(card.at("Write it").is_none());
+        }
+        let history = card.at("History").unwrap();
+        card.click(history);
+        assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::Side(Side::History)));
+        assert_eq!(card.out.body, None);
+        assert_eq!(card.state.shown, Some(Side::History), "Cmd+F finds commits again");
+        assert!(card.at("This branch").is_some());
+    }
+
+    #[test]
+    fn an_open_file_shows_diff_and_a_click_on_diff_asks_for_the_last_file() {
+        let card = pane_card(true);
+        assert_eq!(card.out.body.map(|(shown, _)| shown), Some(PaneTab::Diff));
+        let mut card = pane_card(false);
+        let diff = card.at("Diff").unwrap();
+        card.click(diff);
+        assert_eq!(card.picks.last(), Some(&pane_tabs::Pick::LastFile));
     }
 
     #[test]

@@ -286,26 +286,28 @@ impl Tidewatch {
         if !panels {
             areas.terminal = layout::terminal_only(area);
         }
-        if self.file_view_showing(active_id) {
-            self.show_panes(ui, &areas, ctx);
+        let pane_mode = self.pane_mode(active_id);
+        if self.file_view_showing(active_id) && !pane_mode {
+            self.show_panes(ui, &areas, ctx, frame);
             self.show_toast_pill(ui);
             return;
         }
-        if self.preview_showing(active_id) && !self.active_is_draft() {
+        if self.preview_showing(active_id) && !self.active_is_draft() && !pane_mode {
             self.show_preview(ui, areas.terminal, active_id, frame);
             if panels {
-                self.show_panes(ui, &areas, ctx);
+                self.show_panes(ui, &areas, ctx, frame);
             }
             self.show_toast_pill(ui);
             return;
         }
         if !self.active_is_draft()
+            && !pane_mode
             && let Some(name) = self.service_logs_showing()
         {
             let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
             self.show_service_logs(ui, areas.terminal, &name, keys_free, frame.keys.modal_open);
             if panels {
-                self.show_panes(ui, &areas, ctx);
+                self.show_panes(ui, &areas, ctx, frame);
             }
             self.show_toast_pill(ui);
             return;
@@ -313,7 +315,7 @@ impl Tidewatch {
         if !self.active_is_draft() && self.show_subagent_chat(ui, areas.terminal, active_id, frame)
         {
             if panels {
-                self.show_panes(ui, &areas, ctx);
+                self.show_panes(ui, &areas, ctx, frame);
             }
             self.show_toast_pill(ui);
             return;
@@ -321,7 +323,7 @@ impl Tidewatch {
         if self.active_is_draft() {
             self.show_draft(ui, areas.terminal, ctx, frame);
             if panels {
-                self.show_panes(ui, &areas, ctx);
+                self.show_panes(ui, &areas, ctx, frame);
             }
             self.show_toast_pill(ui);
             return;
@@ -344,7 +346,10 @@ impl Tidewatch {
             if agent_name.is_some() { layout::agent_grid(areas.terminal) } else { areas.terminal };
         let grid = TerminalGrid::measure(ui, grid_area, self.terminal_font.in_use());
         let shown = reader_glue::shown(self.tabs.active_pane_mut());
-        self.show_terminal(ui, &grid, agent_name.as_deref(), shown == Some(Shown::Reader), frame);
+        if !self.pane_draws_terminal(active_id) {
+            let reader_on = shown == Some(Shown::Reader);
+            self.show_terminal(ui, &grid, agent_name.as_deref(), reader_on, frame);
+        }
         self.show_reader(ui, areas.terminal, shown, ctx, now, active_id, !frame.keys.modal_open);
 
         if let (Some(view), Some(band)) = (&card, band)
@@ -353,7 +358,7 @@ impl Tidewatch {
             self.flow.ask_to_open(active_id);
         }
         if panels {
-            self.show_panes(ui, &areas, ctx);
+            self.show_panes(ui, &areas, ctx, frame);
         }
         self.show_toast_pill(ui);
     }
