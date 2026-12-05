@@ -141,6 +141,8 @@ pub(crate) struct Row {
     pub(crate) text: String,
     /// The pictures the user pasted into a `User` row, in order.
     pub(crate) pictures: Vec<Picture>,
+    /// An `Assistant` row the CLI marked as the text that closed the turn (`Entry::end_turn`).
+    pub(crate) end_turn: bool,
 }
 
 #[derive(Debug, Default)]
@@ -185,7 +187,12 @@ impl Rows {
                 }
             }
             Role::Assistant => {
-                self.add(Kind::Assistant, entry.text);
+                let seq = self.add(Kind::Assistant, entry.text);
+                if entry.end_turn
+                    && let Some(row) = self.row_mut(seq)
+                {
+                    row.end_turn = true;
+                }
             }
             Role::System => {
                 self.add(Kind::Notice, entry.text);
@@ -439,7 +446,7 @@ impl Rows {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.revision += 1;
-        self.list.push_back(Row { seq, kind, text, pictures: Vec::new() });
+        self.list.push_back(Row { seq, kind, text, pictures: Vec::new(), end_turn: false });
         self.stamps.push_back(self.stamp);
         seq
     }
@@ -555,7 +562,7 @@ mod tests {
     use tidewatch_core::transcript::ToolCall;
 
     fn text(role: Role, body: &str) -> Entry {
-        Entry { role, text: body.into(), tool: None, ts: None, images: Vec::new() }
+        Entry { role, text: body.into(), tool: None, ts: None, images: Vec::new(), end_turn: false }
     }
 
     fn call(id: &str, name: &str, summary: &str) -> Entry {
@@ -571,6 +578,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -587,6 +595,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -792,6 +801,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         }
     }
 
@@ -896,7 +906,14 @@ mod tests {
     #[test]
     fn a_row_remembers_when_its_line_was_written() {
         let mut rows = Rows::default();
-        let entry = |role, ts| Entry { role, text: "x".into(), tool: None, ts, images: Vec::new() };
+        let entry = |role, ts| Entry {
+            role,
+            text: "x".into(),
+            tool: None,
+            ts,
+            images: Vec::new(),
+            end_turn: false,
+        };
         rows.push(entry(Role::User, Some(1_000)));
         rows.push(entry(Role::Assistant, None));
         let stamps: Vec<_> = rows.stamped().map(|(_, at)| at).collect();
@@ -913,6 +930,7 @@ mod tests {
                 tool: None,
                 ts: Some(n as i64),
                 images: Vec::new(),
+                end_turn: false,
             });
         }
         let (row, at) = rows.stamped().next().unwrap();

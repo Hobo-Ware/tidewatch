@@ -16,7 +16,14 @@ fn said(rows: &mut Rows, record: Record) {
 }
 
 fn entry(role: Role, text: &str, at: i64) -> Entry {
-    Entry { role, text: text.to_owned(), tool: None, ts: Some(at), images: Vec::new() }
+    Entry {
+        role,
+        text: text.to_owned(),
+        tool: None,
+        ts: Some(at),
+        images: Vec::new(),
+        end_turn: false,
+    }
 }
 
 pub(crate) fn seed(rows: &mut Rows, now_ms: i64) {

@@ -37,6 +37,7 @@ fn call(name: &str, summary: &str, phase: ToolPhase) -> Entry {
         }),
         ts: None,
         images: Vec::new(),
+        end_turn: false,
     }
 }
 

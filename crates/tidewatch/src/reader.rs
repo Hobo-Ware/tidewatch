@@ -797,7 +797,14 @@ mod tests {
     }
 
     fn user(text: &str) -> Entry {
-        Entry { role: Role::User, text: text.into(), tool: None, ts: None, images: Vec::new() }
+        Entry {
+            role: Role::User,
+            text: text.into(),
+            tool: None,
+            ts: None,
+            images: Vec::new(),
+            end_turn: false,
+        }
     }
 
     #[test]
@@ -822,6 +829,7 @@ mod tests {
             tool: None,
             ts: Some(5),
             images: Vec::new(),
+            end_turn: false,
         };
         reader.add(vec![
             said(Role::User, "look at https://claude.ai/artifact/mine"),
@@ -848,6 +856,7 @@ mod tests {
             }),
             ts: None,
             images: Vec::new(),
+            end_turn: false,
         };
         reader.add(vec![call("Edit", "/w/a/x.rs"), call("Read", "/w/b/y.rs")]);
         reader.add(vec![call("Write", "/w/b/z.rs"), call("Edit", "/w/a/x.rs")]);
