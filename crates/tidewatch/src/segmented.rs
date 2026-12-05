@@ -21,6 +21,7 @@ const BADGE_H: f32 = Size::Tag.height();
 const BADGE_GAP: f32 = 6.0;
 const BADGE_FONT: f32 = TEXT_TAG;
 const BADGE_MOST: usize = 99;
+const NOTE_GAP: f32 = 4.0;
 
 /// The container and then each segment, for text widths `text` and the control's right edge.
 fn rects(right: f32, center_y: f32, text: &[f32]) -> (Rect, Vec<Rect>) {
@@ -57,6 +58,7 @@ struct Look<'a> {
     tones: &'a [Option<Color32>],
     refused: &'a [Option<String>],
     badges: &'a [Option<usize>],
+    notes: &'a [Option<(&'a str, Color32)>],
 }
 
 fn refusal(refused: &[Option<String>], index: usize) -> Option<&str> {
@@ -79,7 +81,7 @@ fn paint_segments(
     look: &Look,
     active: usize,
 ) -> Option<usize> {
-    let Look { labels, keys, tones, refused, badges } = *look;
+    let Look { labels, keys, tones, refused, badges, notes } = *look;
     let painter = ui.painter().clone();
     painter.rect(
         container,
@@ -105,8 +107,13 @@ fn paint_segments(
         };
         let count = badges.get(index).copied().flatten().filter(|&count| count > 0);
         let key = keys.get(index);
-        let (at, align) = label_anchor(rect, count.is_some() || key.is_some());
-        painter.text(at, align, *label, body(FONT), ink);
+        let note = notes.get(index).copied().flatten();
+        let (at, align) = label_anchor(rect, count.is_some() || key.is_some() || note.is_some());
+        let drawn = painter.text(at, align, *label, body(FONT), ink);
+        if let Some((note, note_ink)) = note {
+            let at = pos2(drawn.right() + NOTE_GAP, rect.center().y);
+            painter.text(at, Align2::LEFT_CENTER, note, body(FONT), note_ink);
+        }
         if let Some(count) = count {
             paint_badge(&painter, rect, count);
         } else if let Some(key) = key {
@@ -172,7 +179,7 @@ pub(crate) fn show(
         ui,
         id,
         placed,
-        &Look { labels, keys: &[], tones: &[], refused: &[], badges: &[] },
+        &Look { labels, keys: &[], tones: &[], refused: &[], badges: &[], notes: &[] },
         active,
     );
     Output { clicked, left, segments }
@@ -203,7 +210,7 @@ pub(crate) fn show_badged(
         ui,
         id,
         placed,
-        &Look { labels, keys: &[], tones: &[], refused: &[], badges },
+        &Look { labels, keys: &[], tones: &[], refused: &[], badges, notes: &[] },
         active,
     );
     Output { clicked, left, segments }
@@ -236,7 +243,7 @@ pub(crate) fn show_keyed(
         ui,
         id,
         placed,
-        &Look { labels: &labels, keys: &keys, tones: &[], refused: &[], badges: &[] },
+        &Look { labels: &labels, keys: &keys, tones: &[], refused: &[], badges: &[], notes: &[] },
         active,
     );
     Output { clicked, left, segments }
@@ -281,7 +288,13 @@ fn inline_gated(
     let width = rects(0.0, 0.0, &text).0.width();
     let (slot, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
     let placed = rects(slot.right(), slot.center().y, &text);
-    paint_segments(ui, id, placed, &Look { labels, keys: &[], tones, refused, badges: &[] }, active)
+    paint_segments(
+        ui,
+        id,
+        placed,
+        &Look { labels, keys: &[], tones, refused, badges: &[], notes: &[] },
+        active,
+    )
 }
 
 fn rows_at(widths: &[f32], limit: f32) -> usize {
@@ -327,6 +340,42 @@ fn flow(widths: &[f32], avail: f32) -> (Vec<Rect>, f32) {
         x += width + CHIP_GAP;
     }
     (placed, if widths.is_empty() { 0.0 } else { y + HEIGHT })
+}
+
+/// `inline` with a short note after some labels in an ink of its own, such as an orange count.
+pub(crate) fn inline_noted(
+    ui: &mut Ui,
+    id: Id,
+    labels: &[&str],
+    notes: &[Option<(&str, Color32)>],
+    active: usize,
+) -> Option<usize> {
+    let text = noted_widths(ui, labels, notes);
+    let width = rects(0.0, 0.0, &text).0.width();
+    let (slot, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
+    let placed = rects(slot.left() + width, slot.center().y, &text);
+    let look = Look { labels, keys: &[], tones: &[], refused: &[], badges: &[], notes };
+    paint_segments(ui, id, placed, &look, active)
+}
+
+/// The width `inline_noted` takes for `labels` with every note.
+pub(crate) fn noted_width(ui: &Ui, labels: &[&str], notes: &[Option<(&str, Color32)>]) -> f32 {
+    rects(0.0, 0.0, &noted_widths(ui, labels, notes)).0.width()
+}
+
+fn noted_widths(ui: &Ui, labels: &[&str], notes: &[Option<(&str, Color32)>]) -> Vec<f32> {
+    text_widths(ui, labels)
+        .into_iter()
+        .enumerate()
+        .map(|(index, width)| match notes.get(index).copied().flatten() {
+            Some((note, _)) => {
+                let galley =
+                    ui.painter().layout_no_wrap(note.to_owned(), body(FONT), brand::soft());
+                width + NOTE_GAP + galley.size().x
+            }
+            None => width,
+        })
+        .collect()
 }
 
 /// Chips that wrap onto more rows, for a choice with more options than a segmented control holds.

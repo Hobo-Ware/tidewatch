@@ -1,7 +1,7 @@
 //! The filters of the Links card, as plain data (pure): the type chips, the state chips and the
 //! search, which links they keep and in what order, and the counts the chips show.
 
-use tidewatch_core::link_board::{Kind, Link, LinkBoard};
+use tidewatch_core::link_board::{Kind, Link, LinkBoard, LinkState};
 
 /// The type chips: everything, or one kind of link.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,6 +156,69 @@ fn rank(link: &Link) -> u8 {
     } else {
         1
     }
+}
+
+/// The fewest links that get any chip: three or fewer all show at once.
+pub(crate) const CHIPS_FROM: usize = 4;
+/// The fewest links, of more than one kind, that get the search box.
+pub(crate) const SEARCH_FROM: usize = 10;
+
+/// Which filters the card draws: a chip that keeps some links but not all of them, All while any
+/// other chip shows, the chip in use always, and the search box for a long board of mixed kinds or
+/// while it holds text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Visible {
+    pub(crate) kinds: [bool; 5],
+    pub(crate) buckets: [bool; 3],
+    pub(crate) search: bool,
+}
+
+impl Visible {
+    pub(crate) fn any_chip(&self) -> bool {
+        self.kinds.iter().chain(&self.buckets).any(|shown| *shown)
+    }
+}
+
+pub(crate) fn visible(board: &LinkBoard, filter: &Filter) -> Visible {
+    let total = board.len();
+    if total < CHIPS_FROM {
+        return Visible::default();
+    }
+    let counts = counts(board, &Filter::default());
+    let helps = |count: usize| count > 0 && count < total;
+    let mut kinds = Type::ALL.map(|kind| kind != Type::All && helps(counts.of_kind(kind)));
+    let buckets = Bucket::ALL.map(|b| filter.bucket == Some(b) || helps(counts.of_bucket(b)));
+    for (shown, kind) in kinds.iter_mut().zip(Type::ALL) {
+        *shown |= filter.kind == kind && kind != Type::All;
+    }
+    kinds[0] = kinds.iter().chain(&buckets).any(|shown| *shown);
+    let mixed = Type::ALL[1..].iter().filter(|kind| counts.of_kind(**kind) > 0).count() > 1;
+    let search = (total >= SEARCH_FROM && mixed) || !filter.search.trim().is_empty();
+    Visible { kinds, buckets, search }
+}
+
+/// The card's summary when no chip shows and every link is one kind: `all merged PRs`, or
+/// `all issues` when their states differ.
+pub(crate) fn summary(board: &LinkBoard) -> Option<String> {
+    let (first, rest) = board.links.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let kind = Type::ALL[1..].iter().copied().find(|kind| kind.keeps(first.kind()))?;
+    if !rest.iter().all(|link| kind.keeps(link.kind())) {
+        return None;
+    }
+    let state = match first.state {
+        LinkState::Open => Some("open"),
+        LinkState::Merged => Some("merged"),
+        LinkState::Closed => Some("closed"),
+        LinkState::Unknown => None,
+    }
+    .filter(|_| rest.iter().all(|link| link.state == first.state));
+    Some(match state {
+        Some(state) => format!("all {state} {}", kind.plural()),
+        None => format!("all {}", kind.plural()),
+    })
 }
 
 /// The line that stands in for the rows when the filter keeps none.

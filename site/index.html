@@ -134,7 +134,7 @@
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h6"/><circle cx="19" cy="17" r="2"/></svg>
-      <h3>Progress in the agent's own stages</h3><p>Every agent keeps a progress report in two to five stages it names for the task, with its own steps under each. The Progress panel draws it: what waits on you, what the agent is doing now, the steps, what is coming up and what is not verified yet.</p>
+      <h3>Progress in the agent's own stages</h3><p>Every agent keeps a progress report in two to five stages it names for the task, with its own steps under each. The Progress panel draws it calmly: one status line, one amber box for what only you can do, a Now card with every running job once, and the Plan, Done, Decisions and Links behind tabs.</p>
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/><circle cx="12" cy="12" r="9"/></svg>
@@ -232,7 +232,7 @@
   <div class="row">
     <div class="text">
       <h3>Know where an agent is.</h3>
-      <p>The Progress panel reads top to bottom: the question that waits on you, what the agent is doing now, a bar for each of its stages, the steps under them with the day each was ticked or is due, and what is not verified yet. A step Tidewatch ticked itself says so.</p>
+      <p>The Progress panel reads top to bottom: one status line, the question that waits on you, one amber box for the steps only you can do, and a Now card with every running job once. Plan, Done, Decisions and Links sit behind tabs, with the day each step was ticked or is due. A step Tidewatch ticked itself says so.</p>
       <ul><li>A question from the agent, answered above the reply box</li><li>A step marked <span class="mono">checked</span> when Tidewatch ran what it names, <span class="mono">claimed</span> when only the agent says so</li><li>Later steps with a day tag such as Mon 9, about Sat 14 or late, and the links the agent shared at the bottom</li></ul>
     </div>
     <div class="shot"><img src="shot-progress.png" width="2200" height="1375" loading="lazy" alt="An agent tab that waits on the owner. On the left the Reader: your message, the agent's final answer with a 2 updates chip and a steps row under it, and above the reply box a Needs you card asking whether the CI workflow keeps the Node 18 job, with numbered answers Drop it (recommended), Keep it and Something else. On the right the Progress panel: a Waiting on you card, the Now line, four stage bars, the Build steps with claimed and waits on your answer notes, a Coming up date and Decisions"></div>
@@ -269,7 +269,7 @@
     <div class="text">
       <h3>Every link the agent shares, kept live.</h3>
       <p>Pull requests, issues, artifacts and documents the agent mentions collect in one card. Each pull request or issue shows its checks, review, conflicts and comments, from GitHub as it happens, and the ones that want you come first.</p>
-      <ul><li>Chips for type (PRs, Issues, Artifacts, Docs and web) and for state (Open, Needs action, Done), each with a count</li><li>A search box once there are four links or more</li><li>The Progress tab shows an orange dot when a link starts to need action</li></ul>
+      <ul><li>Chips for type (PRs, Issues, Artifacts, Docs and web) and for state (Open, Needs action, Done), each with a count</li><li>Only the chips that split the links, and a search box once there are ten links of more than one kind</li><li>The Progress tab shows an orange dot when a link starts to need action</li></ul>
     </div>
     <div class="shot"><img src="shot-links.png" width="2200" height="1375" loading="lazy" alt="The Links card at the bottom of the Progress panel with seven links: type chips All, PRs, Issues, Artifacts and Docs and web, state chips Open, Needs action and Done, a search box, and rows for a draft pull request with a conflicts pill, a pull request with checks failing and changes requested pills, and an issue with an open pill, beside the Reader where the agent listed those links"></div>
   </div>

@@ -248,6 +248,9 @@ impl Tidewatch {
         if let Some(view) = self.dev_links.take() {
             self.progress_ui.tab(active_id).links = view;
         }
+        if let Some(section) = self.dev_section.take() {
+            self.progress_ui.tab(active_id).section = section;
+        }
         let panel = history_pane::Panel {
             agent: agent_id,
             progress,

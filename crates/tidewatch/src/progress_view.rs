@@ -1,6 +1,6 @@
-//! The Progress panel in the History card, top to bottom: the goal, Waiting on you, Now, Waiting
-//! for, the stage bars and the steps in lanes with their day tags, the lists, the done check and the links. Which side a
-//! tab shows is kept here.
+//! The Progress panel in the History card, top to bottom: the goal, the status line, Waiting on
+//! you, the Needs you box, the Now card with every job once, then the Plan, Done, Decisions and
+//! Links tabs, and the done check. Which side a tab shows is kept here.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -17,7 +17,6 @@ use tidewatch_core::progress::{Ledger, State};
 
 use crate::brand;
 use crate::job_model::Card;
-use crate::job_view;
 use crate::last_turn::LastTurn;
 use crate::last_turn_view;
 use crate::link_text::Text;
@@ -25,14 +24,17 @@ use crate::link_view::{self, LinkView};
 use crate::meeseeks_model::Card as MeeseeksCard;
 use crate::meeseeks_view;
 use crate::panel_blocks::{self, Blocks};
-use crate::progress_blocks::{self as blocks_view, Column, LaneSteps, Steps};
+use crate::progress_blocks::{self as blocks_view, Column, Facts, Steps};
 use crate::progress_model::{
     self as model, Bar, BarKind, Lane, LaneKind, StageShape, TAGS, Tag, Tone, entries, stage_rows,
     stages_shown,
 };
+use crate::progress_now_view::{self as now_view, NowCard};
+use crate::progress_sections::{Counts, Section, section_shown};
+use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
 use crate::reader_view::ellipsized;
-use crate::screen_kit::{Size, TEXT_SECONDARY, body, heading};
+use crate::screen_kit::{Size, body, heading};
 
 const WIDE_PAD: f32 = 22.0;
 const NARROW_PAD: f32 = 14.0;
@@ -40,6 +42,7 @@ const NARROW_BELOW: f32 = 330.0;
 /// Below this panel width a row puts its label over its value.
 pub(crate) const STACK_BELOW: f32 = 360.0;
 const GAP: f32 = 22.0;
+const SMALL_GAP: f32 = 12.0;
 const BAR_H: f32 = 5.0;
 const BAR_MIN_W: f32 = 52.0;
 const BAR_MAX_W: f32 = 120.0;
@@ -114,9 +117,8 @@ pub(crate) struct TabState {
     all_entries: [bool; 3],
     verified_open: bool,
     all_rows: bool,
-    open_lanes: HashSet<LaneKind>,
-    /// The job whose bar the Now block showed last, so the bar keeps its place across turns.
-    lead: Option<u64>,
+    all_done: bool,
+    pub(crate) section: Section,
     pub(crate) links: LinkView,
 }
 
@@ -154,21 +156,6 @@ impl TabState {
 
     pub(crate) fn toggle_rows(&mut self) {
         self.all_rows ^= true;
-    }
-
-    fn lane_open(&self, kind: LaneKind) -> bool {
-        !kind.folds() || self.open_lanes.contains(&kind)
-    }
-
-    fn toggle_lane(&mut self, kind: LaneKind) {
-        if kind.folds() && !self.open_lanes.remove(&kind) {
-            self.open_lanes.insert(kind);
-        }
-    }
-
-    /// A lane that has no steps any more folds again for when it has some.
-    fn forget_empty_lanes(&mut self, lanes: &[Lane<'_>]) {
-        self.open_lanes.retain(|kind| lanes.iter().any(|lane| lane.kind == *kind));
     }
 
     fn forget_short_folds(&mut self, counts: [usize; 3]) {
@@ -312,6 +299,12 @@ impl Gaps {
             ui.add_space(GAP);
         }
     }
+
+    fn before_small(&mut self, ui: &mut Ui) {
+        if std::mem::replace(&mut self.0, true) {
+            ui.add_space(SMALL_GAP);
+        }
+    }
 }
 
 fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) -> Option<Action> {
@@ -335,58 +328,70 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
         (None, Some(ledger)) => model::tone(ledger),
         (None, None) => Tone::Working,
     };
-    if let Some(ledger) = ledger {
+    let stages = ledger.map_or_else(Vec::new, |ledger| stage_rows(ledger, shape.kind));
+    let lanes = model::lanes(&stages);
+    let now = ledger.map(|ledger| model::now_line(ledger, tone, input.jobs, old, input.lead_job));
+    if let (Some(ledger), Some(now)) = (ledger, now.as_ref()) {
         gaps.before(ui);
         header(ui, width, ledger, &input.blocks);
+        ui.add_space(6.0);
+        now_view::status_line(ui, column, now, &input.blocks);
     }
     if let Some(asked) = input.asked() {
-        gaps.before(ui);
+        gaps.before_small(ui);
         blocks_view::asked_block(ui, column, &asked);
     }
-    let mut lead = None;
-    if let Some(ledger) = ledger {
-        gaps.before(ui);
-        let now = model::now_line(ledger, tone, input.jobs, old, input.lead_job.or(state.lead));
-        blocks_view::now_block(ui, column, &now, &input.blocks);
-        lead = now.job.map(|job| job.id);
-        state.lead = lead;
-        if let Some(what) = model::waiting_for(ledger, tone) {
-            ui.add_space(8.0);
-            blocks_view::waiting_block(ui, column, &what);
-        }
+    if let Some(needs) = crate::progress_sections::lane(&lanes, LaneKind::NeedsYou) {
+        gaps.before_small(ui);
+        now_view::needs_box(ui, column, &needs.rows);
     }
-    let rest: Vec<Card> = input
-        .jobs
-        .iter()
-        .filter(|card| !matches!(card, Card::Bar(bar) if lead == Some(bar.id)))
-        .cloned()
-        .collect();
-    if !rest.is_empty() {
-        gaps.before(ui);
-        let picked = jobs_block(ui, width, stack, &rest, input.blocks.jobs.as_deref());
-        action = action.or(picked);
+    let card = NowCard {
+        texts: now.as_ref().map_or_else(Vec::new, |now| now_texts(now, &lanes)),
+        wait: ledger.and_then(|ledger| model::wait_line(ledger, tone, input.jobs)),
+        jobs: input.jobs,
+        age: input.blocks.jobs.as_deref(),
+    };
+    if !card.is_empty() {
+        gaps.before_small(ui);
+        let picked = now_view::now_card(ui, column, &card);
+        action = action.or(picked.map(|(job, message)| Action::Ask { job, message }));
     }
-    let mut bars = ledger.map_or_else(Vec::new, |ledger| model::bars(ledger, shape));
-    bars.extend(input.meeseeks.and_then(crate::meeseeks_model::Card::checks_bar));
+    let bars: Vec<Bar> = input.meeseeks.map_or_else(Vec::new, |card| {
+        let mut bars = ledger.map_or_else(Vec::new, |ledger| model::bars(ledger, shape));
+        bars.extend(card.checks_bar());
+        bars
+    });
     if !bars.is_empty() {
         gaps.before(ui);
         phase_bars(ui, width, &bars, tone);
     }
-    let mut heading_shown = !old;
     if let Some(ledger) = ledger {
+        gaps.before_small(ui);
         let report = Column { dim: old, ..column };
-        report_blocks(ui, (input, ledger), (&mut gaps, &mut heading_shown), report, state);
+        let sections = Sections { ledger, stages: &stages, lanes: &lanes, tone, old };
+        action = sections_block(ui, input, &sections, report, state).or(action);
     }
     if let Some(turn) = input.last_turn.as_ref() {
         gaps.before(ui);
         let picked = last_turn_view::show_check(ui, width, turn, input.blocks.turn.as_deref());
         action = picked.or(action);
     }
-    if let Some(board) = input.links.filter(|board| !board.is_empty()) {
+    if ledger.is_none()
+        && let Some(board) = input.links.filter(|board| !board.is_empty())
+    {
         gaps.before(ui);
         action = link_card(ui, width, stack, board, input, state).or(action);
     }
     action
+}
+
+/// What the Now card says the agent does: its note, else the steps under way.
+fn now_texts<'a>(now: &'a model::Now, lanes: &[Lane<'a>]) -> Vec<&'a str> {
+    if !now.text.trim().is_empty() {
+        return vec![now.text.as_str()];
+    }
+    crate::progress_sections::lane(lanes, LaneKind::Doing)
+        .map_or_else(Vec::new, |lane| lane.rows.iter().map(|step| step.row.text.trim()).collect())
 }
 
 fn old_heading(ui: &mut Ui, column: Column, shown: &mut bool) {
@@ -396,34 +401,98 @@ fn old_heading(ui: &mut Ui, column: Column, shown: &mut bool) {
     }
 }
 
-/// The blocks that come from the report itself: the steps and the lists. A report from
-/// the last turn shows them dimmed under one heading.
-fn report_blocks(
+/// What the tabs draw from: the report, its steps by stage and by lane.
+struct Sections<'s, 'a> {
+    ledger: &'a Ledger,
+    stages: &'s [model::StageRows<'a>],
+    lanes: &'s [Lane<'a>],
+    tone: Tone,
+    old: bool,
+}
+
+/// The tab row and the tab on show. A report from the last turn draws dimmed under one heading.
+fn sections_block(
     ui: &mut Ui,
-    (input, ledger): (&Input<'_>, &Ledger),
-    (gaps, heading_shown): (&mut Gaps, &mut bool),
+    input: &Input<'_>,
+    sections: &Sections<'_, '_>,
     column: Column,
     state: &mut TabState,
-) {
-    let shape = input.meeseeks.map_or_else(StageShape::default, |card| card.shape);
-    let stages = stage_rows(ledger, shape.kind);
-    if !stages.is_empty() {
-        gaps.before(ui);
-        old_heading(ui, column, heading_shown);
-        if model::is_typed(ledger) {
-            lanes_block(ui, column, &stages, input, state);
-        } else {
-            steps_block(ui, column, &stages, input, state);
+) -> Option<Action> {
+    let ledger = sections.ledger;
+    let checked = entries(ledger, Tag::Verified).len() + entries(ledger, Tag::NotVerified).len();
+    let links = input.links.map_or(0, LinkBoard::len);
+    let counts = Counts::of(sections.lanes, &entries(ledger, Tag::Decisions), checked, links);
+    state.forget_short_folds(TAGS.map(|tag| entries(ledger, tag).len()));
+    if counts.done <= blocks_view::LIST_LIMIT {
+        state.all_done = false;
+    }
+    let shown = section_shown(state.section, &counts);
+    let typed = model::is_typed(ledger);
+    let plan_empty = if typed { counts.plan == 0 } else { sections.stages.is_empty() };
+    let tabs = counts.sections().len() > 1;
+    if !tabs && plan_empty {
+        return None;
+    }
+    if tabs {
+        let plain = Column { dim: false, ..column };
+        if let Some(picked) = sections_view::tabs(ui, plain, &counts, shown) {
+            state.section = picked;
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(10.0);
+    }
+    let mut heading_shown = !sections.old;
+    let has_content = match shown {
+        Section::Plan => !plan_empty,
+        Section::Done | Section::Decisions => true,
+        Section::Links => false,
+    };
+    if has_content {
+        old_heading(ui, column, &mut heading_shown);
+    }
+    let facts = Facts {
+        marks: input.marks,
+        checks: input.checks,
+        time: input.time,
+        today: crate::progress_glue::today(),
+    };
+    match shown {
+        Section::Plan if typed => {
+            let spin = (sections.tone == Tone::Working && !sections.old).then_some(input.time);
+            let spinning = sections_view::plan(ui, column, sections.lanes, facts, spin);
+            if spinning && input.animate {
+                ui.ctx().request_repaint_after(SPIN_EVERY);
+            }
+        }
+        Section::Plan => steps_block(ui, column, sections.stages, input, state),
+        Section::Done => {
+            if sections_view::done(ui, column, sections.lanes, facts, state.all_done) {
+                state.all_done ^= true;
+            }
+            checked_lists(ui, ledger, column, state);
+        }
+        Section::Decisions => {
+            let list = entries(ledger, Tag::Decisions);
+            if sections_view::decisions(ui, column, &list, state.shows_all(Tag::Decisions)) {
+                state.toggle_entries(Tag::Decisions);
+            }
+        }
+        Section::Links => {
+            let board = input.links.filter(|board| !board.is_empty())?;
+            return link_card(ui, column.width, column.stack, board, input, state);
         }
     }
-    state.forget_short_folds(TAGS.map(|tag| entries(ledger, tag).len()));
-    for tag in [Tag::Decisions, Tag::NotVerified, Tag::Verified] {
+    None
+}
+
+/// Not verified, then Verified folded behind `Show N verified`, under the Done tab's steps.
+fn checked_lists(ui: &mut Ui, ledger: &Ledger, column: Column, state: &mut TabState) {
+    for tag in [Tag::NotVerified, Tag::Verified] {
         let list = entries(ledger, tag);
         if list.is_empty() {
             continue;
         }
-        gaps.before(ui);
-        old_heading(ui, column, heading_shown);
+        ui.add_space(14.0);
         if tag == Tag::Verified && !state.verified_open() {
             let text = format!("Show {} verified", list.len());
             if blocks_view::fold_link(ui, &text, "verified") {
@@ -493,26 +562,6 @@ fn header(ui: &mut Ui, width: f32, ledger: &Ledger, blocks: &Blocks) {
         };
         panel_blocks::paint_out_of_date(ui, left, mid, why);
     }
-}
-
-/// The job cards under a caption row that carries the block's age, when it has one.
-fn jobs_block(
-    ui: &mut Ui,
-    width: f32,
-    stack: bool,
-    cards: &[Card],
-    age: Option<&str>,
-) -> Option<Action> {
-    if let Some(age) = age.filter(|_| !cards.is_empty()) {
-        let painter = ui.painter().clone();
-        let galley =
-            painter.layout_no_wrap("Jobs".to_owned(), heading(TEXT_SECONDARY), brand::soft());
-        let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 8.0), Sense::hover());
-        let mid = rect.top() + galley.size().y / 2.0;
-        painter.galley(pos2(rect.left(), rect.top()), galley, brand::soft());
-        panel_blocks::paint_age(&painter, rect.right(), mid, age);
-    }
-    job_view::show(ui, width, stack, cards).map(|(job, message)| Action::Ask { job, message })
 }
 
 /// Where pills of `row_h` tall, `gap` apart, sit when they flow in rows of `width`: the top left
@@ -596,33 +645,6 @@ fn paint_bar(ui: &mut Ui, column: Rect, bar: &Bar, tone: Tone, index: usize) {
         format!("{}: {}/{}", bar.label, bar.done, bar.total)
     };
     ui.interact(area, ui.id().with(("progress-bar", index)), Sense::hover()).on_hover_text(tip);
-}
-
-fn lanes_block(
-    ui: &mut Ui,
-    column: Column,
-    stages: &[model::StageRows<'_>],
-    input: &Input<'_>,
-    state: &mut TabState,
-) {
-    let lanes = model::lanes(stages);
-    state.forget_empty_lanes(&lanes);
-    let steps = LaneSteps {
-        lanes: &lanes,
-        done_open: state.lane_open(LaneKind::Done),
-        parked_open: state.lane_open(LaneKind::Parked),
-        marks: input.marks,
-        checks: input.checks,
-        time: input.time,
-        today: crate::progress_glue::today(),
-    };
-    let drawn = blocks_view::lanes_block(ui, column, &steps);
-    if drawn.spinning && input.animate {
-        ui.ctx().request_repaint_after(SPIN_EVERY);
-    }
-    if let Some(kind) = drawn.toggled {
-        state.toggle_lane(kind);
-    }
 }
 
 fn steps_block(

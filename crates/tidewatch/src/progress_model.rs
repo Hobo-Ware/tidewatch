@@ -280,11 +280,6 @@ impl LaneKind {
             Self::Parked => "Parked",
         }
     }
-
-    /// Whether the lane starts folded behind a `Show` link.
-    pub(crate) const fn folds(self) -> bool {
-        matches!(self, Self::Done | Self::Parked)
-    }
 }
 
 /// A step with the name of the stage it belongs to.
@@ -385,6 +380,20 @@ fn eta_of(bar: &BarCard) -> Option<&str> {
         .find(|part| part.ends_with(" left") || *part == job_model::ESTIMATING)
 }
 
+/// What a job row of the Now card says at the right: how far it got (`9 of 283 posters`, else the
+/// percent or the time a timed job has run) and the time left.
+pub(crate) fn job_right(bar: &BarCard) -> Option<String> {
+    let parts = |text: &str| text.split(" \u{b7} ").map(str::to_owned).collect::<Vec<_>>();
+    let detail = parts(&bar.detail);
+    let count = detail.iter().find(|part| part.contains(" of ")).cloned().or(bar.right.clone());
+    let left = parts(&bar.stats)
+        .into_iter()
+        .chain(detail)
+        .find(|part| part.ends_with(" left") || part == job_model::ESTIMATING);
+    let right: Vec<String> = [count, left].into_iter().flatten().collect();
+    (!right.is_empty()).then(|| right.join(" \u{b7} "))
+}
+
 /// What the agent waits on, for the line under the Now block.
 fn wait_text(waiting: &WaitingOn) -> String {
     match waiting {
@@ -439,6 +448,22 @@ pub(crate) fn now_line(
 /// Nothing once the work is done.
 pub(crate) fn waiting_for(ledger: &Ledger, tone: Tone) -> Option<String> {
     ledger.waiting_on.as_ref().filter(|_| tone != Tone::Done).map(wait_text)
+}
+
+/// The Now card's wait line: what the report waits on, unless it is a job the card already draws.
+pub(crate) fn wait_line(ledger: &Ledger, tone: Tone, jobs: &[Card]) -> Option<String> {
+    let drawn = |name: &str| {
+        jobs.iter().any(|card| match card {
+            Card::Bar(bar) => bar.name.eq_ignore_ascii_case(name),
+            Card::Segments(segments) => segments.name.eq_ignore_ascii_case(name),
+            Card::Quiet(line) => line.name.eq_ignore_ascii_case(name),
+            Card::Stalled(_) | Card::Finished(_) => false,
+        })
+    };
+    match &ledger.waiting_on {
+        Some(WaitingOn::Job(name)) if drawn(name.trim()) => None,
+        _ => waiting_for(ledger, tone),
+    }
 }
 
 /// The question the owner is asked: its text and how many more wait behind it.
@@ -1632,5 +1657,64 @@ mod tests {
         assert!(!is_typed(&ledger(MIDDLE)));
         let typed = tidewatch_core::progress_report::ProgressReport::from_ledger(&ledger(MIDDLE));
         assert!(is_typed(&typed.to_ledger()));
+    }
+
+    fn job_bar(right: Option<&str>, detail: &str, stats: &str) -> BarCard {
+        BarCard {
+            id: 1,
+            name: "golden branch".to_owned(),
+            right: right.map(str::to_owned),
+            fraction: 0.03,
+            detail: detail.to_owned(),
+            stats: stats.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_now_job_row_says_how_far_it_got_and_the_time_left() {
+        let cases = [
+            (
+                job_bar(
+                    Some("3.1%"),
+                    "9 of 283 posters",
+                    "2.00 posters/min \u{b7} 2h 16m left \u{b7} 9m elapsed",
+                ),
+                Some("9 of 283 posters \u{b7} 2h 16m left"),
+            ),
+            (
+                job_bar(Some("64.6%"), "golden main", "48m 52s left \u{b7} 3m elapsed"),
+                Some("64.6% \u{b7} 48m 52s left"),
+            ),
+            (
+                job_bar(Some("6m 07s"), "deploy \u{b7} 13m 53s left", ""),
+                Some("6m 07s \u{b7} 13m 53s left"),
+            ),
+            (job_bar(None, "Starting", job_model::ESTIMATING), Some(job_model::ESTIMATING)),
+            (job_bar(None, "", ""), None),
+        ];
+        for (card, want) in cases {
+            assert_eq!(job_right(&card).as_deref(), want, "{card:?}");
+        }
+    }
+
+    #[test]
+    fn the_wait_line_leaves_out_a_job_the_card_already_draws() {
+        let waiting = |on: &str| {
+            ledger(&format!(
+                "# Goal\nx\n\n## Status\nphase: 1\nstate: waiting\nwaiting_on: {on}\n\n## Checklist\n### 1. A\n- [ ] a\n"
+            ))
+        };
+        let jobs = [Card::Bar(job_bar(Some("3%"), "", ""))];
+        let mut on_job = waiting("x");
+        on_job.waiting_on = Some(WaitingOn::Job("Golden Branch".to_owned()));
+        let mut on_other_job = waiting("x");
+        on_other_job.waiting_on = Some(WaitingOn::Job("deploy".to_owned()));
+        let mut on_event = waiting("x");
+        on_event.waiting_on = Some(WaitingOn::Event("CI is green".to_owned()));
+        let cases =
+            [(on_job, None), (on_other_job, Some("deploy")), (on_event, Some("CI is green"))];
+        for (report, want) in cases {
+            assert_eq!(wait_line(&report, Tone::Waiting, &jobs).as_deref(), want);
+        }
     }
 }
