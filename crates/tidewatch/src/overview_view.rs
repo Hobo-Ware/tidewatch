@@ -32,6 +32,8 @@ use crate::screen_kit::TEXT_TAG;
 use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, TEXT_TITLE, button_width, heading};
 use crate::status_view;
 use crate::today_folds::Fold;
+use crate::todo_answers::{Answers, TodoClick};
+use tidewatch_core::civil_date::Date;
 use tidewatch_core::panel_view::Tone;
 
 const BUTTON_H: f32 = ICON_BOX;
@@ -158,6 +160,8 @@ pub(crate) struct Sections<'a> {
     pub(crate) poofed: &'a [PoofedRow],
     /// The wall clock in unix seconds: what Finished today counts as today.
     pub(crate) now_secs: i64,
+    /// The owner's answers to the to-dos and today's date, which hide what was answered or snoozed.
+    pub(crate) answers: Option<(&'a Answers, Date)>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -170,6 +174,8 @@ pub(crate) struct Out {
     pub(crate) poofed: Option<usize>,
     /// The tab whose Needs you card had a ready answer chosen, and the choice.
     pub(crate) answer: Option<(u64, Click)>,
+    /// The to-do whose Done, Not mine or Snooze was clicked.
+    pub(crate) todo: Option<TodoClick>,
 }
 
 /// Draws the Overview in `area` and returns what the user clicked. `below` draws last in the rail.
@@ -193,7 +199,10 @@ pub(crate) fn show(
         .filter(|row| state.repo.as_deref().is_none_or(|repo| row.place == repo))
         .cloned()
         .collect();
-    let inbox = overview_inbox::build(&board, &agenda);
+    let mut inbox = overview_inbox::build(&board, &agenda);
+    if let Some((answers, today)) = sections.answers {
+        answers.hide(&mut inbox, today);
+    }
     let rail = agenda::rail(&agenda);
     let zone = TimeZone::system();
     let rows = board.needs.iter().chain(&board.working).chain(&board.waiting).chain(&board.idle);

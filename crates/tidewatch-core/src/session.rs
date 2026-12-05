@@ -42,6 +42,16 @@ pub struct SavedWindow {
     /// The sections of the Today screen left open while this repo was on show, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub today_open: Vec<String>,
+    /// The owner's to-dos of this repo snoozed on Today, back the day after.
+    #[serde(default, rename = "todo_snooze", skip_serializing_if = "Vec::is_empty")]
+    pub todo_snoozed: Vec<SavedSnooze>,
+}
+
+/// A to-do the owner snoozed: its text and the day it was snoozed on.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SavedSnooze {
+    pub text: String,
+    pub on: crate::civil_date::Date,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -308,6 +318,7 @@ mod tests {
             parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
+            todo_snoozed: Vec::new(),
         }
     }
 
@@ -433,6 +444,7 @@ mod tests {
             parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
+            todo_snoozed: Vec::new(),
         }
     }
 
@@ -484,6 +496,7 @@ mod tests {
                     parked: Vec::new(),
                     main_splits: None,
                     today_open: Vec::new(),
+                    todo_snoozed: Vec::new(),
                 },
             ],
         };

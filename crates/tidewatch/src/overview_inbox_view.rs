@@ -24,6 +24,7 @@ use crate::screen_kit::{
     Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TITLE, button_width, heading, primary_button,
     quiet_button,
 };
+use crate::todo_answers::{TodoAnswer, TodoClick, offered};
 
 pub(crate) const ROW_H: f32 = 60.0;
 const ROW_GAP: f32 = 6.0;
@@ -76,17 +77,17 @@ pub(crate) fn show(ui: &mut Ui, width: f32, entries: &[Entry], board: &Board, ou
         },
     );
     let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
-    rows(ui, &painter, (rect, top), (0, entries), board, out);
+    rows(ui, &painter, (rect, top), (0, entries), (board, false), out);
 }
 
 /// Draws `entries` one under the other from `top`, their ids counted from `first`; returns the y
-/// under the last row.
+/// under the last row. A to-do row adds the owner's answers before its Open.
 fn rows(
     ui: &mut Ui,
     painter: &Painter,
     (rect, top): (Rect, f32),
     (first, entries): (usize, &[Entry]),
-    board: &Board,
+    (board, todo): (&Board, bool),
     out: &mut Out,
 ) -> f32 {
     if entries.is_empty() {
@@ -101,7 +102,7 @@ fn rows(
         );
         y += ROW_H + ROW_GAP;
         if row.intersects(clip_rect) {
-            entry_row(ui, painter, row, (first + index, entry), board, out);
+            entry_row(ui, painter, row, (first + index, entry), (board, todo), out);
         }
     }
     y - ROW_GAP
@@ -171,7 +172,7 @@ pub(crate) fn todos(
     let mut toggled_finished = false;
     if open {
         let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
-        let mut y = rows(ui, &painter, (rect, top), (1000, &inbox.todos), board, out);
+        let mut y = rows(ui, &painter, (rect, top), (1000, &inbox.todos), (board, true), out);
         if !inbox.finished.is_empty() {
             if !inbox.todos.is_empty() {
                 y += ROW_GAP;
@@ -184,7 +185,7 @@ pub(crate) fn todos(
             toggled_finished = ghost(ui, pos2(rect.left() + SECTION_PAD, y), &label);
             if finished_open {
                 let top = y + Size::Compact.height() + ROW_GAP;
-                rows(ui, &painter, (rect, top), (2000, &inbox.finished), board, out);
+                rows(ui, &painter, (rect, top), (2000, &inbox.finished), (board, true), out);
             }
         }
     }
@@ -196,7 +197,7 @@ fn entry_row(
     painter: &Painter,
     rect: Rect,
     (index, entry): (usize, &Entry),
-    board: &Board,
+    (board, todo): (&Board, bool),
     out: &mut Out,
 ) {
     let ink = ink_of(entry.kind);
@@ -220,7 +221,8 @@ fn entry_row(
         ),
         entry.kind,
     );
-    let right = answers(ui, rect, entry, out);
+    let open_at = answers(ui, rect, (entry, todo), out);
+    let right = if todo { todo_answers(ui, rect, open_at, entry, out) } else { open_at };
     let text_x = rect.left() + TEXT_X;
     let room = (right - text_x - 12.0).max(40.0);
     let ask = ellipsized(painter, &entry.text, heading(TEXT_BODY), brand::text(), room);
@@ -314,8 +316,37 @@ fn board_row(board: &Board, id: u64) -> Option<&Row> {
         .find(|row| row.tab_id == id)
 }
 
-/// The buttons at the right end of a row; returns the x where they start.
-fn answers(ui: &mut Ui, rect: Rect, entry: &Entry, out: &mut Out) -> f32 {
+/// Done, Not mine and Snooze left of a to-do's Open, the first that can be told as the main one;
+/// returns the x where they start.
+fn todo_answers(ui: &mut Ui, rect: Rect, right: f32, entry: &Entry, out: &mut Out) -> f32 {
+    let h = Size::Compact.height();
+    let top = rect.center().y - h / 2.0;
+    let offered = offered(entry);
+    let mut x = right;
+    for (index, answer) in offered.iter().enumerate().rev() {
+        let label = answer.label();
+        let w = button_width(ui, label, Size::Compact);
+        x -= ANSWER_GAP + w;
+        let at = Rect::from_min_size(pos2(x, top), vec2(w, h));
+        let main = index == 0 && *answer != TodoAnswer::Snooze;
+        let clicked = in_rect(ui, at, |ui| {
+            if main {
+                primary_button(ui, label, true, Size::Compact)
+            } else {
+                quiet_button(ui, label, true, Size::Compact)
+            }
+            .clicked()
+        });
+        if clicked && out.todo.is_none() {
+            out.todo = Some(TodoClick::of(*answer, entry));
+        }
+    }
+    x
+}
+
+/// The buttons at the right end of a row; returns the x where they start. A to-do's Open is quiet:
+/// its Done is the main button.
+fn answers(ui: &mut Ui, rect: Rect, (entry, todo): (&Entry, bool), out: &mut Out) -> f32 {
     let h = Size::Compact.height();
     let right = rect.right() - 14.0;
     let top = rect.center().y - h / 2.0;
@@ -323,7 +354,15 @@ fn answers(ui: &mut Ui, rect: Rect, entry: &Entry, out: &mut Out) -> f32 {
         Answer::Open { label, go } => {
             let w = button_width(ui, label, Size::Compact);
             let at = Rect::from_min_size(pos2(right - w, top), vec2(w, h));
-            if in_rect(ui, at, |ui| primary_button(ui, label, true, Size::Compact).clicked()) {
+            let clicked = in_rect(ui, at, |ui| {
+                if todo {
+                    quiet_button(ui, label, true, Size::Compact)
+                } else {
+                    primary_button(ui, label, true, Size::Compact)
+                }
+                .clicked()
+            });
+            if clicked {
                 apply(*go, out);
             }
             at.left()

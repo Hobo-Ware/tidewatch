@@ -71,3 +71,5 @@ Kept current by the test in `tidewatch-core/src/sent.rs`.
 - `to all`: the owner wrote one message and sent it to every ticked agent from the palette's
   Message all agents sheet. The owner's own words through the reply box's path, so it is not
   automatic and does not count in the budget; the tag only labels the bubble.
+- `to-do`: the owner pressed Done or Not mine on a To-do of the Today screen; the fact of which
+  step, quoted. The owner's own click, so it is a hand send and does not count in the budget.

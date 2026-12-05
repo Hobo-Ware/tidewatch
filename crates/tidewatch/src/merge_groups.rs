@@ -175,6 +175,7 @@ fn only_main(workspace: &Workspace) -> SavedWindow {
         parked: Vec::new(),
         main_splits: None,
         today_open: Vec::new(),
+        todo_snoozed: Vec::new(),
     }
 }
 
