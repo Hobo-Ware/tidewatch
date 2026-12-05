@@ -297,7 +297,7 @@ fn draw_meters(ui: &Ui, meters: &[Meter], y: f32, left: f32, right: f32) -> f32 
             let layout =
                 |text: String| ui.painter().layout_no_wrap(text, mono(TEXT_TAG), brand::muted());
             let label = layout(meter.label.clone());
-            let widest = layout(meter.widest.to_owned());
+            let widest = layout(meter.widest.clone());
             MeterLayout {
                 meter,
                 label_slot: label.size().x.max(widest.size().x),
@@ -343,7 +343,7 @@ fn draw_meters(ui: &Ui, meters: &[Meter], y: f32, left: f32, right: f32) -> f32 
             brand::muted(),
         );
         x += part.percent.size().x + METER_GAP;
-        ui.interact(hit, Id::new(("status-bar-meter", meter.key)), Sense::hover())
+        ui.interact(hit, Id::new(("status-bar-meter", &meter.key)), Sense::hover())
             .on_hover_text(meter.tip.as_str());
     }
     start - GAP
@@ -816,9 +816,9 @@ mod tests {
 
     fn meter(label: &'static str, percent: u8, hot: bool) -> Meter {
         Meter {
-            key: label,
+            key: label.to_owned(),
             label: label.to_owned(),
-            widest: label,
+            widest: label.to_owned(),
             percent,
             hot,
             tip: format!("{label} tip"),
@@ -827,9 +827,9 @@ mod tests {
 
     fn countdown(label: &str) -> Meter {
         Meter {
-            key: "5h",
+            key: "5h".to_owned(),
             label: label.to_owned(),
-            widest: "4h 59m",
+            widest: "4h 59m".to_owned(),
             percent: 31,
             hot: false,
             tip: "5h tip".to_owned(),

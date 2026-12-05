@@ -70,6 +70,8 @@ pub(crate) enum Action {
         workflow: tidewatch_core::workflow_profile::Workflow,
     },
     OpenHouseStyle,
+    /// The Accounts page added, removed or asked to sign in to an account.
+    Account(crate::accounts_view::Change),
     ResetHouseStyle,
     /// Remove line `number` of the house style, which still reads `text`.
     RemoveHouseStyleLine {
@@ -100,6 +102,7 @@ pub(crate) struct Host<'a> {
     pub(crate) general: &'a General,
     pub(crate) probes: &'a Probes,
     pub(crate) dead_lines: &'a [tidewatch_core::dead_tools::DeadLine],
+    pub(crate) accounts: &'a std::collections::HashMap<String, crate::accounts_view::Fact>,
     pub(crate) read_login: fn() -> LoginItem,
     /// Esc closes the settings: false while a dialog over them owns the key.
     pub(crate) esc_closes: bool,
@@ -151,6 +154,11 @@ fn page(
                 host.read_login,
                 &host.files.general,
             )
+        }),
+        Section::Accounts => scrolling(ui, main, section, |ui| {
+            let accounts = settings.profiles.accounts().clone();
+            let form = &mut settings.account_form;
+            crate::accounts_view::page(ui, &accounts, host.accounts, form, &host.files.profiles)
         }),
         Section::Trust => scrolling(ui, main, section, |ui| {
             trust_view::settings_page(ui, host.trust, &host.files.trust).map(Action::Trust)

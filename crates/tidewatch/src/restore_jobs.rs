@@ -220,6 +220,7 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
                 resumed: !spec.fresh,
                 prepared,
                 meeseeks: spec.meeseeks.clone(),
+                account: spec.profile.account.clone(),
             };
             (Some(Box::new(started)), None)
         }

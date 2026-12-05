@@ -37,10 +37,10 @@ pub(crate) fn tab_tokens(tally: &Tally, share: Share) -> Option<TabTokens> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Meter {
     /// Which window it is, steady while the label counts down.
-    pub(crate) key: &'static str,
+    pub(crate) key: String,
     pub(crate) label: String,
     /// The widest the label gets, so the track stays put as the countdown changes.
-    pub(crate) widest: &'static str,
+    pub(crate) widest: String,
     pub(crate) percent: u8,
     /// The window is at the save-mode threshold: the fill is drawn in the warning ink.
     pub(crate) hot: bool,
@@ -98,6 +98,27 @@ pub(crate) fn continues_at(
     Some(format!("continues {}", when.strftime(format)))
 }
 
+/// `Work has 70% left`: of the accounts other than `current`, the one whose five-hour window has
+/// the most room, when it has any. `others` are `(account id, name, limits)`; `None` is the CLI's
+/// own sign-in.
+pub(crate) fn most_room(
+    current: Option<&str>,
+    others: &[(Option<String>, String, PlanLimits)],
+    now_ms: i64,
+) -> Option<String> {
+    others
+        .iter()
+        .filter(|(id, _, _)| id.as_deref() != current)
+        .filter_map(|(_, name, limits)| {
+            let (_, window) =
+                limits.current(now_ms).into_iter().find(|(which, _)| *which == Which::FiveHour)?;
+            let left = (100.0 - window.used_pct.clamp(0.0, 100.0)).floor() as u8;
+            (left > 0).then_some((left, name))
+        })
+        .max_by_key(|(left, _)| *left)
+        .map(|(left, name)| format!("{name} has {left}% left"))
+}
+
 /// `Thu 14:00` in the local zone.
 fn resets_on(resets_at_ms: i64, zone: &TimeZone) -> Option<String> {
     let at = jiff::Timestamp::from_millisecond(resets_at_ms).ok()?.to_zoned(zone.clone());
@@ -129,7 +150,38 @@ fn meter(which: Which, window: Window, save_mode_on: bool, now_ms: i64, zone: &T
         (true, false) => SAVE_OFF_TIP.to_owned(),
         (false, _) => format!("Save mode starts at {THRESHOLD_PCT}% of a limit."),
     };
-    Meter { key, label, widest, percent, hot, tip: format!("{first}\n{save}") }
+    Meter {
+        key: key.to_owned(),
+        label,
+        widest: widest.to_owned(),
+        percent,
+        hot,
+        tip: format!("{first}\n{save}"),
+    }
+}
+
+/// The five-hour meter of each named account, its name in the label: `Work 2h 10m`.
+pub(crate) fn account_meters(
+    accounts: &[(String, PlanLimits)],
+    save_mode_on: bool,
+    now_ms: i64,
+    zone: &TimeZone,
+) -> Vec<Meter> {
+    accounts
+        .iter()
+        .filter_map(|(name, limits)| {
+            let (_, window) =
+                limits.current(now_ms).into_iter().find(|(which, _)| *which == Which::FiveHour)?;
+            let plain = meter(Which::FiveHour, window, save_mode_on, now_ms, zone);
+            Some(Meter {
+                key: format!("account {name}"),
+                label: format!("{name} {}", plain.label),
+                widest: format!("{name} {WIDEST_COUNTDOWN}"),
+                tip: format!("{name}: {}", plain.tip),
+                ..plain
+            })
+        })
+        .collect()
 }
 
 /// Every window whose reading is current, five-hour first.
@@ -286,7 +338,7 @@ mod tests {
             [("2h 10m", "31%".to_owned(), false), ("week", "70%".to_owned(), false)]
         );
         assert_eq!(
-            got.iter().map(|m| (m.key, m.widest)).collect::<Vec<_>>(),
+            got.iter().map(|m| (m.key.as_str(), m.widest.as_str())).collect::<Vec<_>>(),
             [("5h", "4h 59m"), ("week", "week")]
         );
         assert_eq!(
@@ -312,7 +364,37 @@ mod tests {
             week: Some(window(50.0, 3 * 24 * HOUR)),
         };
         let got = meters(Some(stale), true, NOW, &utc);
-        assert_eq!(got.iter().map(|m| m.key).collect::<Vec<_>>(), ["week"]);
+        assert_eq!(got.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(), ["week"]);
+    }
+
+    #[test]
+    fn a_paused_agent_hears_which_other_account_has_the_most_room() {
+        let full = PlanLimits { five_hour: Some(window(100.0, HOUR)), week: None };
+        let others = [
+            (None, "Own sign-in".to_owned(), both(90.0, 10.0)),
+            (Some("work".to_owned()), "Work".to_owned(), both(30.4, 10.0)),
+            (Some("side".to_owned()), "Side".to_owned(), full),
+        ];
+        assert_eq!(most_room(None, &others, NOW).as_deref(), Some("Work has 69% left"));
+        assert_eq!(
+            most_room(Some("work"), &others, NOW).as_deref(),
+            Some("Own sign-in has 10% left")
+        );
+        assert_eq!(most_room(None, &others[2..], NOW), None, "a full account offers no room");
+    }
+
+    #[test]
+    fn each_named_account_shows_its_own_five_hour_meter_with_its_name() {
+        let utc = TimeZone::UTC;
+        let stale = PlanLimits { five_hour: Some(window(99.0, -HOUR)), week: None };
+        let accounts = [("Work".to_owned(), both(62.0, 10.0)), ("Side".to_owned(), stale)];
+        let got = account_meters(&accounts, true, NOW, &utc);
+        assert_eq!(
+            got.iter().map(|m| (m.label.as_str(), m.percent)).collect::<Vec<_>>(),
+            [("Work 2h 10m", 62)]
+        );
+        assert_eq!(got[0].widest, "Work 4h 59m");
+        assert!(got[0].tip.starts_with("Work: 5-hour limit 62%"), "{}", got[0].tip);
     }
 
     #[test]

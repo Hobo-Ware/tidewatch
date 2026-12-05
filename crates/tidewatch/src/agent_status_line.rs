@@ -219,6 +219,7 @@ mod tests {
             session_id: None,
             remote: false,
             dir: None,
+            account: None,
         });
         let worktree = worktree.then(|| Worktree {
             repo: PathBuf::from("/work/web"),

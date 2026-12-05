@@ -75,6 +75,7 @@ struct AgentRef<'a> {
     folder_repo: Option<&'a Path>,
     chosen_name: Option<&'a str>,
     state_key: Option<&'a str>,
+    account: Option<&'a str>,
 }
 
 impl TabRef<'_> {
@@ -85,7 +86,7 @@ impl TabRef<'_> {
                 SavedTab::Shell { dir: dir.to_path_buf(), branch: branch.map(str::to_owned) }
             }
             TabRef::Poofed(record) => SavedTab::Poofed(Box::new(record.clone())),
-            TabRef::Agent(a) => SavedTab::Agent(SavedAgentTab {
+            TabRef::Agent(a) => SavedTab::Agent(Box::new(SavedAgentTab {
                 dir: a.dir.to_path_buf(),
                 branch: a.branch.map(str::to_owned),
                 agent: a.agent.to_owned(),
@@ -99,7 +100,8 @@ impl TabRef<'_> {
                 folder_repo: a.folder_repo.map(Path::to_path_buf),
                 chosen_name: a.chosen_name.map(str::to_owned),
                 state_key: a.state_key.map(str::to_owned),
-            }),
+                account: a.account.map(str::to_owned),
+            })),
         }
     }
 }
@@ -132,6 +134,7 @@ fn agent_ref<'a>(
             .is_none()
             .then(|| agent.run.notes_file.as_deref().and_then(tab_key_of))
             .flatten(),
+        account: launched.account.as_deref(),
     }))
 }
 
@@ -276,6 +279,7 @@ mod tests {
             session_id: session.map(str::to_owned),
             remote: false,
             dir: None,
+            account: None,
         }
     }
 
@@ -376,7 +380,7 @@ mod tests {
                     dir: worktree("calm-comet").path,
                     branch: Some("agent/calm-comet".into()),
                 },
-                SavedTab::Agent(SavedAgentTab {
+                SavedTab::Agent(Box::new(SavedAgentTab {
                     dir: worktree("brave-otter").path,
                     branch: Some("agent/brave-otter".into()),
                     agent: "claude".into(),
@@ -390,7 +394,8 @@ mod tests {
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
-                }),
+                    account: None
+                })),
             ]
         );
     }

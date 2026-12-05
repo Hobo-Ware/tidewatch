@@ -1,11 +1,12 @@
 //! The Agents and profiles page: profiles grouped by agent on the left, the editor card on the right.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, ScrollArea, Sense, Ui,
     UiBuilder, pos2, vec2,
 };
+use tidewatch_core::accounts::Account;
 use tidewatch_core::agents::Level;
 use tidewatch_core::profiles::default_effort_for;
 
@@ -200,6 +201,7 @@ fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Opti
         return None;
     };
     let agents = editor.agents().to_vec();
+    let accounts = editor.accounts().clone();
     let error = editor.error.clone();
     let bar = Bar {
         dirty: editor.dirty,
@@ -220,7 +222,7 @@ fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Opti
             egui::Frame::new().inner_margin(Margin::symmetric(20, 18)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(draft) = editor.selected_draft() {
-                    changed = form(ui, draft, &agents);
+                    changed = form(ui, draft, &agents, &accounts);
                 }
             });
         });
@@ -243,7 +245,12 @@ fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Opti
     action
 }
 
-fn form(ui: &mut Ui, draft: &mut Draft, agents: &[(String, String)]) -> bool {
+fn form(
+    ui: &mut Ui,
+    draft: &mut Draft,
+    agents: &[(String, String)],
+    accounts: &BTreeMap<String, Account>,
+) -> bool {
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = 20.0;
     let previous_model = draft.model.clone();
@@ -265,6 +272,7 @@ fn form(ui: &mut Ui, draft: &mut Draft, agents: &[(String, String)]) -> bool {
         draft.agent.clone_from(&agents[index].0);
         changed = true;
     }
+    changed |= account_pick(ui, draft, accounts);
     ui.add_space(12.0);
     field_label(ui, "Effort");
     ui.add_space(2.0);
@@ -308,6 +316,38 @@ fn form(ui: &mut Ui, draft: &mut Draft, agents: &[(String, String)]) -> bool {
         },
     );
     changed
+}
+
+/// The account row, shown once the profile's agent has an account. A profile on another agent's
+/// account goes back to the CLI's own folder.
+fn account_pick(ui: &mut Ui, draft: &mut Draft, accounts: &BTreeMap<String, Account>) -> bool {
+    let choices = account_choices(accounts, &draft.agent);
+    if !draft.account.is_empty() && !choices.iter().any(|(id, _)| *id == draft.account) {
+        draft.account.clear();
+        return true;
+    }
+    if choices.len() < 2 {
+        return false;
+    }
+    ui.add_space(12.0);
+    field_label(ui, "Account");
+    ui.add_space(2.0);
+    let labels: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
+    let active = choices.iter().position(|(id, _)| *id == draft.account).unwrap_or(0);
+    let id = ui.id().with("profile_account");
+    let picked = segmented::inline_or_chips(ui, id, &labels, &[], &[], active)
+        .map(|index| draft.account.clone_from(&choices[index].0));
+    picked.is_some()
+}
+
+/// `(id, name)` of each account `agent` can run on, the CLI's own folder first with an empty id.
+fn account_choices(accounts: &BTreeMap<String, Account>, agent: &str) -> Vec<(String, String)> {
+    let own = (String::new(), "Own sign-in".to_owned());
+    let named = accounts
+        .iter()
+        .filter(|(_, account)| account.agent == agent)
+        .map(|(id, account)| (id.clone(), account.name.clone()));
+    std::iter::once(own).chain(named).collect()
 }
 
 fn levels(ui: &mut Ui, draft: &mut Draft) -> bool {

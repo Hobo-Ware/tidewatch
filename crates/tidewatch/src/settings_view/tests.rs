@@ -169,6 +169,7 @@ impl Harness {
             general: &general,
             probes: &probes,
             dead_lines: &[],
+            accounts: &std::collections::HashMap::new(),
             read_login: || LoginItem::Off,
             esc_closes: self.esc_closes,
         };
@@ -213,7 +214,7 @@ fn every_page_renders_headless_and_asks_for_nothing_until_clicked() {
 #[test]
 fn a_click_on_a_sidebar_item_opens_its_page_in_sidebar_order() {
     let sections: Vec<Section> = settings().sections().iter().map(|(s, _, _)| *s).collect();
-    assert_eq!(sections.len(), 6);
+    assert_eq!(sections.len(), 7);
     let mut harness = Harness::new(Section::General);
     harness.frame(vec![]);
     for (index, want) in sections.iter().enumerate() {

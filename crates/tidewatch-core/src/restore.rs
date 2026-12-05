@@ -461,7 +461,7 @@ fn agent_resume(
     }
     Ok(TabAction::ResumeAgent {
         agent: tab.agent.clone(),
-        profile: Box::new(Profile { level, ..profile.clone() }),
+        profile: Box::new(Profile { level, account: tab.account.clone(), ..profile.clone() }),
         session_id: id.to_owned(),
         how,
     })
@@ -582,6 +582,7 @@ mod tests {
             setup: String::new(),
             extra_args: ArgList::default(),
             house_style: true,
+            account: None,
         }
     }
 
@@ -596,7 +597,7 @@ mod tests {
         .into_iter()
         .map(|(id, p)| (id.to_owned(), p))
         .collect();
-        Profiles { profile: profile_map, agent: BTreeMap::new() }
+        Profiles { profile: profile_map, agent: BTreeMap::new(), account: BTreeMap::new() }
     }
 
     fn table() -> AgentTable {
@@ -662,7 +663,7 @@ mod tests {
         level: Level,
         id: Option<&str>,
     ) -> SavedTab {
-        SavedTab::Agent(SavedAgentTab {
+        SavedTab::Agent(Box::new(SavedAgentTab {
             dir: PathBuf::from(wt(name)),
             branch: Some(format!("agent/{name}")),
             agent: agent.into(),
@@ -676,7 +677,8 @@ mod tests {
             folder_repo: None,
             chosen_name: None,
             state_key: None,
-        })
+            account: None,
+        }))
     }
 
     fn window(tabs: Vec<SavedTab>) -> SavedWindow {
@@ -902,8 +904,33 @@ mod tests {
         assert_eq!(plan.tabs[0].note(), None);
     }
 
+    #[test]
+    fn a_tab_resumes_on_the_account_it_started_with_whatever_the_profile_says_now() {
+        let table = table();
+        let mut profiles = profiles();
+        profiles.profile.get_mut("builder").unwrap().account = Some("personal".into());
+        let env = RestoreEnv {
+            agents: &table,
+            profiles: &profiles,
+            installed: &everything_installed(),
+            resume: ResumeAgents::Auto,
+            crash_loop: false,
+        };
+        for saved in [Some("work"), None] {
+            let mut tab = agent_tab("a-claude", "claude", "builder", Level::Edits, Some(ID_C));
+            if let SavedTab::Agent(agent) = &mut tab {
+                agent.account = saved.map(str::to_owned);
+            }
+            let plan = plan_window(&window(vec![tab]), &env, &disk_for_all());
+            let TabAction::ResumeAgent { profile, .. } = &plan.tabs[0].action else {
+                panic!("{:?}", plan.tabs[0].action)
+            };
+            assert_eq!(profile.account.as_deref(), saved);
+        }
+    }
+
     fn folder_tab(level: Level) -> SavedTab {
-        SavedTab::Agent(SavedAgentTab {
+        SavedTab::Agent(Box::new(SavedAgentTab {
             dir: PathBuf::from(REPO),
             branch: None,
             agent: "claude".into(),
@@ -917,7 +944,8 @@ mod tests {
             folder_repo: None,
             chosen_name: None,
             state_key: None,
-        })
+            account: None,
+        }))
     }
 
     #[test]
@@ -1069,7 +1097,7 @@ mod tests {
             (Level::Auto, "builder", Some(ID_C)),
             (Level::Edits, "gone-profile", None),
         ] {
-            let tab = SavedTab::Agent(SavedAgentTab {
+            let tab = SavedTab::Agent(Box::new(SavedAgentTab {
                 dir: PathBuf::from(wt("a-claude")),
                 branch: Some("agent/a-claude".into()),
                 agent: "claude".into(),
@@ -1083,7 +1111,8 @@ mod tests {
                 folder_repo: None,
                 chosen_name: None,
                 state_key: None,
-            });
+                account: None,
+            }));
             let plan = plan_with(&window(vec![tab]), &everything_installed(), &disk_for_all());
             assert_eq!(plan.tabs[0].action, TabAction::ShellInstead(Reason::WorkflowRetired));
             assert_eq!(
@@ -1095,7 +1124,7 @@ mod tests {
 
     #[test]
     fn a_workflow_tab_whose_folder_is_gone_is_dropped_not_reopened() {
-        let tab = SavedTab::Agent(SavedAgentTab {
+        let tab = SavedTab::Agent(Box::new(SavedAgentTab {
             dir: PathBuf::from(wt("gone")),
             branch: Some("agent/gone".into()),
             agent: "claude".into(),
@@ -1109,7 +1138,8 @@ mod tests {
             folder_repo: None,
             chosen_name: None,
             state_key: None,
-        });
+            account: None,
+        }));
         let plan = plan_with(&window(vec![tab]), &everything_installed(), &disk_for_all());
         assert_eq!(plan.tabs.len(), 0);
         assert_eq!(plan.skipped.len(), 1);
@@ -1184,7 +1214,7 @@ mod tests {
     #[test]
     fn gemini_resumes_the_latest_session_of_a_folder_so_two_tabs_there_cannot_both() {
         let shared = |id: &str| {
-            SavedTab::Agent(SavedAgentTab {
+            SavedTab::Agent(Box::new(SavedAgentTab {
                 dir: PathBuf::from("/scratch"),
                 branch: None,
                 agent: "gemini".into(),
@@ -1198,7 +1228,8 @@ mod tests {
                 folder_repo: None,
                 chosen_name: None,
                 state_key: None,
-            })
+                account: None,
+            }))
         };
         let other = SavedWindow {
             dir: PathBuf::from("/scratch"),

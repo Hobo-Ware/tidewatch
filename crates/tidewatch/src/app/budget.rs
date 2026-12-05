@@ -16,7 +16,11 @@ impl Tidewatch {
             .tabs
             .items()
             .iter()
-            .filter_map(|tab| Some((tab.id, tab.pane.agent.as_ref()?.run.notes_file.clone()?)))
+            .filter_map(|tab| {
+                let agent = tab.pane.agent.as_ref()?;
+                let account = agent.launched.as_ref().and_then(|l| l.account.clone());
+                Some((tab.id, agent.run.notes_file.clone()?, account))
+            })
             .collect();
         self.budget.look(&tabs, now_ms, ctx);
         if let Some(notice) = self.budget.tick(now_ms) {
@@ -58,11 +62,58 @@ impl Tidewatch {
     }
 
     pub(super) fn budget_meters(&self) -> Vec<Meter> {
-        token_budget::meters(
-            self.budget.limits(),
-            self.budget.enabled(),
-            wall_ms() as i64,
-            &jiff::tz::TimeZone::system(),
-        )
+        let (now_ms, zone) = (wall_ms() as i64, jiff::tz::TimeZone::system());
+        let named: Vec<_> = self
+            .budget
+            .by_account()
+            .into_iter()
+            .map(|(id, limits)| (self.account_name(&id), limits))
+            .collect();
+        let mut meters =
+            token_budget::meters(self.budget.limits(), self.budget.enabled(), now_ms, &zone);
+        meters.extend(token_budget::account_meters(&named, self.budget.enabled(), now_ms, &zone));
+        meters
+    }
+
+    /// The name the owner gave account `id`, or the id when it is gone from `profiles.toml`.
+    pub(super) fn account_name(&self, id: &str) -> String {
+        self.catalog
+            .profiles()
+            .and_then(|profiles| profiles.account.get(id))
+            .map_or_else(|| id.to_owned(), |account| account.name.clone())
+    }
+
+    /// `continues 23:00 · Work has 70% left`: when the paused tab's own account resets, and which
+    /// other account has room now.
+    pub(super) fn paused_note(
+        &self,
+        tab: u64,
+        now_ms: i64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<String> {
+        let account = self.account_of_tab(tab);
+        let resumes =
+            token_budget::continues_at(self.budget.limits_of(account.as_deref()), now_ms, zone);
+        let mut others: Vec<_> = self
+            .budget
+            .by_account()
+            .into_iter()
+            .map(|(id, limits)| (Some(id.clone()), self.account_name(&id), limits))
+            .collect();
+        if account.is_some()
+            && let Some(own) = self.budget.limits_of(None)
+        {
+            others.push((None, "Own sign-in".to_owned(), own));
+        }
+        let room = token_budget::most_room(account.as_deref(), &others, now_ms);
+        match (resumes, room) {
+            (Some(resumes), Some(room)) => Some(format!("{resumes} \u{b7} {room}")),
+            (resumes, room) => resumes.or(room),
+        }
+    }
+
+    /// The account the tab's agent signed in with.
+    pub(super) fn account_of_tab(&self, tab: u64) -> Option<String> {
+        self.tabs.agent(tab)?.launched.as_ref()?.account.clone()
     }
 }

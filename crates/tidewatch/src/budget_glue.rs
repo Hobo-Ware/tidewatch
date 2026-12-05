@@ -23,10 +23,15 @@ const FAKE_CONTEXT: Context =
 
 type Looked = Vec<(u64, Reading)>;
 
+/// An agent tab the budget reads: its id, the notes file its state sits beside, and the account
+/// it signed in with (`None`: the CLI's own sign-in).
+pub(crate) type BudgetTab = (u64, PathBuf, Option<String>);
+
 pub(crate) struct Host {
     enabled: bool,
     fake: Option<PlanLimits>,
     readings: HashMap<u64, Reading>,
+    accounts: HashMap<u64, Option<String>>,
     limits: Option<PlanLimits>,
     mode: SaveMode,
     jobs: Jobs<Looked>,
@@ -41,6 +46,7 @@ impl Host {
             enabled,
             fake,
             readings: HashMap::new(),
+            accounts: HashMap::new(),
             limits: fake,
             mode: SaveMode::default(),
             jobs: Jobs::new(),
@@ -57,8 +63,38 @@ impl Host {
         self.enabled = enabled;
     }
 
+    /// The limits of the CLI's own sign-in: what save mode and the plain meters follow. Without any
+    /// tab on it, the newest reading of any account.
     pub(crate) fn limits(&self) -> Option<PlanLimits> {
         self.limits
+    }
+
+    /// The newest limits an agent on `account` reported.
+    pub(crate) fn limits_of(&self, account: Option<&str>) -> Option<PlanLimits> {
+        self.fake.or_else(|| {
+            statusline::newest_limits(
+                self.readings
+                    .iter()
+                    .filter(|(tab, _)| self.account_of(**tab) == account)
+                    .map(|(_, reading)| reading),
+            )
+        })
+    }
+
+    /// The newest limits of each named account that has a reading, by account id.
+    pub(crate) fn by_account(&self) -> Vec<(String, PlanLimits)> {
+        let mut ids: Vec<&str> = self.accounts.values().filter_map(Option::as_deref).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().filter_map(|id| Some((id.to_owned(), self.limits_of(Some(id))?))).collect()
+    }
+
+    fn account_of(&self, tab: u64) -> Option<&str> {
+        self.accounts.get(&tab).and_then(Option::as_deref)
+    }
+
+    fn own_limits(&self) -> Option<PlanLimits> {
+        self.limits_of(None).or_else(|| statusline::newest_limits(self.readings.values()))
     }
 
     /// The tab's session cost in USD, when its status line has reported one.
@@ -83,11 +119,12 @@ impl Host {
 
     /// Takes what a finished look found, and starts another when the last one was 5 s ago. `tabs`
     /// are the agent tabs and the notes file each keeps its state beside.
-    pub(crate) fn look(&mut self, tabs: &[(u64, PathBuf)], now_ms: i64, ctx: &egui::Context) {
+    pub(crate) fn look(&mut self, tabs: &[BudgetTab], now_ms: i64, ctx: &egui::Context) {
+        self.accounts = tabs.iter().map(|(tab, _, account)| (*tab, account.clone())).collect();
         for found in self.jobs.drain() {
             self.looking = false;
             self.readings = found.into_iter().collect();
-            self.limits = self.fake.or_else(|| statusline::newest_limits(self.readings.values()));
+            self.limits = self.fake.or_else(|| self.own_limits());
         }
         let due = self.last_look_ms.is_none_or(|at| now_ms - at >= LOOK_EVERY_MS);
         if self.looking || !due || tabs.is_empty() {
@@ -96,7 +133,7 @@ impl Host {
         self.looking = true;
         self.last_look_ms = Some(now_ms);
         let files: Vec<(u64, PathBuf)> =
-            tabs.iter().map(|(tab, notes)| (*tab, plan_limits_file_beside(notes))).collect();
+            tabs.iter().map(|(tab, notes, _)| (*tab, plan_limits_file_beside(notes))).collect();
         self.jobs.spawn(ctx, move || {
             files
                 .into_iter()
@@ -174,12 +211,43 @@ mod tests {
             enabled,
             fake: limits,
             readings: HashMap::new(),
+            accounts: HashMap::new(),
             limits,
             mode: SaveMode::default(),
             jobs: Jobs::new(),
             looking: false,
             last_look_ms: None,
         }
+    }
+
+    fn reading(five_hour: f64, read_ms: i64) -> Reading {
+        let window = Window { used_pct: five_hour, resets_at_ms: Some(NOW + HOUR_MS) };
+        Reading {
+            limits: PlanLimits { five_hour: Some(window), week: None },
+            cost_usd: None,
+            context: None,
+            read_ms,
+        }
+    }
+
+    #[test]
+    fn each_account_keeps_its_own_limits_and_the_own_sign_in_leads() {
+        let mut host = host(true, None);
+        host.readings =
+            [(1, reading(20.0, 10)), (2, reading(90.0, 30)), (3, reading(70.0, 20))].into();
+        host.accounts =
+            [(1, None), (2, Some("work".to_owned())), (3, Some("work".to_owned()))].into();
+        let five =
+            |limits: Option<PlanLimits>| limits.and_then(|l| l.five_hour).map(|w| w.used_pct);
+        assert_eq!(five(host.own_limits()), Some(20.0), "the newest work reading does not win");
+        assert_eq!(five(host.limits_of(Some("work"))), Some(90.0));
+        let by = host.by_account();
+        assert_eq!(
+            by.iter().map(|(id, l)| (id.as_str(), five(Some(*l)))).collect::<Vec<_>>(),
+            [("work", Some(90.0))]
+        );
+        host.readings.remove(&1);
+        assert_eq!(five(host.own_limits()), Some(90.0), "with no own tab, any account's reading");
     }
 
     #[test]
@@ -210,7 +278,7 @@ mod tests {
         notes
     }
 
-    fn settle(host: &mut Host, tabs: &[(u64, PathBuf)], now_ms: i64) {
+    fn settle(host: &mut Host, tabs: &[BudgetTab], now_ms: i64) {
         let ctx = egui::Context::default();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         host.look(tabs, now_ms, &ctx);
@@ -230,7 +298,7 @@ mod tests {
         let old = save_reading(dir.path(), "old", FIVE, NOW - 9_000);
         let new = save_reading(dir.path(), "new", BOTH, NOW);
         let none = dir.path().join("none").join("notes.json");
-        let tabs = [(1, old), (2, new), (3, none)];
+        let tabs = [(1, old, None), (2, new, None), (3, none, None)];
         let mut host = host(true, None);
         assert_eq!(host.limits(), None);
         settle(&mut host, &tabs, NOW);
@@ -249,7 +317,7 @@ mod tests {
     fn a_reading_at_the_threshold_starts_save_mode_and_its_reset_passing_ends_it() {
         let dir = tempfile::tempdir().unwrap();
         let notes = save_reading(dir.path(), "tab", BOTH, 1);
-        let tabs = [(1, notes)];
+        let tabs = [(1, notes, None)];
         let mut host = host(true, None);
         settle(&mut host, &tabs, 1);
         assert_eq!(host.tick(1).map(|notice| notice.used_pct), Some(84));
@@ -263,7 +331,7 @@ mod tests {
     fn a_look_runs_at_most_every_five_seconds_and_never_without_tabs() {
         let dir = tempfile::tempdir().unwrap();
         let notes = save_reading(dir.path(), "tab", FIVE, NOW);
-        let tabs = [(1, notes.clone())];
+        let tabs = [(1, notes.clone(), None)];
         let mut host = host(true, None);
         host.look(&[], NOW, &egui::Context::default());
         assert_eq!(host.last_look_ms, None);
@@ -286,10 +354,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = save_reading(dir.path(), "tab", BOTH, NOW);
         let mut host = host(true, None);
-        settle(&mut host, &[(1, notes)], NOW);
+        settle(&mut host, &[(1, notes, None)], NOW);
         assert!(host.limits().is_some());
         let other = dir.path().join("other").join("notes.json");
-        settle(&mut host, &[(2, other)], NOW + 5_000);
+        settle(&mut host, &[(2, other, None)], NOW + 5_000);
         assert_eq!(host.limits(), None);
         assert_eq!(host.cost_of(1), None);
     }
@@ -299,7 +367,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = save_reading(dir.path(), "tab", FIVE, NOW);
         let mut host = host(true, fake("90@1h", NOW));
-        settle(&mut host, &[(1, notes)], NOW);
+        settle(&mut host, &[(1, notes, None)], NOW);
         assert_eq!(host.limits().and_then(|l| l.five_hour).map(|w| w.used_pct), Some(90.0));
     }
 }

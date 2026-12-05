@@ -66,7 +66,7 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
             focus_mode: false,
             tabs: vec![
                 SavedTab::Main,
-                SavedTab::Agent(SavedAgentTab {
+                SavedTab::Agent(Box::new(SavedAgentTab {
                     dir: worktree.path.clone(),
                     branch: Some(worktree.branch.clone()),
                     agent: "claude".into(),
@@ -80,7 +80,8 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
-                }),
+                    account: None,
+                })),
             ],
             parked: Vec::new(),
             main_splits: None,
@@ -99,10 +100,12 @@ fn plan(f: &Fixture, window: &SavedWindow) -> restore::WindowPlan {
         setup: String::new(),
         extra_args: ArgList::default(),
         house_style: true,
+        account: None,
     };
     let profiles = Profiles {
         profile: BTreeMap::from([("builder".to_owned(), profile)]),
         agent: BTreeMap::new(),
+        account: BTreeMap::new(),
     };
     let installed = ["claude".to_owned()];
     let env = RestoreEnv {

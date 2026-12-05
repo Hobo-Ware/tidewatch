@@ -376,7 +376,7 @@ impl Tidewatch {
         if line.label == agent_status_line::PAUSED {
             let zone = jiff::tz::TimeZone::system();
             let now_ms = tidewatch_core::clock::now_ms();
-            line.note = crate::token_budget::continues_at(self.budget.limits(), now_ms, &zone);
+            line.note = self.paused_note(self.tabs.items()[self.tabs.active()].id, now_ms, &zone);
         }
         let rect = layout::band_above(terminal, agent_status_line::HEIGHT);
         let out = agent_status_line::show(ui, rect, &line, self.dev_remote_popover);

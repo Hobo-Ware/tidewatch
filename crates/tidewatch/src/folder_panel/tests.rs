@@ -18,6 +18,7 @@ fn agent(dir: Option<&str>) -> AgentTab {
         session_id: None,
         remote: false,
         dir: dir.map(PathBuf::from),
+        account: None,
     });
     agent
 }

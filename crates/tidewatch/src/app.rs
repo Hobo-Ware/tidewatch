@@ -3,6 +3,7 @@
 //! Git work for worktree tabs and for the panes runs on `jobs` threads; its results are applied at
 //! the top of the next frame.
 
+mod accounts;
 mod agents;
 mod amphetamine;
 mod autofetch;
@@ -226,6 +227,7 @@ pub(crate) struct Tidewatch {
     done_check: done_check_glue::Host,
     keep_awake: keep_awake_glue::Host<RealHold>,
     budget: budget_glue::Host,
+    accounts: crate::accounts_glue::Host,
     autofetch: autofetch_glue::Host,
     amphetamine: amphetamine_glue::Host<Box<dyn Hold>>,
     amphetamine_view: amphetamine_view::Memory,
@@ -508,6 +510,7 @@ impl Tidewatch {
             done_check,
             keep_awake,
             budget,
+            accounts: crate::accounts_glue::Host::new(),
             autofetch,
             amphetamine,
             amphetamine_view: amphetamine_view::Memory::from_env(),

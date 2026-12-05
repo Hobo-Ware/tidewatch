@@ -51,6 +51,18 @@ impl ConfigFiles {
         Self::resolve(home, |name| std::env::var_os(name))
     }
 
+    /// The same files with `cli`'s config folder moved to `dir`, for an account's own folder.
+    #[must_use]
+    pub fn in_folder(mut self, cli: TrustCli, dir: &Path) -> Self {
+        match cli {
+            TrustCli::Claude => self.claude = dir.join(".claude.json"),
+            TrustCli::Copilot => self.copilot = dir.join("config.json"),
+            TrustCli::Codex => self.codex = dir.join("config.toml"),
+            TrustCli::Gemini => {}
+        }
+        self
+    }
+
     #[must_use]
     pub fn file(&self, cli: TrustCli) -> Option<&Path> {
         match cli {
@@ -85,6 +97,12 @@ impl Grant {
     #[must_use]
     pub fn new(paths: &TidewatchPaths, files: ConfigFiles) -> Self {
         Self { files, root: paths.root().to_path_buf(), record_file: paths.trust_file() }
+    }
+
+    /// The same consent for an account whose config folder is `dir`.
+    #[must_use]
+    pub fn in_folder(&self, cli: TrustCli, dir: &Path) -> Self {
+        Self { files: self.files.clone().in_folder(cli, dir), ..self.clone() }
     }
 
     #[must_use]

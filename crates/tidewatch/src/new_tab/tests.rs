@@ -162,6 +162,39 @@ fn an_empty_message_starts_the_agent_idle() {
 }
 
 #[test]
+fn the_account_row_offers_the_agents_accounts_and_the_request_carries_the_pick() {
+    use tidewatch_core::accounts::Account;
+    let plain = catalog();
+    let state = in_agent_form(Group::Repo, &plain, None);
+    assert_eq!(
+        state.account_choices(&plain),
+        Vec::<(String, String)>::new(),
+        "no accounts, no row"
+    );
+
+    let mut profiles = Profiles::seeded(&["claude".to_owned(), "copilot".to_owned()]);
+    let work = Account { name: "Work".into(), agent: "claude".into() };
+    let side = Account { name: "Side".into(), agent: "codex".into() };
+    profiles.account = [("work".to_owned(), work), ("side".to_owned(), side)].into();
+    profiles.profile.get_mut("reviewer").unwrap().account = Some("work".into());
+    let catalog = catalog_with(profiles);
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    state.select_id("builder", &catalog);
+    let names: Vec<String> = state.account_choices(&catalog).into_iter().map(|c| c.1).collect();
+    assert_eq!(names, ["Own sign-in", "Work"], "only the claude account");
+    assert_eq!(state.account(&catalog), "");
+    state.set_account("work".into(), &catalog);
+    let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
+    assert_eq!(request.profile.account.as_deref(), Some("work"));
+
+    state.select_id("reviewer", &catalog);
+    assert_eq!(state.account(&catalog), "work", "the reviewer's own account");
+    state.set_account(String::new(), &catalog);
+    let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
+    assert_eq!(request.profile.account, None, "picked the own sign-in for this tab");
+}
+
+#[test]
 fn picking_a_profile_takes_its_level_and_clears_the_error() {
     let catalog = catalog();
     let mut state = in_agent_form(Group::Repo, &catalog, None);
@@ -428,6 +461,7 @@ fn custom_catalog() -> Catalog {
             setup: String::new(),
             extra_args: ArgList::default(),
             house_style: false,
+            account: None,
         },
     );
     catalog_with(profiles)

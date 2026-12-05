@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::Account;
 use crate::agents::{Agent, AgentOverride, AgentTable, ArgList, Level};
 use crate::effort_migration;
 use crate::fsutil::save_toml;
@@ -42,6 +43,9 @@ pub struct Profile {
     pub extra_args: ArgList,
     #[serde(default = "yes")]
     pub house_style: bool,
+    /// The `[account.<id>]` the agent signs in with; `None` is the CLI's own folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Profile {
@@ -67,6 +71,7 @@ impl Profile {
             setup: String::new(),
             extra_args: ArgList::default(),
             house_style: true,
+            account: None,
         }
     }
 }
@@ -77,6 +82,8 @@ pub struct Profiles {
     pub profile: BTreeMap<String, Profile>,
     #[serde(default)]
     pub agent: BTreeMap<String, AgentOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub account: BTreeMap<String, Account>,
 }
 
 /// Agents ordered by how good a default they make: verified ones first, Codex last.
@@ -195,7 +202,7 @@ impl Profiles {
                 seed_profile(agent, position == 0, "reviewer", "Reviewer", Level::Plan),
             ]);
         }
-        Self { profile, agent: BTreeMap::new() }
+        Self { profile, agent: BTreeMap::new(), account: BTreeMap::new() }
     }
 
     /// Removes the `*-builder-yolo` profiles that earlier versions seeded, but only the ones still
@@ -260,6 +267,7 @@ fn seed_profile(
         setup: String::new(),
         extra_args: ArgList::default(),
         house_style: true,
+        account: None,
     };
     if agent.id == "claude" {
         let model = if level == Level::Plan { "sonnet" } else { "opus" };
@@ -471,6 +479,7 @@ mod tests {
                 setup: String::new(),
                 extra_args: ArgList::default(),
                 house_style: true,
+                account: None,
             },
         );
         let before = profiles.clone();

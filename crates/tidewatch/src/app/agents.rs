@@ -43,6 +43,18 @@ impl Tidewatch {
             agent_jobs::Done::Probed { agent, availability } => {
                 self.catalog.set_availability(&agent, availability);
             }
+            agent_jobs::Done::AccountsSaved { result, profiles } => match result {
+                Ok(()) => {
+                    let probes = self.catalog.set_profiles(profiles.clone());
+                    self.probe_agents(probes, ctx);
+                    if let Some(settings) = &mut self.settings {
+                        settings.profiles.accounts_saved(profiles);
+                    }
+                }
+                Err(message) => {
+                    self.show_toast(format!("Could not save the accounts: {message}"), ctx);
+                }
+            },
             agent_jobs::Done::Saved { result, profiles } => match result {
                 Ok(()) => {
                     let probes = self.catalog.set_profiles(profiles.clone());
