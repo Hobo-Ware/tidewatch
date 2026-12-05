@@ -1,6 +1,9 @@
-//! The command palette's data: the command table plus the open tabs and repos, and the profiles,
-//! a fuzzy filter over their labels, and the selection. The matcher follows Kelp's palette.
-//! `palette_view` draws it.
+//! The command palette's data: the command table plus every tab of every repo of the window
+//! (the repo on show first, a row of another repo named after its repo), the repos and the
+//! profiles, a fuzzy filter over each label and its detail (a tab's branch and status word), and
+//! the selection. The matcher follows Kelp's palette. `palette_view` draws it.
+
+use tidewatch_core::panel_view::Tone;
 
 use crate::commands::{Chord, Command, Group, Platform, TABLE};
 
@@ -89,6 +92,8 @@ pub(crate) enum Target {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Item {
     pub(crate) label: String,
+    /// Muted words after the label that a query also finds: a tab's branch and status word.
+    pub(crate) detail: String,
     pub(crate) keys: String,
     pub(crate) kind: &'static str,
     pub(crate) target: Target,
@@ -98,16 +103,48 @@ pub(crate) struct Item {
 pub(crate) struct TabRow {
     pub(crate) title: String,
     pub(crate) parked: bool,
+    /// The index of its repo in `Sources::repos`.
+    pub(crate) repo: usize,
+    pub(crate) branch: String,
+    pub(crate) status: Option<&'static str>,
 }
 
 impl TabRow {
     pub(crate) fn new(title: impl Into<String>, parked: bool) -> Self {
-        Self { title: title.into(), parked }
+        Self { title: title.into(), parked, repo: 0, branch: String::new(), status: None }
+    }
+
+    pub(crate) fn placed(self, repo: usize, branch: &str, tone: Option<Tone>) -> Self {
+        Self { repo, branch: branch.to_owned(), status: tone.and_then(status_word), ..self }
+    }
+
+    fn detail(&self) -> String {
+        let branch = (self.branch != self.title).then_some(self.branch.as_str());
+        [branch, self.status]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ")
     }
 }
 
-/// What the app has open right now: the tabs of the repo on show (and which one is active), the
-/// repos of the window (and which one is on show). Profile entries are `(id, name)`.
+/// The word a tab's status is found by; a plain shell has none.
+pub(crate) fn status_word(tone: Tone) -> Option<&'static str> {
+    match tone {
+        Tone::Setup | Tone::Working => Some("working"),
+        Tone::Needs | Tone::Blocked => Some("needs you"),
+        Tone::Waiting => Some("waiting"),
+        Tone::Done => Some("done"),
+        Tone::Failed => Some("failed"),
+        Tone::Stopped => Some("stopped"),
+        Tone::Shell => None,
+    }
+}
+
+/// What the app has open right now: every tab of the window in its list order (`active` is the
+/// selected one's index there, `TabRow::repo` its repo), the repos of the window (and which one
+/// is on show). Profile entries are `(id, name)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sources {
     pub(crate) tabs: Vec<TabRow>,
@@ -134,13 +171,14 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         .filter(|entry| several || !entry.command.needs_several_repos())
         .map(|entry| Item {
             label: entry.title.to_owned(),
+            detail: String::new(),
             keys: entry.chord(platform).map_or_else(String::new, Chord::label),
             kind: group_kind(entry.group),
             target: Target::Command(entry.command),
         });
     let mut shown = 0;
     let mut tabs = Vec::new();
-    for (i, tab) in sources.tabs.iter().enumerate() {
+    for (i, tab) in sources.tabs.iter().enumerate().filter(|(_, tab)| tab.repo == sources.repo) {
         shown += usize::from(!tab.parked);
         if i == sources.active {
             continue;
@@ -153,12 +191,31 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
                 Command::SelectTab(shown - 1).keys_on(platform),
             )
         };
-        tabs.push(Item { label, keys, kind: "tab", target: Target::Tab(i) });
+        tabs.push(Item { label, detail: tab.detail(), keys, kind: "tab", target: Target::Tab(i) });
+    }
+    let mut elsewhere: Vec<(usize, &TabRow)> =
+        sources.tabs.iter().enumerate().filter(|(_, tab)| tab.repo != sources.repo).collect();
+    elsewhere.sort_by_key(|(_, tab)| tab.repo);
+    for (i, tab) in elsewhere {
+        let repo = sources.repos.get(tab.repo).map_or("", String::as_str);
+        let label = if tab.parked {
+            format!("Open parked tab in {repo}: {}", tab.title)
+        } else {
+            format!("Switch to {repo}: {}", tab.title)
+        };
+        tabs.push(Item {
+            label,
+            detail: tab.detail(),
+            keys: String::new(),
+            kind: "tab",
+            target: Target::Tab(i),
+        });
     }
     let repos =
         sources.repos.iter().enumerate().filter(|(i, _)| *i != sources.repo).map(|(i, label)| {
             Item {
                 label: format!("Switch to repo: {label}"),
+                detail: String::new(),
                 keys: String::new(),
                 kind: "repo",
                 target: Target::Repo(i),
@@ -170,21 +227,30 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
     ]
     .into_iter()
     .flatten()
-    .map(|(label, target, keys)| Item { label: label.to_owned(), keys, kind: "repo", target });
+    .map(|(label, target, keys)| Item {
+        label: label.to_owned(),
+        detail: String::new(),
+        keys,
+        kind: "repo",
+        target,
+    });
     let profiles = sources.profiles.iter().map(|(id, name)| Item {
         label: format!("New tab: {name}"),
+        detail: String::new(),
         keys: String::new(),
         kind: "profile",
         target: Target::Profile(id.clone()),
     });
     let change = Item {
         label: "Change this tab...".to_owned(),
+        detail: String::new(),
         keys: String::new(),
         kind: "tabs",
         target: Target::ChangeTab,
     };
     let message_all = Item {
         label: "Message all agents".to_owned(),
+        detail: String::new(),
         keys: String::new(),
         kind: "tabs",
         target: Target::MessageAll,
@@ -201,7 +267,7 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Hit {
     pub(crate) item: usize,
-    /// The matched letters of the label, or of `alias` when that is what matched.
+    /// The matched letters of `searched`, or of `alias` when that is what matched.
     pub(crate) positions: Vec<usize>,
     pub(crate) alias: Option<&'static str>,
 }
@@ -212,7 +278,7 @@ pub(crate) fn filter(items: &[Item], query: &str) -> Vec<Hit> {
         .iter()
         .enumerate()
         .filter_map(|(item, entry)| {
-            if let Some(m) = fuzzy(query, &entry.label) {
+            if let Some(m) = fuzzy(query, &searched(entry)) {
                 return Some((m.score, Hit { item, positions: m.positions, alias: None }));
             }
             let alias = match entry.target {
@@ -227,6 +293,16 @@ pub(crate) fn filter(items: &[Item], query: &str) -> Vec<Hit> {
         hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     }
     hits.into_iter().map(|(_, hit)| hit).collect()
+}
+
+/// The text a query is matched against: the label, then the detail after one space, so a mark
+/// past the label's last letter falls on the detail.
+pub(crate) fn searched(item: &Item) -> std::borrow::Cow<'_, str> {
+    if item.detail.is_empty() {
+        std::borrow::Cow::Borrowed(&item.label)
+    } else {
+        std::borrow::Cow::Owned(format!("{} {}", item.label, item.detail))
+    }
 }
 
 /// The label over a group of rows: what `Item::kind` stands for.
@@ -489,6 +565,112 @@ mod tests {
         assert_eq!(twelfth.keys, "");
     }
 
+    fn window() -> Sources {
+        let rows = [
+            ("main", 0, "main", None, false),
+            ("calm-comet", 0, "feat/comet", Some(Tone::Working), false),
+            ("main", 1, "trunk", None, false),
+            ("login-fix", 1, "fix/oauth", Some(Tone::Needs), false),
+            ("old-docs", 1, "docs/old", Some(Tone::Done), true),
+            ("main", 2, "main", None, false),
+            ("brave-otter", 0, "feat/otter", Some(Tone::Failed), true),
+        ];
+        Sources {
+            tabs: rows
+                .into_iter()
+                .map(|(title, repo, branch, tone, parked)| {
+                    TabRow::new(title, parked).placed(repo, branch, tone)
+                })
+                .collect(),
+            active: 1,
+            repos: vec!["web".into(), "api".into(), "cli".into()],
+            repo: 0,
+            profiles: Vec::new(),
+        }
+    }
+
+    fn tab_rows(sources: &Sources) -> Vec<(String, String, Target)> {
+        items(sources, Platform::Mac)
+            .into_iter()
+            .filter(|item| item.kind == "tab")
+            .map(|item| (item.label, item.detail, item.target))
+            .collect()
+    }
+
+    #[test]
+    fn every_repos_tabs_are_listed_the_repo_on_show_first_and_the_others_by_repo_name() {
+        let rows = tab_rows(&window());
+        let want = [
+            ("Switch to tab 1: main", "", 0),
+            ("Open parked tab: brave-otter", "feat/otter \u{b7} failed", 6),
+            ("Switch to api: main", "trunk", 2),
+            ("Switch to api: login-fix", "fix/oauth \u{b7} needs you", 3),
+            ("Open parked tab in api: old-docs", "docs/old \u{b7} done", 4),
+            ("Switch to cli: main", "", 5),
+        ];
+        let want: Vec<_> = want
+            .into_iter()
+            .map(|(label, detail, i)| (label.to_owned(), detail.to_owned(), Target::Tab(i)))
+            .collect();
+        assert_eq!(rows, want);
+        let keys: Vec<String> = items(&window(), Platform::Mac)
+            .into_iter()
+            .filter(|item| matches!(item.target, Target::Tab(2..=5)))
+            .map(|item| item.keys)
+            .collect();
+        assert!(keys.iter().all(String::is_empty), "no chord reaches another repo: {keys:?}");
+    }
+
+    #[test]
+    fn a_tab_of_any_repo_is_found_by_its_title_branch_repo_or_status_word() {
+        let all = items(&window(), Platform::Mac);
+        let first =
+            |query: &str| filter(&all, query).first().map(|hit| all[hit.item].target.clone());
+        let cases = [
+            ("login", Target::Tab(3)),
+            ("fix/oauth", Target::Tab(3)),
+            ("needs you", Target::Tab(3)),
+            ("api: login", Target::Tab(3)),
+            ("docs/old", Target::Tab(4)),
+            ("trunk", Target::Tab(2)),
+            ("failed", Target::Tab(6)),
+            ("cli: main", Target::Tab(5)),
+        ];
+        for (query, want) in cases {
+            assert_eq!(first(query), Some(want), "{query}");
+        }
+    }
+
+    #[test]
+    fn a_match_in_the_detail_marks_letters_past_the_label() {
+        let all = items(&window(), Platform::Mac);
+        let hit = filter(&all, "oauth").into_iter().next().unwrap();
+        let item = &all[hit.item];
+        let label_len = item.label.chars().count();
+        assert!(hit.positions.iter().all(|&at| at > label_len), "{:?}", hit.positions);
+        let marked: String =
+            hit.positions.iter().map(|&at| searched(item).chars().nth(at).unwrap()).collect();
+        assert_eq!(marked, "oauth");
+    }
+
+    #[test]
+    fn status_words_name_what_the_owner_searches_for() {
+        let cases = [
+            (Tone::Setup, Some("working")),
+            (Tone::Working, Some("working")),
+            (Tone::Needs, Some("needs you")),
+            (Tone::Blocked, Some("needs you")),
+            (Tone::Waiting, Some("waiting")),
+            (Tone::Done, Some("done")),
+            (Tone::Failed, Some("failed")),
+            (Tone::Stopped, Some("stopped")),
+            (Tone::Shell, None),
+        ];
+        for (tone, want) in cases {
+            assert_eq!(status_word(tone), want, "{tone:?}");
+        }
+    }
+
     #[test]
     fn an_empty_query_keeps_list_order() {
         let all = items(&sources(), Platform::Mac);
@@ -533,7 +715,13 @@ mod tests {
     }
 
     fn item(kind: &'static str) -> Item {
-        Item { label: kind.to_owned(), keys: String::new(), kind, target: Target::OpenRepo }
+        Item {
+            label: kind.to_owned(),
+            detail: String::new(),
+            keys: String::new(),
+            kind,
+            target: Target::OpenRepo,
+        }
     }
 
     #[test]

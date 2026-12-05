@@ -1,6 +1,6 @@
 //! The chat list, the window's left column: Today, then a folding section per repo with its
-//! pinned main row and its tabs as chat rows, the Parked pill pinned under the rows, and the New
-//! agent button.
+//! pinned main row and its tabs as chat rows, the Parked pill pinned under the rows, the New
+//! agent button and under it the Find an agent hint that opens the palette.
 
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use crate::pane::{Body, Pane};
 use crate::park::Fits;
 use crate::progress_model::{TabRing, tab_ring};
 use crate::remote_pill::Popover;
-use crate::screen_kit::{Size, body, heading, primary_button_keyed};
+use crate::screen_kit::{Size, body, heading, key_link, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
 use crate::{overview_view, status_view};
@@ -57,6 +57,7 @@ const FOOTER_H: f32 = 64.0;
 /// The band under the rows the Parked pill takes while it shows or a row is dragged.
 const PILL_SLOT: f32 = pill::PILL_H + 8.0;
 const NEW_AGENT: &str = "New agent";
+const FIND_AGENT: &str = "Find an agent";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
 #[derive(Default)]
@@ -113,6 +114,8 @@ pub(crate) struct ListOut {
     pub(crate) fold: Option<usize>,
     pub(crate) today: bool,
     pub(crate) new_tab: bool,
+    /// The Find an agent hint under New agent was clicked.
+    pub(crate) palette: bool,
     /// How many rows the list has room for, before and after the Parked pill takes one.
     pub(crate) fits: Option<Fits>,
 }
@@ -174,6 +177,9 @@ impl Tidewatch {
         }
         if out.new_tab {
             frame.actions.push(Action::New);
+        }
+        if out.palette {
+            self.open_palette("");
         }
         if let Some(group) = out.fold {
             let dir = self.workspaces[group].dir().to_path_buf();
@@ -399,7 +405,9 @@ where
     pill_place(ui, inputs.parked, actions);
     pill::set_hot(ui.ctx(), over_pill);
     pill::set_dragging(ui.ctx(), any_drag);
-    out.new_tab = footer(ui, full);
+    let pressed = footer(ui, full);
+    out.new_tab = pressed == Some(FooterPick::NewAgent);
+    out.palette = pressed == Some(FooterPick::FindAgent);
     out
 }
 
@@ -728,24 +736,31 @@ fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: e
     painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
 }
 
-/// The New agent button and the repo keys under it; true when the button was pressed.
-fn footer(ui: &mut egui::Ui, full: Rect) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FooterPick {
+    NewAgent,
+    FindAgent,
+}
+
+/// The New agent button and the Find an agent hint under it; what was clicked.
+fn footer(ui: &mut egui::Ui, full: Rect) -> Option<FooterPick> {
     let area = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOTER_H + 8.0), full.max);
-    let mut pressed = false;
+    let mut pressed = None;
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         ui.vertical_centered(|ui| {
-            pressed =
-                primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
-                    .on_hover_text("A new tab: agent, Meeseeks, shell or resume")
-                    .clicked();
+            if primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
+                .on_hover_text("A new tab: agent, Meeseeks, shell or resume")
+                .clicked()
+            {
+                pressed = Some(FooterPick::NewAgent);
+            }
             ui.add_space(4.0);
-            let hint = format!(
-                "Repos {} {} \u{b7} {}",
-                Command::PrevRepo.keys(),
-                Command::NextRepo.keys(),
-                crate::commands::palette_keys(),
-            );
-            ui.label(egui::RichText::new(hint).font(body(LINE_PX)).color(brand::faint()));
+            if key_link(ui, FIND_AGENT, &crate::commands::palette_keys())
+                .on_hover_text("Search every agent of every repo by name, branch or status")
+                .clicked()
+            {
+                pressed = Some(FooterPick::FindAgent);
+            }
         });
     });
     pressed
