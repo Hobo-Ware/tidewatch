@@ -49,8 +49,7 @@ const CHIP_CHARS: usize = 18;
 const CHIP_ROWS_MAX: usize = 3;
 const MASCOT_H: f32 = 120.0;
 const BADGE_H: f32 = 16.0;
-const GRID_ICON: &str = "\u{E464}";
-const FACE_GLYPH: f32 = 16.0;
+const FACE_CHECK: f32 = 0.62;
 const TITLE: &str = "Today";
 
 /// The right rail's width: 340 from a 1400 point window up, 290 below that.
@@ -58,16 +57,11 @@ fn rail_width(total: f32) -> f32 {
     if total >= 1300.0 { 340.0 } else { 290.0 }
 }
 
-/// The Today row's face in the chat list: the grid glyph on a teal plate.
+/// The Today row's face in the chat list: a check on a teal plate, as the board draws it.
 pub(crate) fn paint_today_face(painter: &Painter, face: Rect) {
     painter.circle_filled(face.center(), face.width() / 2.0, brand::teal());
-    painter.text(
-        face.center(),
-        Align2::CENTER_CENTER,
-        GRID_ICON,
-        FontId::proportional(FACE_GLYPH),
-        brand::sidebar(),
-    );
+    let check = Rect::from_center_size(face.center(), face.size() * FACE_CHECK);
+    crate::code_block::paint_check(painter, check, brand::sidebar());
 }
 
 pub(crate) fn button_tip(keys: &str, needs: &[(String, usize)]) -> String {
