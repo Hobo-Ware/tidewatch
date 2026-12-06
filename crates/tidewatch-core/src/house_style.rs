@@ -36,7 +36,7 @@ Answer a review note with `reply_to_note` (`list_notes` shows them), not only in
 const INTRO: &str = "\
 # Working in Tidewatch
 
-Tidewatch shows your work to the user. This repo's own rules (CLAUDE.md, AGENTS.md) win on any conflict.
+Tidewatch shows your work to the user, and `show_preview` shows them a file or page in your tab. This repo's own rules (CLAUDE.md, AGENTS.md) win on any conflict.
 ";
 
 const ASKING: &str = "\
@@ -374,13 +374,14 @@ mod tests {
         for mine in [old_style, "", DEFAULT_HOUSE_STYLE] {
             let text = compose(mine, checklist);
             assert_eq!(text.matches("report_job").count(), 1, "{mine:?}");
+            assert_eq!(text.matches(crate::preview_mcp::SHOW_TOOL).count(), 1, "{mine:?}");
             assert!(text.contains("`$TIDEWATCH_PROGRESS`"));
             let launch = text.find("# Working in Tidewatch").unwrap();
             assert!(text.starts_with(mine.trim_end()));
             assert!(launch >= mine.trim_end().len());
             let order = ["## Report", "## Asking the user", "## Long jobs"].map(|h| text.find(h));
             assert!(order.iter().all(Option::is_some), "{order:?}");
-            assert!(launch < order[0].unwrap() && order[0] < order[1] && order[1] < order[2]);
+            assert!(launch < order[0].unwrap() && order.is_sorted(), "{order:?}");
         }
     }
 
