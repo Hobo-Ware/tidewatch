@@ -137,8 +137,8 @@ fn asked(question: &str, options: &[&str], answer: &str, at: i64) -> [Entry; 2] 
 
 /// `TIDEWATCH_DEV_SEE=turns`: three agent turns for captures of the turn view. A finished turn with
 /// two updates, a question answered on the way, its report with a pull request and a text after it;
-/// a short follow-up report that keeps the full one as an earlier report; with `live`, a turn that
-/// still runs.
+/// a short follow-up report that keeps the full one as an earlier report; an answer saved with a
+/// report call and closed with a bare end block; with `live`, a turn that still runs.
 pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
     let at = |minutes: i64| now_ms - minutes * MINUTE_MS;
     let mut out = vec![entry(Role::User, "Ship step 8 of the chat redesign.", at(40))];
@@ -177,6 +177,18 @@ pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
         Role::Assistant,
         "**Done**\n- Nothing new\n\n**Needs you**\n- nothing\n\n**Next**\n- wait",
         at(17),
+    ));
+    out.push(entry(Role::User, "Can a dropped title be retried?", at(12)));
+    out.push(entry(
+        Role::Assistant,
+        "Not today: Drop skips the title for 30 days.\n\n## What I'd build\n\n1. **A Retry button** next to Keep and Drop.\n2. **A note on Drop**, saved with the decision.",
+        at(11),
+    ));
+    ran(&mut out, "q1", ("mcp__tidewatch__update_progress", ""), at(11));
+    out.push(entry(
+        Role::Assistant,
+        "**Done**\n- Proposed a Retry button and a note on Drop\n\n**Needs you**\n- Does the direction look right?\n\n**Next**\n- Build it as a draft PR",
+        at(10),
     ));
     if live {
         out.push(entry(Role::User, "Now the docs, please.", at(3)));

@@ -388,6 +388,7 @@ pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
     let mut open: Option<usize> = None;
     let mut last_boundary = false;
     let mut worked = false;
+    let mut reported = false;
     let mut marks: Vec<Vec<Mark>> = Vec::new();
     let mut edited: Vec<&str> = Vec::new();
     let mut replied = false;
@@ -420,6 +421,7 @@ pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
                         closed: false,
                     });
                     worked = false;
+                    reported = false;
                     edited.clear();
                     marks.push(Vec::new());
                     out.groups.len() - 1
@@ -435,14 +437,20 @@ pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
                 if let Kind::Tool(tool) = &row.kind {
                     replied &= tool.reports();
                     worked |= !tool.reports();
+                    reported |= tool.reports();
                     add_call(group, index, tool, &mut edited);
                 } else {
                     let has_block = end_block::parse(&row.text).is_some();
-                    let after_work = std::mem::take(&mut worked);
+                    let between = match (std::mem::take(&mut worked), std::mem::take(&mut reported))
+                    {
+                        (true, _) => Between::Work,
+                        (false, true) => Between::Report,
+                        (false, false) => Between::Nothing,
+                    };
                     replied = has_block;
                     marks[at_group].push(Mark {
                         beat: group.beats.len(),
-                        after_work,
+                        between,
                         has_block,
                         end_turn: row.end_turn,
                     });
@@ -487,10 +495,19 @@ pub(crate) fn layout_while(rows: &Rows, run: Run) -> Layout {
 struct Mark {
     /// Where the text sits in the turn's beats.
     beat: usize,
-    /// A call that did real work came between it and the text before it.
-    after_work: bool,
+    between: Between,
     has_block: bool,
     end_turn: bool,
+}
+
+/// What came between a text and the text before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Between {
+    Nothing,
+    /// Only calls that report to Tidewatch.
+    Report,
+    /// At least one call that did real work.
+    Work,
 }
 
 fn add_beat(group: &mut Group, row: usize, at: Option<i64>, edited: &mut Vec<&str>) {
@@ -507,15 +524,17 @@ fn sort_texts(group: &mut Group, marks: &[Mark], list: &[&Row], live: bool) {
         (last, Part::Later)
     } else if let Some(at) = marks.iter().rposition(|mark| mark.has_block || mark.end_turn) {
         let block = marks.iter().rposition(|mark| mark.has_block);
-        (block.unwrap_or(at), Part::Later)
+        (block.map_or(at, |block| answer_start(marks, block)), Part::Later)
     } else {
-        (marks.iter().rposition(|mark| mark.after_work).unwrap_or(0), Part::Card)
+        (marks.iter().rposition(|mark| mark.between == Between::Work).unwrap_or(0), Part::Card)
     };
+    let block =
+        if live { card } else { marks.iter().rposition(|mark| mark.has_block).unwrap_or(card) };
     for (at, mark) in marks.iter().enumerate() {
         let row = group.texts[at];
         let part = if at == card && live {
             Part::Live
-        } else if at == card {
+        } else if (card..=block).contains(&at) {
             Part::Card
         } else if at > card {
             after.clone()
@@ -528,6 +547,15 @@ fn sort_texts(group: &mut Group, marks: &[Mark], list: &[&Row], live: bool) {
         group.beats[mark.beat].part = part;
     }
     group.shown = card..marks.len();
+}
+
+/// Where the answer ending in the end block at `block` starts: the text right before it when only
+/// a report call stands between them, as when the agent answers, saves its progress report, then
+/// closes with the block.
+fn answer_start(marks: &[Mark], block: usize) -> usize {
+    let Some(before) = block.checked_sub(1) else { return block };
+    let joined = marks[block].between == Between::Report && !marks[before].has_block;
+    if joined { before } else { block }
 }
 
 /// The first line of a text that has words on it, trimmed.
@@ -1314,7 +1342,7 @@ mod tests {
                 vec!["still checking"],
             ),
             (
-                "a question before the end block across a report call is an update",
+                "the answer before a report call joins the end block, earlier text is an update",
                 vec![
                     ("text", "Go?"),
                     ("call", "Bash"),
@@ -1322,8 +1350,8 @@ mod tests {
                     ("call", REPORT),
                     ("text", BLOCK),
                 ],
-                vec![vec![BLOCK]],
-                vec!["Go?", "a or b?"],
+                vec![vec!["a or b?", BLOCK]],
+                vec!["Go?"],
             ),
         ];
         for (what, steps, want_pages, want_notes) in cases {
@@ -1348,6 +1376,37 @@ mod tests {
         let (pages, notes, _) = paged(&[("text", "Let me write it up."), ("text", BLOCK)]);
         assert_eq!(pages, [vec![BLOCK.to_owned()]]);
         assert_eq!(notes, ["Let me write it up."]);
+    }
+
+    #[test]
+    fn golden_the_answer_saved_then_closed_with_a_bare_block_is_the_card_not_an_update() {
+        let answer =
+            "There's no admin way to do this today.\n\n## What I'd build\n\n1. A Recut button";
+        let mut entries = vec![text(Role::User, "can I retry it?", 1)];
+        entries.push(text(Role::Assistant, answer, 2));
+        finished_call(&mut entries, "r", REPORT, false, 3);
+        entries.push(closing(NOTHING_NEW, 4));
+        let rows = rows_of(entries);
+        let group = layout(&rows).groups[0].clone();
+        assert_eq!(
+            parts(&rows, &group),
+            part_list(&[(answer, Part::Card), (NOTHING_NEW, Part::Card)])
+        );
+        assert_eq!((group.notes_label(), group.fold_label()), (None, Some("1 step".to_owned())));
+    }
+
+    #[test]
+    fn real_work_between_the_answer_and_the_block_still_folds_the_answer() {
+        let mut entries = vec![text(Role::User, "go", 1), text(Role::Assistant, "Checking.", 2)];
+        finished_call(&mut entries, "b", "Bash", false, 3);
+        finished_call(&mut entries, "r", REPORT, false, 4);
+        entries.push(text(Role::Assistant, NOTHING_NEW, 5));
+        let rows = rows_of(entries);
+        let group = layout(&rows).groups[0].clone();
+        assert_eq!(
+            parts(&rows, &group),
+            part_list(&[("Checking.", Part::Update), (NOTHING_NEW, Part::Card)])
+        );
     }
 
     fn closing(body: &str, ts: i64) -> Entry {
@@ -1563,14 +1622,14 @@ mod tests {
             text(Role::Assistant, "Go for the write?\n\na) now\nb) tonight\nc) never", 2),
         ];
         finished_call(&mut entries, "r", REPORT, false, 3);
-        entries.push(text(Role::Assistant, "**Done**\n- asked\n\n**Needs you**\n- a, b or c", 4));
+        entries.push(text(Role::Assistant, NOTHING_NEW, 4));
         entries.push(text(Role::User, "Run", 5));
         let rows = rows_of(entries);
         let layout = layout(&rows);
         let group = &layout.groups[0];
         let list: Vec<&Row> = rows.iter().collect();
         let shown: Vec<&str> = group.answers().iter().map(|i| list[*i].text.as_str()).collect();
-        assert!(shown[0].starts_with("Go for the write?") && shown[1].starts_with("**Done**"));
+        assert!(shown[0].starts_with("Go for the write?") && shown[1] == NOTHING_NEW);
         assert_eq!((shown.len(), group.notes().len(), group.notes_label()), (2, 0, None));
     }
 
