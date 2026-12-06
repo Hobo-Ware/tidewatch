@@ -24,7 +24,7 @@ use crate::reader_view::{INSET, ellipsized};
 use crate::recall::Recall;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{
-    Size, TEXT_TAG, body, heading, icon_button, mono, primary_button, quiet_button,
+    Size, TEXT_TAG, body, heading, icon_button, key_font, mono, primary_button, quiet_button,
 };
 use crate::screen_kit::{TEXT_BODY, TEXT_TITLE};
 
@@ -609,7 +609,7 @@ fn header_row(ui: &mut Ui, live: &Live, profile: &str) {
 
 fn hint_job(live: &Live) -> LayoutJob {
     let card = &live.card;
-    let keys = TextFormat::simple(mono(12.0), brand::soft());
+    let keys = TextFormat::simple(key_font(12.0), brand::soft());
     let words = TextFormat::simple(body(12.0), brand::faint());
     let mut job = LayoutJob::default();
     let pick = match card.question().select {

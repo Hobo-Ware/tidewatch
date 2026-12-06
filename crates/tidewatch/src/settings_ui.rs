@@ -463,13 +463,13 @@ pub(crate) fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) ->
 
 pub(crate) fn key_cap_width(ui: &Ui, text: &str, size: f32) -> f32 {
     let galley =
-        ui.painter().layout_no_wrap(text.to_owned(), FontId::monospace(size), brand::text());
+        ui.painter().layout_no_wrap(text.to_owned(), screen_kit::key_font(size), brand::text());
     (galley.size().x + 16.0).max(26.0)
 }
 
 pub(crate) fn key_cap(ui: &mut Ui, text: &str, size: f32) -> Response {
     let galley =
-        ui.painter().layout_no_wrap(text.to_owned(), FontId::monospace(size), brand::text());
+        ui.painter().layout_no_wrap(text.to_owned(), screen_kit::key_font(size), brand::text());
     let width = (galley.size().x + 16.0).max(26.0);
     let (rect, response) =
         ui.allocate_exact_size(vec2(width, galley.size().y + 8.0 + 2.0), Sense::hover());
