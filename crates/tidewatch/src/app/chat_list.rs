@@ -176,8 +176,10 @@ impl Tidewatch {
             self.parking.set_fits(fits);
         }
         let picked_a_row = frame.actions.iter().any(|action| matches!(action, Action::Select(_)));
-        if out.today || (self.overview && picked_a_row) {
-            frame.toggle_overview = true;
+        let on = today_after(self.overview, out.today, picked_a_row);
+        if on != self.overview {
+            self.overview = on;
+            self.settings = None;
         }
         if out.new_tab {
             frame.actions.push(Action::New);
@@ -309,6 +311,10 @@ impl Tidewatch {
 }
 
 /// The Today row's second line: who needs you and who works, or that nothing waits.
+pub(crate) fn today_after(on: bool, clicked_today: bool, picked_a_row: bool) -> bool {
+    clicked_today || (on && !picked_a_row)
+}
+
 pub(crate) fn today_line(needs: usize, working: usize) -> String {
     let mut parts = Vec::new();
     if needs > 0 {
