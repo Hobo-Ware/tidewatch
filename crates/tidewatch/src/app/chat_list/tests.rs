@@ -736,6 +736,18 @@ fn the_list_draws_the_tabs_that_are_not_parked_and_a_pill_under_them_that_counts
 }
 
 #[test]
+fn the_parked_row_spans_the_list_and_keeps_clear_of_new_agent_and_the_rows() {
+    let list = parked_list();
+    let pill = list.placed().pill.expect("a pill");
+    let button = list.text(NEW_AGENT).expect("the New agent button");
+    let button_top = HEIGHT - 8.0 - FOOTER_H + 8.0;
+    assert!(button.top() >= button_top, "{button:?}");
+    assert!(button_top - pill.bottom() >= 12.0, "a clear gap above New agent: {pill:?}");
+    assert!(pill.top() >= list.rects.last().unwrap().bottom(), "{pill:?}");
+    assert!((pill.width() - (WIDTH - 16.0 - 2.0 * ROW_INSET)).abs() < 1.0, "full width: {pill:?}");
+}
+
+#[test]
 fn nothing_parked_and_nothing_dragged_draws_no_pill() {
     let list = List::new();
     assert_eq!(list.placed().pill, None);
