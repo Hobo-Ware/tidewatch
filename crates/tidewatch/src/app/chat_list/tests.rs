@@ -736,6 +736,25 @@ fn the_list_draws_the_tabs_that_are_not_parked_and_a_pill_under_them_that_counts
 }
 
 #[test]
+fn today_is_a_row_like_the_tabs_a_click_shows_it_and_a_click_on_a_tab_leaves_it() {
+    let cases = [
+        ((false, true, false), true),
+        ((true, true, false), true),
+        ((true, false, true), false),
+        ((true, false, false), true),
+        ((false, false, true), false),
+        ((false, false, false), false),
+    ];
+    for ((on, clicked_today, picked_a_row), want) in cases {
+        assert_eq!(
+            today_after(on, clicked_today, picked_a_row),
+            want,
+            "{on} {clicked_today} {picked_a_row}"
+        );
+    }
+}
+
+#[test]
 fn the_parked_row_spans_the_list_and_keeps_clear_of_new_agent_and_the_rows() {
     let list = parked_list();
     let pill = list.placed().pill.expect("a pill");
