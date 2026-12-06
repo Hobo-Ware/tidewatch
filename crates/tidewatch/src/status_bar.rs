@@ -15,7 +15,7 @@ use crate::new_tab::Kind;
 use crate::pr_strip::tone_ink;
 use crate::screen_kit::{FACE, Size, button_width, quiet_button};
 use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG};
-use crate::screen_kit::{body, mono};
+use crate::screen_kit::{body, key_font, mono};
 use crate::token_budget::{Mark, Meter};
 use tidewatch_core::panel_view::Tone;
 
@@ -412,8 +412,13 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, bar: &Bar) -> Clicks {
         hints_left -=
             put(pos2(hints_left, y), Align2::RIGHT_CENTER, hint.label, body(FONT), brand::muted());
         hints_left -= 6.0;
-        hints_left -=
-            put(pos2(hints_left, y), Align2::RIGHT_CENTER, &hint.keys, mono(FONT), brand::soft());
+        hints_left -= put(
+            pos2(hints_left, y),
+            Align2::RIGHT_CENTER,
+            &hint.keys,
+            key_font(FONT),
+            brand::soft(),
+        );
         hints_left -= GAP;
     }
     hints_left = draw_meters(ui, &bar.meters, y, x, hints_left);

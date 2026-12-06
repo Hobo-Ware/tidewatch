@@ -36,6 +36,12 @@ pub(crate) fn mono(size: f32) -> FontId {
     FontId::monospace(size)
 }
 
+/// Key names on caps and hints: the bundled mono face draws a letter O as a narrow oval that reads
+/// as zero, so `Cmd+O` looked like `Cmd+0`.
+pub(crate) fn key_font(size: f32) -> FontId {
+    FontId::proportional(size)
+}
+
 pub(crate) fn badge_colors(agent_id: &str) -> (Color32, Color32) {
     match agent_id {
         "claude" => brand::claude_badge(),
@@ -459,7 +465,7 @@ pub(crate) fn button_width(ui: &Ui, label: &str, size: Size) -> f32 {
 }
 
 pub(crate) fn keyed_button_width(ui: &Ui, label: &str, key: &str, size: Size) -> f32 {
-    let key_w = text_width(ui, key, mono(CAP_FONT));
+    let key_w = text_width(ui, key, key_font(CAP_FONT));
     width_of(size, text_width(ui, label, body(size.font())), Some(key_w))
 }
 
@@ -474,7 +480,7 @@ struct Spec<'a> {
 fn button(ui: &mut Ui, spec: &Spec) -> Response {
     let Spec { label, key, enabled, size, look } = *spec;
     let label_w = text_width(ui, label, body(size.font()));
-    let key_w = key.map(|key| text_width(ui, key, mono(CAP_FONT)));
+    let key_w = key.map(|key| text_width(ui, key, key_font(CAP_FONT)));
     let width = width_of(size, label_w, key_w);
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, size.height()),
@@ -520,12 +526,12 @@ fn paint_key_cap(
         vec2(cap_width(key_w), size.cap_h()),
     );
     painter.rect_filled(cap, CornerRadius::same(CAP_RADIUS), paint.cap);
-    painter.text(cap.center(), Align2::CENTER_CENTER, key, mono(CAP_FONT), paint.ink);
+    painter.text(cap.center(), Align2::CENTER_CENTER, key, key_font(CAP_FONT), paint.ink);
 }
 
 /// The key cap of `primary_button_keyed` at rest, its right edge at `right`; returns its left edge.
 pub(crate) fn paint_button_cap(painter: &Painter, right: f32, mid: f32, key: &str) -> f32 {
-    let key_w = painter.layout_no_wrap(key.to_owned(), mono(CAP_FONT), brand::soft()).size().x;
+    let key_w = painter.layout_no_wrap(key.to_owned(), key_font(CAP_FONT), brand::soft()).size().x;
     let paint = paint_of(Look::Primary, State::Rest);
     paint_key_cap(painter, (right, mid), (key, key_w), Size::Compact, paint);
     right - cap_width(key_w)
@@ -1023,7 +1029,7 @@ pub(crate) fn chord_keys(keys: &str) -> Vec<&str> {
 }
 
 fn cap_w(painter: &Painter, key: &str) -> f32 {
-    let text = painter.layout_no_wrap(key.to_owned(), mono(TEXT_TAG), brand::soft()).size().x;
+    let text = painter.layout_no_wrap(key.to_owned(), key_font(TEXT_TAG), brand::soft()).size().x;
     (text + 2.0 * CAP_PAD).max(CAP_MIN_W)
 }
 
@@ -1063,7 +1069,7 @@ pub(crate) fn paint_caps(painter: &Painter, right: f32, mid: f32, keys: &str) ->
         painter.rect_filled(cap, radius, brand::key_edge());
         let face = Rect::from_min_max(cap.min, cap.max - vec2(0.0, 1.0));
         painter.rect_filled(face, radius, brand::button());
-        painter.text(face.center(), Align2::CENTER_CENTER, key, mono(TEXT_TAG), brand::soft());
+        painter.text(face.center(), Align2::CENTER_CENTER, key, key_font(TEXT_TAG), brand::soft());
         x -= width + CAP_STEP;
     }
     if x == right { right } else { x + CAP_STEP }
@@ -1176,6 +1182,34 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn key_caps_draw_a_letter_o_that_cannot_pass_for_a_zero() {
+        let ctx = crate::fonts::test_context();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(600.0, 200.0))),
+            ..egui::RawInput::default()
+        };
+        let mut widths = (0.0, 0.0);
+        let out = ctx.run_ui(input, |ui| {
+            paint_caps(ui.painter(), 300.0, 50.0, "Cmd+O");
+            let _ = primary_button_keyed(ui, "Open", "Cmd+O", true, Size::Compact);
+            let width = |key: &str| {
+                ui.painter()
+                    .layout_no_wrap(key.to_owned(), key_font(TEXT_TAG), brand::soft())
+                    .size()
+                    .x
+            };
+            widths = (width("O"), width("0"));
+        });
+        let caps: Vec<_> =
+            painted(&out).into_iter().filter(|(text, ..)| text.ends_with('O')).collect();
+        assert_eq!(caps.len(), 2, "{caps:?}");
+        for (text, font, ..) in caps {
+            assert_eq!(font.family, egui::FontFamily::Proportional, "{text}");
+        }
+        assert!(widths.0 > widths.1 + 1.0, "O {} vs 0 {}", widths.0, widths.1);
     }
 
     #[test]
