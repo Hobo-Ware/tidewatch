@@ -42,6 +42,8 @@ const BOX_RADIUS: u8 = 8;
 const ROW_RADIUS: u8 = 10;
 const ROW_H: f32 = 30.0;
 const CHIP_RADIUS: u8 = 6;
+const CHIP_PAD_X: f32 = 7.0;
+const CHIP_PAD_Y: f32 = 2.0;
 const MOST_FILES: usize = 6;
 const SPIN: f32 = 11.0;
 const SPIN_FRAME: Duration = Duration::from_millis(33);
@@ -691,13 +693,20 @@ fn file_chip_job(file: &FileStat) -> LayoutJob {
     job
 }
 
-fn chip(ui: &mut Ui, job: LayoutJob) -> egui::Response {
-    Frame::new()
-        .stroke(Stroke::new(1.0, brand::field_line()))
-        .corner_radius(CornerRadius::same(CHIP_RADIUS))
-        .inner_margin(Margin::symmetric(7, 2))
-        .show(ui, |ui| ui.add(Label::new(job).selectable(false)))
-        .response
+fn chip(ui: &mut Ui, mut job: LayoutJob) -> egui::Response {
+    job.wrap.max_width = f32::INFINITY;
+    let galley = ui.painter().layout_job(job);
+    let pad = vec2(CHIP_PAD_X, CHIP_PAD_Y);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
+    let painter = ui.painter();
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(CHIP_RADIUS),
+        Stroke::new(1.0, brand::field_line()),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + pad, galley, brand::step_text());
+    response
 }
 
 fn card_footer(ui: &mut Ui, took: Option<i64>, files: &[FileStat], prs: &[PrLink]) {
