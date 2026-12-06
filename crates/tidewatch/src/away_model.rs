@@ -40,7 +40,7 @@ pub(crate) const fn flip(away: bool, keep_awake_on: bool) -> Flip {
 
 const TOLD_ON_START: &str = "I'm away now. Make your own decisions from here instead of asking, and write each one with its reason under decisions in your progress report.";
 const TOLD_ON_END: &str = "This Mac stays awake, also with the lid closed.";
-pub(crate) const TOLD_OFF: &str = "I'm back. Ask with your question tool when a choice needs me.";
+pub(crate) const TOLD_OFF: &str = "I'm back. The decisions you made while I was away stand: I'll change any I disagree with in your progress report.";
 
 /// What a flip tells a running agent, and the `because` its row in the Reader shows. A CLI that
 /// can schedule itself is told how, so it never waits for a ping.
@@ -744,7 +744,11 @@ mod tests {
         let (on, why_on) = told(true, true);
         let (off, why_off) = told(false, true);
         assert!(on.contains("Make your own decisions") && on.contains("lid closed"));
-        assert!(off.contains("Ask with your question tool"));
+        assert!(off.contains("decisions you made while I was away stand"), "{off}");
+        assert!(
+            !off.contains("question tool") && !off.contains("Ask"),
+            "invites no re-asks: {off}"
+        );
         assert_eq!((why_on, why_off), ("you turned Away on", "you turned Away off"));
         for text in [on, off] {
             assert!(!text.contains('\u{2014}') && !text.contains('\u{2013}'));
