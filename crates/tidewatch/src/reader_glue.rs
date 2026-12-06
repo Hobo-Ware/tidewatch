@@ -273,6 +273,7 @@ pub(crate) fn draw(
     ask: Option<&Ask>,
     avatar: Option<Arc<Avatar>>,
     agents: &[tidewatch_core::subagents::Agent],
+    account: Option<&str>,
 ) -> Vec<Action> {
     let Some(agent) = pane.agent.as_mut() else { return Vec::new() };
     let prompt = prompt_waiting(agent);
@@ -314,6 +315,7 @@ pub(crate) fn draw(
         working: *agent.run.status() == AgentStatus::Working || dev.working,
         reply_blocked: dev.blocked.or_else(|| reply_blocked(agent).filter(|_| !dev.working)),
         agents: agents.as_ref(),
+        account,
     };
     let reader = &mut agent.reader;
     let reads_screen = reader.source() == Some(Source::Claude)
@@ -590,6 +592,7 @@ pub(crate) fn apply(
             | Action::Due(_)
             | Action::Ledger(_)
             | Action::SubAgent(_)
+            | Action::ChangeTab
             | Action::Reply(_)
             | Action::SendAgain { .. }
             | Action::Forget(_)

@@ -141,6 +141,7 @@ fn compose(ui: &mut Ui, sheet: &mut Sheet) -> Option<String> {
                 mode: Mode::Answer,
                 stop: false,
                 held: 0,
+                account: None,
                 files: None,
             };
             composer::show(&mut child, draft, &spec).sent

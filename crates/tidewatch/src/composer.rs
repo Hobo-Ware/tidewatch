@@ -110,6 +110,7 @@ struct Measure {
     fit: Fit,
     send_w: f32,
     stop_w: f32,
+    account_w: f32,
 }
 
 fn row_height(ui: &Ui) -> f32 {
@@ -120,7 +121,7 @@ fn measure(
     ui: &Ui,
     text: &str,
     box_w: f32,
-    (cap, mode, stop): (f32, Mode, bool),
+    (cap, mode, stop, account): (f32, Mode, bool, Option<&str>),
     shown: &Shown,
 ) -> Measure {
     let send_w = if mode.has_button() { button_width(ui, SEND, Size::Regular) } else { 0.0 };
@@ -129,7 +130,15 @@ fn measure(
     } else {
         0.0
     };
-    let right = if mode.has_button() { send_edge() + send_w + stop_w + SEND_GAP } else { PAD_X };
+    let account_w = match account.filter(|_| mode.has_button()) {
+        Some(label) => button_width(ui, label, Size::Compact) + STOP_GAP,
+        None => 0.0,
+    };
+    let right = if mode.has_button() {
+        send_edge() + send_w + stop_w + account_w + SEND_GAP
+    } else {
+        PAD_X
+    };
     let wrap = box_w - PAD_X - right;
     let font = text_font();
     let look = Look { font: &font, ink: brand::text(), tint: &None, shown };
@@ -142,35 +151,41 @@ fn measure(
     if let Mode::Field { height } = mode {
         fit.box_h = fit.box_h.max(height);
     }
-    Measure { fit, send_w, stop_w }
+    Measure { fit, send_w, stop_w, account_w }
 }
 
 /// The height a box with id `id` takes in `column`, with the gap above and below it. While the
 /// box has focus it is the height of the layout the box draws, with the marks of the cursor's
 /// lines showing.
 pub(crate) fn height(ui: &Ui, id: Id, text: &str, column: Rect) -> f32 {
-    height_with_stop(ui, id, text, column, false)
+    height_beside(ui, id, text, column, (false, None))
 }
 
-/// [`height`] for a box that also holds a Stop button, which narrows its text.
-pub(crate) fn height_with_stop(ui: &Ui, id: Id, text: &str, column: Rect, stop: bool) -> f32 {
+/// [`height`] for a box that also holds a Stop button or an account chip, which narrow its text.
+pub(crate) fn height_beside(
+    ui: &Ui,
+    id: Id,
+    text: &str,
+    column: Rect,
+    (stop, account): (bool, Option<&str>),
+) -> f32 {
     let cap = (column.height() * SHARE).max(BOX_H);
     let lit = lit_lines(ui, id, text);
-    measure(ui, text, column.width() - 2.0 * INSET, (cap, Mode::Reply, stop), &lit).fit.box_h
-        + 2.0 * GAP_Y
+    let width = column.width() - 2.0 * INSET;
+    measure(ui, text, width, (cap, Mode::Reply, stop, account), &lit).fit.box_h + 2.0 * GAP_Y
 }
 
 /// The height of a [`Mode::Answer`] box `width` wide that grows to `cap` and then scrolls, for a
 /// card that holds the box inside its own row.
 pub(crate) fn answer_box_height(ui: &Ui, id: Id, text: &str, (width, cap): (f32, f32)) -> f32 {
     let lit = lit_lines(ui, id, text);
-    measure(ui, text, width, (cap.max(BOX_H), Mode::Answer, false), &lit).fit.box_h
+    measure(ui, text, width, (cap.max(BOX_H), Mode::Answer, false, None), &lit).fit.box_h
 }
 
 /// The height a field takes in a column `width` wide when it is asked for `height`.
 pub(crate) fn field_height(ui: &Ui, id: Id, text: &str, (width, height): (f32, f32)) -> f32 {
     let lit = lit_lines(ui, id, text);
-    measure(ui, text, width, (height, Mode::Field { height }, false), &lit).fit.box_h
+    measure(ui, text, width, (height, Mode::Field { height }, false, None), &lit).fit.box_h
 }
 
 pub(crate) struct Draft<'a> {
@@ -185,6 +200,8 @@ pub(crate) struct Outcome {
     pub(crate) sent: Option<String>,
     /// The Stop button, or Esc in an empty box, while the agent works.
     pub(crate) stop: bool,
+    /// The account chip was pressed.
+    pub(crate) account: bool,
     /// Up in an empty box while messages are held: the newest one is to be edited.
     pub(crate) edit_held: bool,
 }
@@ -201,6 +218,8 @@ pub(crate) struct Spec<'a> {
     pub(crate) stop: bool,
     /// How many of the owner's messages Tidewatch holds for this agent.
     pub(crate) held: usize,
+    /// Who the box speaks to, as a chip left of Send: `Claude Code \u{b7} Work`.
+    pub(crate) account: Option<&'a str>,
     /// The files an `@` offers; none in a box with no folder behind it.
     pub(crate) files: Option<at_files::Source<'a>>,
 }
@@ -399,7 +418,7 @@ pub(crate) fn insert_targets(ctx: &egui::Context, id: Id, text: &mut String, tar
 /// Cmd+Enter is left to the form.
 pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
     let Draft { text, focus, mut recall } = draft;
-    let Spec { id, hint, enabled, commands, ghost, mode, stop, held, files } = *spec;
+    let Spec { id, hint, enabled, commands, ghost, mode, stop, held, account, files } = *spec;
     let room = ui.max_rect();
     let mut outcome = Outcome::default();
     let mut slash = slash_view::load(ui, id);
@@ -491,7 +510,7 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
     let enter = enter || command_enter;
     let lit: Shown = if enabled && focused { cursor_lines(ui, id, text) } else { None };
     ui.add_enabled_ui(enabled, |ui| {
-        let measured = measure(ui, text, room.width(), (room.height(), mode, stop), &lit);
+        let measured = measure(ui, text, room.width(), (room.height(), mode, stop, account), &lit);
         let Fit { box_h, pad_y, .. } = measured.fit;
         let boxed = Rect::from_min_size(room.min, vec2(room.width(), box_h));
         let background = ui.painter().add(Shape::Noop);
@@ -509,11 +528,18 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
             pos2(send.left() - measured.stop_w, send.top()),
             vec2(measured.stop_w - STOP_GAP, Size::Regular.height()),
         );
+        let account_chip = Rect::from_center_size(
+            pos2(
+                send.left() - measured.stop_w - measured.account_w / 2.0 - STOP_GAP / 2.0,
+                send.center().y,
+            ),
+            vec2(measured.account_w - STOP_GAP, Size::Compact.height()),
+        );
         let view = Rect::from_min_max(
             pos2(boxed.left() + PAD_X, boxed.top() + BORDER),
             pos2(
                 if mode.has_button() {
-                    send.left() - measured.stop_w - SEND_GAP
+                    send.left() - measured.stop_w - measured.account_w - SEND_GAP
                 } else {
                     boxed.right() - PAD_X
                 },
@@ -598,6 +624,16 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
                     .clicked()
                 {
                     outcome.stop = true;
+                }
+            });
+        }
+        if let Some(label) = account.filter(|_| measured.account_w > 0.0) {
+            ui.scope_builder(UiBuilder::new().max_rect(account_chip), |ui| {
+                if quiet_button(ui, label, true, Size::Compact)
+                    .on_hover_text("Change this tab")
+                    .clicked()
+                {
+                    outcome.account = true;
                 }
             });
         }
@@ -869,6 +905,7 @@ mod tests {
     struct Seen {
         sent: Option<String>,
         stop: bool,
+        account: bool,
         edit_held: bool,
         shapes: Vec<Shape>,
         clips: Vec<(Shape, Rect)>,
@@ -930,6 +967,7 @@ mod tests {
         recall: Option<Recall>,
         stop: bool,
         held: usize,
+        account: Option<&'static str>,
     }
 
     impl Rig {
@@ -947,6 +985,7 @@ mod tests {
                 recall: None,
                 stop: false,
                 held: 0,
+                account: None,
             };
             rig.frame(vec![]);
             rig.frame(vec![]);
@@ -968,7 +1007,13 @@ mod tests {
             let (mut outcome, mut input) = (Outcome::default(), Rect::NOTHING);
             let out = self.ctx.run_ui(raw, |ui| {
                 let column = Rect::from_min_size(pos2(0.0, 0.0), vec2(COLUMN_W, COLUMN_H));
-                let h = height(ui, Id::new("reply-box"), &self.text, column);
+                let h = height_beside(
+                    ui,
+                    Id::new("reply-box"),
+                    &self.text,
+                    column,
+                    (self.stop, self.account),
+                );
                 input = Rect::from_min_max(pos2(0.0, COLUMN_H - h), column.max);
                 let room = input.shrink2(vec2(INSET, GAP_Y));
                 let mut child = ui.new_child(UiBuilder::new().max_rect(room));
@@ -986,6 +1031,7 @@ mod tests {
                     mode: self.mode,
                     stop: self.stop,
                     held: self.held,
+                    account: self.account,
                     files: self
                         .files
                         .as_ref()
@@ -1011,6 +1057,7 @@ mod tests {
             Seen {
                 sent: outcome.sent,
                 stop: outcome.stop,
+                account: outcome.account,
                 edit_held: outcome.edit_held,
                 shapes,
                 clips,
@@ -1296,6 +1343,41 @@ mod tests {
         rig.frame(vec![Event::PointerMoved(at)]);
         rig.frame(vec![button(true)]);
         assert!(rig.frame(vec![button(false)]).stop);
+    }
+
+    #[test]
+    fn the_account_chip_sits_left_of_send_and_a_click_asks_to_change_the_tab() {
+        let mut rig = Rig::new();
+        assert_eq!(rig.frame(vec![]).text_rows("Claude Code \u{b7} Work").len(), 0);
+        rig.account = Some("Claude Code \u{b7} Work");
+        rig.stop = true;
+        let seen = rig.frame(vec![]);
+        let chip = seen.text_rows("Claude Code \u{b7} Work")[0];
+        let stop = seen.text_rows("Stop")[0];
+        assert!(chip.right() < stop.left(), "{chip:?} {stop:?}");
+        assert!(seen.box_rect.contains_rect(chip));
+        let at = chip.center();
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        rig.frame(vec![Event::PointerMoved(at)]);
+        rig.frame(vec![button(true)]);
+        let clicked = rig.frame(vec![button(false)]);
+        assert!(clicked.account && !clicked.stop);
+    }
+
+    #[test]
+    fn typed_text_wraps_before_the_account_chip_not_under_it() {
+        let mut rig = Rig::new();
+        rig.account = Some("Claude Code \u{b7} Work");
+        let text = "word ".repeat(40);
+        let seen = rig.type_text(&text);
+        let chip = seen.text_rows("Claude Code \u{b7} Work")[0];
+        let rows = seen.text_rows(&text);
+        assert!(rows.iter().all(|row| row.right() <= chip.left()), "{rows:?} {chip:?}");
     }
 
     #[test]

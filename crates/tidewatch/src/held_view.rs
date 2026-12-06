@@ -204,6 +204,7 @@ fn edit_row(
             mode: Mode::Answer,
             stop: false,
             held: 0,
+            account: None,
             files: None,
         };
         sent = composer::show(ui, Draft { text: buffer, focus, recall: None }, &spec).sent;
