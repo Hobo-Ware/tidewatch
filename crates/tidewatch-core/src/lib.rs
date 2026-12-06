@@ -116,6 +116,8 @@ pub mod pr_status;
 pub mod pr_trust;
 pub mod prefs;
 pub mod prepare;
+pub mod preview_mcp;
+pub mod preview_target;
 pub mod profiles;
 pub mod progress;
 pub mod progress_mcp;

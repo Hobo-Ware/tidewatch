@@ -4,6 +4,7 @@
 use super::Tidewatch;
 use super::frame::FrameIntent;
 use crate::preview_glue;
+use crate::preview_model::Source;
 
 impl Tidewatch {
     pub(super) fn drive_preview(&mut self, ctx: &egui::Context, now: f64) {
@@ -13,17 +14,23 @@ impl Tidewatch {
         let active_id = self.tabs.items()[self.tabs.active()].id;
         let wanted = preview_glue::take_request(ctx).or_else(|| self.preview.take_dev_open());
         if let Some(source) = wanted {
-            if let Some(view) = self.views.get_mut(&active_id) {
-                view.back_to_terminal();
-            }
             self.overview = false;
-            self.progress_ui.tab(active_id).pane = Some(crate::pane_tabs::PaneTab::Preview);
-            self.preview.open(active_id, source, ctx);
+            self.open_preview(active_id, source, ctx);
         }
         if self.preview.dev_hide_due(active_id, now) {
             self.preview.close(active_id);
             ctx.request_repaint();
         }
+    }
+
+    /// Opens `source` in `tab`'s Preview pane. An agent's call lands in its own tab and leaves the
+    /// owner's view alone; the owner's click comes here for the tab in front.
+    pub(super) fn open_preview(&mut self, tab: u64, source: Source, ctx: &egui::Context) {
+        if let Some(view) = self.views.get_mut(&tab) {
+            view.back_to_terminal();
+        }
+        self.progress_ui.tab(tab).pane = Some(crate::pane_tabs::PaneTab::Preview);
+        self.preview.open(tab, source, ctx);
     }
 
     pub(super) fn preview_showing(&self, active_id: u64) -> bool {

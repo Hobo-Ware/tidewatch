@@ -53,6 +53,10 @@ pub enum TabEvent {
     MeeseeksDone {
         summary: String,
     },
+    /// The agent called `show_preview`; the file is there or the address is on this machine.
+    Preview {
+        source: crate::preview_target::Source,
+    },
     /// The agent called `set_name`; the name is already checked.
     TabName {
         name: String,

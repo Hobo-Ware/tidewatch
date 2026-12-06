@@ -74,6 +74,11 @@ pub(crate) enum Follow {
         report: Box<Report>,
     },
     /// The agent drew an avatar; it is already saved in the tab's state folder.
+    /// The agent asked to show a file or a page in its tab's Preview pane.
+    Preview {
+        tab: u64,
+        source: tidewatch_core::preview_target::Source,
+    },
     Avatar {
         tab: u64,
         avatar: Box<Avatar>,
@@ -139,6 +144,9 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
         TabEvent::Scheduled(what) => Some(Follow::Scheduled { tab: message.tab_id, what: *what }),
         TabEvent::Avatar { avatar } => {
             Some(Follow::Avatar { tab: message.tab_id, avatar: Box::new(avatar.clone()) })
+        }
+        TabEvent::Preview { source } => {
+            Some(Follow::Preview { tab: message.tab_id, source: source.clone() })
         }
         TabEvent::MeeseeksDone { summary } => agent
             .meeseeks
@@ -322,6 +330,23 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&sent);
         (Notifier::new(move |n| sink.lock().unwrap().push(n.body)), sent)
+    }
+
+    #[test]
+    fn an_agents_preview_goes_to_its_own_tab_and_one_for_a_closed_tab_is_dropped() {
+        use tidewatch_core::preview_target::Source;
+        let (mut tabs, id) = tabs_with_agent();
+        let source = Source::File(PathBuf::from("/tmp/shot.png"));
+        let shown = |tab| TabMessage {
+            tab_id: tab,
+            generation: 0,
+            event: TabEvent::Preview { source: source.clone() },
+        };
+        assert_eq!(
+            route(&mut tabs, shown(id), 1.0),
+            Some(Follow::Preview { tab: id, source: source.clone() })
+        );
+        assert_eq!(route(&mut tabs, shown(99), 1.0), None);
     }
 
     #[test]

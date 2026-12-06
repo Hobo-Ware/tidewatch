@@ -37,6 +37,7 @@ use crate::job_mcp;
 use crate::launch::MCP_SERVER_NAME;
 use crate::meeseeks_mcp;
 use crate::notes::Notes;
+use crate::preview_mcp;
 use crate::progress_mcp;
 use crate::question::{self, AskReply, Reply};
 use crate::question_words;
@@ -71,12 +72,13 @@ pub struct AskWait<'a> {
 
 /// The Tidewatch tools that only report or look something up: they change nothing in the work, so
 /// the Reader does not count them as a break in what the agent says.
-pub const REPORT_TOOLS: [&str; 7] = [
+pub const REPORT_TOOLS: [&str; 8] = [
     progress_mcp::UPDATE_TOOL,
     progress_mcp::GET_TOOL,
     workflow_mcp::GET_TOOL,
     job_mcp::REPORT_TOOL,
     avatar_mcp::SET_TOOL,
+    preview_mcp::SHOW_TOOL,
     "report_finding",
     "reply_to_note",
 ];
@@ -305,6 +307,7 @@ pub fn tool_definitions() -> Value {
         workflow_mcp::tool_definition(),
         job_mcp::tool_definition(),
         avatar_mcp::tool_definition(),
+        preview_mcp::tool_definition(),
         meeseeks_mcp::tool_definition(),
         tab_name::tool_definition(),
         extra_worktree::tool_definition(),
@@ -350,6 +353,10 @@ fn call_tool(
     }
     if name == avatar_mcp::SET_TOOL {
         let (text, is_error) = avatar_mcp::set(args, ctx.notes_file, emit);
+        return Ok(tool_result(&text, is_error));
+    }
+    if name == preview_mcp::SHOW_TOOL {
+        let (text, is_error) = preview_mcp::show(args, emit);
         return Ok(tool_result(&text, is_error));
     }
     if name == meeseeks_mcp::DONE_TOOL {
@@ -685,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn the_server_has_seventeen_tools_with_object_schemas_and_required_fields() {
+    fn the_server_has_eighteen_tools_with_object_schemas_and_required_fields() {
         let all = tool_definitions();
         let tools = all.as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -701,6 +708,7 @@ mod tests {
                 "get_workflow",
                 "report_job",
                 "set_avatar",
+                "show_preview",
                 "meeseeks_done",
                 "set_name",
                 "add_worktree",
@@ -731,6 +739,7 @@ mod tests {
                 vec![],
                 vec!["name"],
                 vec!["reason"],
+                vec!["target"],
                 vec!["summary"],
                 vec!["name"],
                 vec!["repo", "branch"],
@@ -767,6 +776,7 @@ mod tests {
             "get_workflow",
             "report_job",
             "set_avatar",
+            "show_preview",
             "set_name",
             "add_worktree",
             "list_services",
@@ -1032,6 +1042,20 @@ mod tests {
         drop(events);
         let bad = h.call("set_avatar", &json!({"svg": "<svg><script/></svg>", "reason": "x"}));
         assert_eq!(bad["result"]["isError"], true);
+        assert_eq!(h.events.borrow().len(), 1);
+    }
+
+    #[test]
+    fn show_preview_over_rpc_reaches_the_tab_and_a_page_off_this_machine_does_not() {
+        let h = Harness::new();
+        let shot = h.dir.path().join("shot.png");
+        std::fs::write(&shot, b"png").unwrap();
+        let reply = h.call("show_preview", &json!({"target": shot.to_string_lossy()}));
+        assert_eq!(reply["result"]["isError"], false, "{reply}");
+        let want = TabEvent::Preview { source: crate::preview_target::Source::File(shot) };
+        assert_eq!(*h.events.borrow(), [want]);
+        let off = h.call("show_preview", &json!({"target": "https://example.com/"}));
+        assert_eq!(off["result"]["isError"], true, "{off}");
         assert_eq!(h.events.borrow().len(), 1);
     }
 
