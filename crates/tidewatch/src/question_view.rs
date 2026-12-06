@@ -55,6 +55,7 @@ const FOLDED_BAR: f32 = 3.0;
 const FOLDED_PAD: f32 = 14.0;
 const FOLDED_GAP: f32 = 12.0;
 const FOLDED_MIN_TEXT: f32 = 96.0;
+const GO_WITH_CHARS: usize = 28;
 const FOLD_W: f32 = 28.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -697,8 +698,7 @@ pub(crate) fn live_card(
 ) -> Effect {
     let width = dock.width() - 2.0 * INSET;
     if live.is_folded() {
-        folded_line(ui, dock, live, profile, grab);
-        return Effect::Nothing;
+        return folded_line(ui, dock, live, profile, grab);
     }
     let max_h = dock.height();
     let height = live.height.min(max_h);
@@ -846,10 +846,32 @@ fn options_text(count: usize) -> String {
     if count == 1 { "1 option".to_owned() } else { format!("{count} options") }
 }
 
-/// The folded card: one line over the reply box that says who asks what, with an Answer button.
-/// It takes no keys except Enter, and only while the reply box is empty and nothing else holds the
-/// keyboard.
-fn folded_line(ui: &mut Ui, dock: Rect, live: &mut Live, profile: &str, reply_empty: bool) {
+/// The folded line's button that answers with the agent's picks: the pick's own words when it is the
+/// only waiting one, else how many picks it takes.
+fn go_with_label(live: &Live) -> Option<String> {
+    if live.picks == 0 {
+        return None;
+    }
+    let question = live.card.question();
+    let pick = match question.picks().as_slice() {
+        [only] if live.picks == 1 && live.card.count() == 1 => {
+            tidewatch_core::text::clip(question.options[*only].shown(), GO_WITH_CHARS)
+        }
+        _ => tidewatch_core::text::plural(live.picks, "pick", "picks"),
+    };
+    Some(format!("Go with {pick}"))
+}
+
+/// The folded card: one line over the reply box that says who asks what, with an Answer button and,
+/// when the agent marked a pick, a button that answers with it and leaves the card folded. It takes
+/// no keys except Enter, and only while the reply box is empty and nothing else holds the keyboard.
+fn folded_line(
+    ui: &mut Ui,
+    dock: Rect,
+    live: &mut Live,
+    profile: &str,
+    reply_empty: bool,
+) -> Effect {
     let region = Rect::from_min_size(
         pos2(dock.left() + INSET, dock.bottom() - FOLDED_H),
         vec2(dock.width() - 2.0 * INSET, FOLDED_H),
@@ -890,7 +912,16 @@ fn folded_line(ui: &mut Ui, dock: Rect, live: &mut Live, profile: &str, reply_em
             .layout_no_wrap("Answer".to_owned(), body(Size::Compact.font()), brand::text())
             .size()
             .x;
-    let button_left = region.right() - FOLDED_GAP - button_w;
+    let answer_left = region.right() - FOLDED_GAP - button_w;
+    let go_with = go_with_label(live).map(|label| {
+        let width = crate::screen_kit::button_width(ui, &label, Size::Compact);
+        (label, width)
+    });
+    let go_with = go_with.filter(|(_, width)| {
+        answer_left - FOLDED_GAP - width - FOLDED_GAP - text_left >= FOLDED_MIN_TEXT
+    });
+    let button_left =
+        go_with.as_ref().map_or(answer_left, |(_, width)| answer_left - FOLDED_GAP - width);
     let meta = options_text(live.card.question().options.len());
     let meta_galley = painter.layout_no_wrap(meta, body(TEXT_TAG), brand::muted());
     let meta_left = button_left - FOLDED_GAP - meta_galley.size().x;
@@ -913,20 +944,32 @@ fn folded_line(ui: &mut Ui, dock: Rect, live: &mut Live, profile: &str, reply_em
             brand::muted(),
         );
     }
-    let button_at = Rect::from_min_size(
-        pos2(button_left, mid - Size::Compact.height() / 2.0),
-        vec2(button_w, Size::Compact.height()),
-    );
-    let mut child = ui.new_child(UiBuilder::new().max_rect(button_at));
+    let button_at = |left: f32, width: f32| {
+        Rect::from_min_size(
+            pos2(left, mid - Size::Compact.height() / 2.0),
+            vec2(width, Size::Compact.height()),
+        )
+    };
+    let took_picks = go_with.is_some_and(|(label, width)| {
+        let mut child = ui.new_child(UiBuilder::new().max_rect(button_at(button_left, width)));
+        quiet_button(&mut child, &label, true, Size::Compact)
+            .on_hover_text(format!("Answer with {profile}'s pick, without opening the card"))
+            .clicked()
+    });
+    let mut child = ui.new_child(UiBuilder::new().max_rect(button_at(answer_left, button_w)));
     let answer = primary_button(&mut child, "Answer", true, Size::Compact).clicked();
     let enter = reply_empty
         && (ui.ctx().memory(egui::Memory::focused).is_none()
             || ui.ctx().egui_wants_keyboard_input())
         && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+    if took_picks {
+        return Effect::GoWithPicks;
+    }
     if answer || line.clicked() || enter {
         live.open();
         ui.ctx().request_repaint();
     }
+    Effect::Nothing
 }
 
 fn paint_question_icon(painter: &Painter, center: Pos2, ink: Color32) {
@@ -1602,6 +1645,31 @@ mod tests {
         screen.settle();
         assert!(!screen.live.is_folded());
         assert_eq!(screen.rects().len(), 2, "the two options are drawn");
+    }
+
+    #[test]
+    fn a_folded_card_with_a_top_pick_takes_it_in_one_click_without_opening() {
+        let mut screen = picks_screen();
+        screen.live.fold();
+        screen.live.picks = 1;
+        screen.settle();
+        assert!(screen.text("Answer").is_some());
+        let go = screen.text("Go with On the stage").expect("the pick's button").center();
+        screen.click(go);
+        assert!(screen.effects.contains(&Effect::GoWithPicks), "{:?}", screen.effects);
+        assert!(screen.live.is_folded(), "the card stays folded");
+        screen.live.picks = 3;
+        screen.effects.clear();
+        screen.settle();
+        assert!(screen.text("Go with 3 picks").is_some(), "{:?}", screen.texts);
+    }
+
+    #[test]
+    fn a_folded_card_without_a_top_pick_offers_only_answer() {
+        let mut screen = Screen::folded();
+        screen.settle();
+        assert!(screen.text("Go with").is_none(), "{:?}", screen.texts);
+        assert!(screen.text("Answer").is_some());
     }
 
     #[test]
