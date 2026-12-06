@@ -124,6 +124,7 @@ pub(crate) fn composer(
         mode: composer::Mode::Reply,
         stop: false,
         held: 0,
+        account: None,
         files,
     };
     composer::show(&mut child, draft, &spec).sent
@@ -363,6 +364,7 @@ mod tests {
                     working: false,
                     reply_blocked: None,
                     agents: None,
+                    account: None,
                 };
                 crate::reader_view::show(
                     ui,

@@ -271,6 +271,7 @@ fn field_row(
         mode: Mode::Field { height: composer::BOX_H },
         stop: false,
         held: 0,
+        account: None,
         files: None,
     };
     let mut boxed = child.new_child(UiBuilder::new().max_rect(message));

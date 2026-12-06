@@ -358,6 +358,7 @@ impl Tidewatch {
                     Workspace::Other { .. } => None,
                 };
                 crate::reader_chat_view::set_chat_repo(ctx, repo);
+                let account = self.account_chip(active_id);
                 let pane = self.tabs.active_pane_mut();
                 let mut asked = reader_glue::draw(
                     ui,
@@ -371,6 +372,7 @@ impl Tidewatch {
                     ask.as_ref(),
                     avatar,
                     self.subagent_live.agents(active_id),
+                    account.as_deref(),
                 );
                 crate::reader_chat_view::set_chat_repo(ctx, None);
                 let agent_reads = reader_glue::take_agent_reads(&mut asked);
@@ -388,6 +390,9 @@ impl Tidewatch {
                     .partition(|action| restart && matches!(action, Action::Resume));
                 if !restarts.is_empty() {
                     self.restart_agent(active_id, ctx);
+                }
+                if asked.iter().any(|action| matches!(action, Action::ChangeTab)) {
+                    self.open_change_active(ctx);
                 }
                 let toast =
                     reader_glue::apply(asked, &mut self.tabs, active_id, &mut self.flow, ctx, now);

@@ -116,4 +116,12 @@ impl Tidewatch {
     pub(super) fn account_of_tab(&self, tab: u64) -> Option<String> {
         self.tabs.agent(tab)?.launched.as_ref()?.account.clone()
     }
+
+    /// `Claude Code \u{b7} Work` for the reply box of a tab that runs on a named account; a tab on
+    /// the CLI's own sign-in has no chip.
+    pub(super) fn account_chip(&self, tab: u64) -> Option<String> {
+        let account = self.account_name(&self.account_of_tab(tab)?);
+        let cli = self.catalog.agent(&self.tabs.agent(tab)?.run.agent_id)?.name.clone();
+        Some(format!("{cli} \u{b7} {account}"))
+    }
 }

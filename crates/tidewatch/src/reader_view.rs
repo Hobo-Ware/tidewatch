@@ -362,6 +362,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) reply_blocked: Option<Blocked>,
     /// The agents this session runs, listed above the reply box.
     pub(crate) agents: Option<&'a crate::subagents_model::List>,
+    /// The CLI and account the tab runs on, as a chip in the reply box: `Claude Code \u{b7} Work`.
+    pub(crate) account: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -417,6 +419,8 @@ pub(crate) enum Action {
     Forget(u64),
     /// Read the chat of the sub-agent whose id this is.
     SubAgent(String),
+    /// The account chip was pressed: open Change this tab.
+    ChangeTab,
 }
 
 /// The look of an inline item: a card on the window ground.
@@ -616,7 +620,7 @@ pub(crate) fn show(
     } else if card_open {
         0.0
     } else {
-        composer::height_with_stop(ui, reply_id(), &state.reply, rect, facts.working)
+        composer::height_beside(ui, reply_id(), &state.reply, rect, (facts.working, facts.account))
     };
     let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - input_h), rect.max);
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
@@ -763,7 +767,7 @@ pub(crate) fn show(
         draft,
         (reply_enabled, facts.reply_blocked),
         (&state.commands, state.ghost.text(), files),
-        (facts.working, state.line.len()),
+        (facts.working, state.line.len(), facts.account),
     );
     if let Some(text) = outcome.sent {
         actions.push(Action::Reply(text));
@@ -771,6 +775,9 @@ pub(crate) fn show(
     }
     if outcome.stop {
         actions.push(Action::Stop);
+    }
+    if outcome.account {
+        actions.push(Action::ChangeTab);
     }
     if outcome.edit_held
         && let Some(id) = state.line.newest_id()
@@ -1480,7 +1487,7 @@ pub(crate) fn reply_box(
     draft: Draft<'_>,
     (enabled, blocked): (bool, Option<Blocked>),
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
-    (working, held): (bool, usize),
+    (working, held, account): (bool, usize, Option<&str>),
 ) -> Outcome {
     let hint = match (enabled, blocked) {
         (_, Some(blocked)) => blocked.hint(),
@@ -1497,6 +1504,7 @@ pub(crate) fn reply_box(
         mode,
         stop: working,
         held,
+        account,
         files,
     };
     composer::show(ui, draft, &spec)
@@ -1522,7 +1530,7 @@ mod tests {
         ghost: Option<&str>,
     ) -> Option<String> {
         let draft = Draft { text, focus, recall: None };
-        super::reply_box(ui, draft, (enabled, None), (commands, ghost, None), (false, 0)).sent
+        super::reply_box(ui, draft, (enabled, None), (commands, ghost, None), (false, 0, None)).sent
     }
 
     fn frame(
@@ -2014,6 +2022,7 @@ mod tests {
                         working: false,
                         reply_blocked: None,
                         agents: None,
+                        account: None,
                     },
                 );
             });
@@ -2098,6 +2107,7 @@ mod tests {
                     working: false,
                     reply_blocked: None,
                     agents: None,
+                    account: None,
                 };
                 let actions = show(ui, rect, &rows, &mut state, &facts);
                 assert_eq!(actions, Vec::<Action>::new());
@@ -2186,6 +2196,7 @@ mod tests {
                         working: false,
                         reply_blocked: None,
                         agents: None,
+                        account: None,
                     };
                     let rect = ui.max_rect();
                     actions = show(ui, rect, rows, &mut state, &facts);
@@ -2432,6 +2443,7 @@ mod tests {
                     working: false,
                     reply_blocked: None,
                     agents: None,
+                    account: None,
                 };
                 let rect = ui.max_rect();
                 show(ui, rect, &rows, &mut state, &facts);
@@ -2461,6 +2473,7 @@ mod tests {
             working: false,
             reply_blocked: None,
             agents: None,
+            account: None,
         }
     }
 

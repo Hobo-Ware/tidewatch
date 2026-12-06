@@ -492,6 +492,7 @@ fn other_composer(ui: &mut Ui, live: &mut Live, id: Id, at: Rect) -> Option<Stri
         mode: Mode::Answer,
         stop: false,
         held: 0,
+        account: None,
         files: None,
     };
     let sent = composer::show(&mut child, draft, &spec).sent;

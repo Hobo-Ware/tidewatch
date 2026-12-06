@@ -340,6 +340,7 @@ mod tests {
                     mode: composer::Mode::Reply,
                     stop: false,
                     held: 0,
+                    account: None,
                     files: None,
                 };
                 sent = composer::show(&mut child, draft, &spec).sent;
