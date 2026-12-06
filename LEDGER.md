@@ -9,6 +9,10 @@ A running log of what got done, newest first. The plan lives in [PLAN.md](PLAN.m
 - **Also:** six habit workflows are built in, and Build workflow from this session (palette; the agent proposes a workflow that opens as an unsaved draft), 2026-10-16. Restart to update keeps every shell and agent running (live handoff, 2026-10-15). The receiving side of stdusk's "Move tabs to Tidewatch" is built (#49).
 - **Next:** the board parts step 8 left out (account meters in the top bar, the All or One repo chip, Fold all, Today beside Progress), the Linux web view, and the Codex app-server and ACP channels left from step 5.
 
+## 2026-12-07
+
+- **The Today row wears the board's check.** Its face is a teal plate with a check mark instead of the grid glyph. A side-by-side of the app with the agreed "Window and chat list" board now differs only where the owner approved it (Find an agent field, Progress and History pane, Parked row) and in the "Repos Cmd+Ctrl+[ Cmd+Ctrl+] · Cmd+K" hint under New agent, left out because the app spells keys as words and the line is wider than the chat list (Cmd+K already sits in the Find an agent field). Numbers: 6161 workspace tests pass.
+
 ## 2026-12-06
 
 - **An answer saved with a report and closed with a bare Done block is no longer folded as an update.** Owner's screenshot: a full proposal with questions sat dimmed under `1 update`, while the card showed only the Done / Needs you / Next block. The real transcript had answer text, `update_progress`, then a block-only message. Now the text right before the block joins the card when only a report call stands between them; real work between them still folds it. Every approved golden turn test passes unchanged; one non-golden case (a question before a report call) moved from update to card. Numbers: 378 Reader tests pass.
