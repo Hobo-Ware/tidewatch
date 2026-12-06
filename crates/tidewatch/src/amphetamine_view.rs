@@ -89,9 +89,9 @@ impl Memory {
     }
 }
 
-#[cfg(test)]
 impl Memory {
-    fn pill_left(&self) -> Option<f32> {
+    /// Where the capsule drawn last frame starts, while it shows.
+    pub(crate) fn pill_left(&self) -> Option<f32> {
         self.last_pill.map(|rect| rect.left())
     }
 }

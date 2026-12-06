@@ -345,9 +345,9 @@ pub(crate) fn budget_card(ui: &mut Ui, state: BudgetState) -> Option<bool> {
             state.save_mode,
         );
         let caption = if state.limits_known {
-            "The plan limits show in the status bar. The tokens and cost of each tab show on its tooltip and on the Overview."
+            "The plan limits show in the title bar. The tokens and cost of each tab show on its tooltip and on the Overview."
         } else {
-            "Plan limits come from the status line of a Claude tab and show in the status bar after its first answer. The tokens and cost of each tab show on its tooltip and on the Overview."
+            "Plan limits come from the status line of a Claude tab and show in the title bar after its first answer. The tokens and cost of each tab show on its tooltip and on the Overview."
         };
         settings_ui::card_caption(ui, caption);
     });

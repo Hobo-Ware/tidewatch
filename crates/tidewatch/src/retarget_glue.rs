@@ -29,7 +29,7 @@ pub(crate) enum DevOpen {
     /// The same, with the stand-in session as one the tab ended, then press Change.
     HomeChange,
     /// The first tab that is not the main tab, with a change to a shell held for its turn to end,
-    /// so the status bar shows the wait and its Cancel. Nothing is ever started.
+    /// so the title bar shows the wait and its Cancel. Nothing is ever started.
     Waiting,
 }
 

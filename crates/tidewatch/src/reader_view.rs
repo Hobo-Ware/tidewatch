@@ -3824,7 +3824,7 @@ mod tests {
 
     struct Seen {
         column: Rect,
-        status_top: f32,
+        window_bottom: f32,
         boxed: Option<Rect>,
         marker: Option<(Rect, Rect)>,
         newest: Option<Rect>,
@@ -3882,10 +3882,6 @@ mod tests {
         let mut column = Rect::NOTHING;
         let mut actions = Vec::new();
         let out = ctx.run_ui(raw, |ui| {
-            egui::Panel::bottom("statusbar")
-                .exact_size(crate::status_bar::HEIGHT)
-                .frame(Frame::NONE)
-                .show(ui, |_| {});
             egui::CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                 column = ui.max_rect();
                 actions = show(ui, column, rows, state, &facts(None, Turn::Finished));
@@ -3919,15 +3915,7 @@ mod tests {
         };
         let newest = texts.iter().find(|(g, ..)| g.text() == "the newest message").map(rect_of);
         let send = texts.iter().find(|(g, ..)| g.text() == "Send").map(rect_of);
-        Seen {
-            column,
-            status_top: h - crate::status_bar::HEIGHT,
-            boxed,
-            marker,
-            newest,
-            send,
-            actions,
-        }
+        Seen { column, window_bottom: h, boxed, marker, newest, send, actions }
     }
 
     fn settled(
@@ -3946,7 +3934,7 @@ mod tests {
 
     fn assert_reply_box_in_place(seen: &Seen, what: &str) {
         let boxed = seen.boxed.unwrap_or_else(|| panic!("{what}: the reply box is drawn"));
-        assert!(boxed.bottom() <= seen.status_top, "{what}: {boxed:?} below the status bar");
+        assert!(boxed.bottom() <= seen.window_bottom, "{what}: {boxed:?} below the window");
         assert!(boxed.top() >= seen.column.top(), "{what}: {boxed:?} above the column");
         assert!(
             boxed.height() <= (seen.column.height() * 0.5).max(INPUT_H) + 0.5,
@@ -4005,7 +3993,7 @@ mod tests {
     }
 
     #[test]
-    fn sixty_typed_lines_in_a_short_window_keep_the_reply_box_above_the_status_bar() {
+    fn sixty_typed_lines_in_a_short_window_keep_the_reply_box_inside_the_window() {
         typing_in_the_reply_box(360.0, true);
     }
 

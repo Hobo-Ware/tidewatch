@@ -714,7 +714,6 @@ impl eframe::App for Tidewatch {
         self.drive_image_paste(&ctx, now, &intent);
         self.drive_file_drop(&ctx, &intent);
         self.show_tab_strip(ui, now, &mut intent);
-        self.show_status_bar(ui, intent.active_id);
         self.show_chat_list(ui, now, &mut intent);
         self.show_central_panel(ui, &ctx, now, &mut intent);
         let covered = intent.keys.modal_open;

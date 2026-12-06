@@ -1,4 +1,4 @@
-//! The "taking long" line of the status bar: which running call it names, its words, whether it
+//! The "taking long" line of the title bar: which running call it names, its words, whether it
 //! fits beside the other line and when the window needs its next frame. Pure.
 
 use std::time::{Duration, Instant};

@@ -1,4 +1,5 @@
-//! The status line above an agent tab: its state, who runs it, its branch and the view choice.
+//! The strip above an agent tab: its state, who runs it, its pull request, review, tokens and
+//! branch, and the view choice.
 
 use egui::{Color32, Rect, Ui, pos2};
 use stdusk_egui::colors;
@@ -8,12 +9,15 @@ use tidewatch_core::status::{AgentStatus, Reason};
 use crate::brand;
 use crate::layout::CHROME_H;
 use crate::pane::{AgentTab, FirstPrompt, Pane};
+use crate::pr_strip::tone_ink;
 use crate::reader::Shown;
 use crate::remote_pill::{self, Pill, Popover};
-use crate::screen_kit::{Size, body};
+use crate::screen_kit::{Size, TEXT_TAG, body, mono};
 use crate::segmented;
 use crate::status_view;
+use crate::token_budget::Mark;
 use tidewatch_core::panel_view::Tone;
+use tidewatch_core::pr_status::Tone as PrTone;
 
 pub(crate) const HEIGHT: f32 = CHROME_H;
 const LEFT_PAD: f32 = 10.0;
@@ -21,6 +25,49 @@ const RIGHT_PAD: f32 = 6.0;
 const PILL_GAP: f32 = 10.0;
 const CHIP_PAD: f32 = 10.0;
 const CHEVRON_W: f32 = 12.0;
+const FACT_GAP: f32 = 16.0;
+const FACT_FONT: f32 = 13.0;
+const PR_DOT: f32 = 7.0;
+
+/// One thing the strip says about the tab after who runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fact {
+    /// The stage the work is in: `Build 2/3`.
+    Stage(String),
+    /// The lead job: `21% \u{b7} 1h 39m`.
+    Job(String),
+    Pr(PrTone, String),
+    /// `Review: 3 notes`: a click brings the review into view.
+    Review(String),
+    Tokens(Mark),
+    /// The branch, with where it forked from in the tooltip.
+    Branch {
+        name: String,
+        base: Option<String>,
+    },
+    Hint(&'static str),
+}
+
+/// `agent/sunny-reef from main`, or just the branch when no base is known.
+pub(crate) fn place(branch: &str, base: Option<&str>) -> String {
+    base.map_or_else(|| branch.to_owned(), |base| format!("{branch} from {base}"))
+}
+
+/// Which facts of these widths fit in `room`, in order, a `gap` before each: one that does not
+/// fit is left out and the next, narrower one may still fit.
+fn fitting(widths: &[f32], room: f32, gap: f32) -> Vec<bool> {
+    let mut used = 0.0;
+    widths
+        .iter()
+        .map(|width| {
+            let fits = used + gap + width <= room;
+            if fits {
+                used += gap + width;
+            }
+            fits
+        })
+        .collect()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
@@ -30,12 +77,15 @@ pub(crate) struct Line {
     pub(crate) tone: Tone,
     pub(crate) ready: bool,
     pub(crate) who: String,
+    /// The profile alone, what the chip says; `who` is its tooltip.
+    pub(crate) profile: String,
     pub(crate) reader_on: bool,
     pub(crate) reader_available: bool,
     /// The agent runs with remote control on.
     pub(crate) remote: Option<Pill>,
     /// How much of each turn the Reader shows; offered while the Reader is on.
     pub(crate) density: Option<Density>,
+    pub(crate) facts: Vec<Fact>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +102,7 @@ pub(crate) struct Out {
     pub(crate) change: bool,
     pub(crate) remote: Option<remote_pill::Action>,
     pub(crate) density: Option<Density>,
+    pub(crate) open_review: bool,
 }
 
 /// A tab that waits for its first message with its agent up, or still printing its banner.
@@ -84,6 +135,7 @@ pub(crate) fn line_of<T>(
         tone,
         ready,
         who,
+        profile: agent.profile_name.clone(),
         reader_on: shown == Shown::Reader,
         reader_available,
         remote: agent.remote.as_ref().map(|session| Pill {
@@ -93,6 +145,7 @@ pub(crate) fn line_of<T>(
             saved_on: agent.launched.as_ref().is_some_and(|launched| launched.remote),
         }),
         density: None,
+        facts: Vec::new(),
     })
 }
 
@@ -173,15 +226,128 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     if let Some(note) = &line.note {
         text(&mut x, note, 13.0, brand::muted());
     }
-    let change = who_chip(ui, &painter, pos2(x, y), &line.who, text_right - 8.0);
-    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, density }
+    let (change, who_right) = who_chip(ui, &painter, pos2(x, y), line, text_right - 8.0);
+    let open_review = draw_facts(ui, &painter, (who_right, text_right - 8.0), y, &line.facts);
+    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, density, open_review }
+}
+
+fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Galley> {
+    let (text, font, ink) = match fact {
+        Fact::Stage(text) => (text.clone(), body(FACT_FONT), brand::soft()),
+        Fact::Pr(_, text) => (text.clone(), body(FACT_FONT), brand::muted()),
+        Fact::Review(text) | Fact::Job(text) => (text.clone(), body(FACT_FONT), brand::teal_text()),
+        Fact::Tokens(mark) => (mark.text.clone(), body(FACT_FONT), brand::muted()),
+        Fact::Branch { name, .. } => (name.clone(), mono(TEXT_TAG), brand::muted()),
+        Fact::Hint(text) => ((*text).to_owned(), body(FACT_FONT), brand::muted()),
+    };
+    painter.layout_no_wrap(text, font, ink)
+}
+
+fn lead_width(fact: &Fact) -> f32 {
+    match fact {
+        Fact::Pr(..) => PR_DOT + 6.0,
+        Fact::Review(_) | Fact::Stage(_) => 2.0 * Size::Tag.pad(),
+        Fact::Job(_) | Fact::Tokens(_) | Fact::Branch { .. } | Fact::Hint(_) => 0.0,
+    }
+}
+
+/// Draws the facts that fit between `left` and `right` and says whether the review chip was
+/// clicked.
+fn draw_facts(
+    ui: &Ui,
+    painter: &egui::Painter,
+    (left, right): (f32, f32),
+    y: f32,
+    facts: &[Fact],
+) -> bool {
+    let galleys: Vec<_> = facts.iter().map(|fact| fact_galley(painter, fact)).collect();
+    let widths: Vec<f32> = facts
+        .iter()
+        .zip(&galleys)
+        .map(|(fact, galley)| lead_width(fact) + galley.size().x)
+        .collect();
+    let mut x = left;
+    let mut open_review = false;
+    for ((fact, galley), fits) in
+        facts.iter().zip(galleys).zip(fitting(&widths, right - left, FACT_GAP))
+    {
+        if !fits {
+            continue;
+        }
+        x += FACT_GAP;
+        let width = lead_width(fact) + galley.size().x;
+        let area = Rect::from_min_size(pos2(x, y - HEIGHT / 2.0), egui::vec2(width, HEIGHT));
+        match fact {
+            Fact::Pr(tone, _) => {
+                painter.circle_filled(pos2(x + PR_DOT / 2.0, y), PR_DOT / 2.0, tone_ink(*tone));
+                painter.galley(
+                    pos2(x + PR_DOT + 6.0, y - galley.size().y / 2.0),
+                    galley,
+                    brand::muted(),
+                );
+            }
+            Fact::Review(_) => {
+                let chip = Rect::from_min_size(
+                    pos2(x, y - Size::Tag.height() / 2.0),
+                    egui::vec2(width, Size::Tag.height()),
+                );
+                let response =
+                    ui.interact(chip, ui.id().with("strip-review"), egui::Sense::click());
+                let fill = brand::teal().gamma_multiply(if response.hovered() { 0.2 } else { 0.1 });
+                painter.rect_filled(chip, egui::CornerRadius::same(Size::Tag.radius()), fill);
+                painter.galley(chip.center() - galley.size() / 2.0, galley, brand::teal_text());
+                open_review = response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Open your review above the agent's chat box")
+                    .clicked();
+            }
+            Fact::Tokens(mark) => {
+                painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::muted());
+                ui.interact(area, ui.id().with("strip-tokens"), egui::Sense::hover())
+                    .on_hover_text(mark.tip.as_str());
+            }
+            Fact::Branch { name, base } => {
+                painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::muted());
+                ui.interact(area, ui.id().with("strip-branch"), egui::Sense::hover())
+                    .on_hover_text(place(name, base.as_deref()));
+            }
+            Fact::Stage(_) => {
+                let chip = Rect::from_min_size(
+                    pos2(x, y - Size::Tag.height() / 2.0),
+                    egui::vec2(width, Size::Tag.height()),
+                );
+                painter.rect_stroke(
+                    chip,
+                    egui::CornerRadius::same(Size::Tag.radius()),
+                    egui::Stroke::new(1.0, brand::field_line()),
+                    egui::StrokeKind::Inside,
+                );
+                painter.galley(chip.center() - galley.size() / 2.0, galley, brand::soft());
+            }
+            Fact::Job(_) => {
+                painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::teal_text());
+            }
+            Fact::Hint(_) => {
+                painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::muted());
+            }
+        }
+        x += width;
+    }
+    open_review
 }
 
 /// Who runs the tab as a chip with a chevron: pressing it opens Change this tab. Returns whether
-/// it was pressed.
-fn who_chip(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, text: &str, right: f32) -> bool {
+/// it was pressed and where the chip ends.
+fn who_chip(
+    ui: &Ui,
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    line: &Line,
+    right: f32,
+) -> (bool, f32) {
+    let text = if line.profile.is_empty() { &line.who } else { &line.profile };
     if text.is_empty() {
-        return false;
+        return (false, at.x);
     }
     let galley = painter.layout_no_wrap(text.to_owned(), body(Size::Compact.font()), brand::soft());
     let width = (galley.size().x + 2.0 * CHIP_PAD + CHEVRON_W).min((right - at.x).max(0.0));
@@ -192,7 +358,7 @@ fn who_chip(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, text: &str, right:
     let response = ui
         .interact(rect, ui.id().with("who-chip"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Change this tab");
+        .on_hover_text(format!("{}\nChange this tab", line.who));
     let line = if response.hovered() { brand::faint() } else { brand::field_line() };
     painter.rect_stroke(
         rect,
@@ -210,7 +376,7 @@ fn who_chip(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, text: &str, right:
         .line_segment([chevron + egui::vec2(-half, -1.5), chevron + egui::vec2(0.0, 2.0)], stroke);
     painter
         .line_segment([chevron + egui::vec2(0.0, 2.0), chevron + egui::vec2(half, -1.5)], stroke);
-    response.clicked()
+    (response.clicked(), rect.right())
 }
 
 #[cfg(test)]
@@ -354,5 +520,94 @@ mod tests {
             line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap().remote,
             None
         );
+    }
+
+    #[test]
+    fn the_branch_names_where_it_forked_from() {
+        assert_eq!(place("agent/sunny-reef", Some("main")), "agent/sunny-reef from main");
+        assert_eq!(place("agent/sunny-reef", None), "agent/sunny-reef");
+    }
+
+    #[test]
+    fn a_fact_without_room_is_left_out_and_a_narrower_one_after_it_still_shows() {
+        let cases = [
+            (vec![50.0, 50.0], 200.0, vec![true, true]),
+            (vec![50.0, 50.0], 90.0, vec![true, false]),
+            (vec![50.0, 200.0, 20.0], 120.0, vec![true, false, true]),
+            (vec![300.0], 100.0, vec![false]),
+            (vec![], 100.0, vec![]),
+        ];
+        for (widths, room, want) in cases {
+            assert_eq!(fitting(&widths, room, 10.0), want, "{widths:?} in {room}");
+        }
+    }
+
+    fn strip_frame(
+        ctx: &egui::Context,
+        line: &Line,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> (Out, Vec<(String, Rect)>) {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(width, 200.0))),
+            events,
+            focused: true,
+            ..egui::RawInput::default()
+        };
+        let mut out = Out::default();
+        let shapes = ctx.run_ui(raw, |ui| {
+            let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(width, HEIGHT));
+            out = show(ui, rect, line, Popover::default());
+        });
+        let mut texts = Vec::new();
+        for clipped in &shapes.shapes {
+            crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
+        }
+        (out, texts)
+    }
+
+    fn line_with_facts() -> Line {
+        let mut pane = pane(FirstPrompt::NotNeeded, true);
+        pane.agent.as_mut().unwrap().run.started(None, 0.0);
+        let mut line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        line.facts = vec![
+            Fact::Review("Review: 2 notes".into()),
+            Fact::Tokens(Mark { text: "38% context".into(), tip: "tip".into() }),
+            Fact::Branch { name: "agent/quick-beacon".into(), base: Some("main".into()) },
+        ];
+        line
+    }
+
+    #[test]
+    fn the_strip_says_the_review_tokens_and_branch_after_who_runs_the_tab() {
+        let ctx = crate::fonts::test_context();
+        let (_, texts) = strip_frame(&ctx, &line_with_facts(), 1400.0, Vec::new());
+        let left =
+            |want: &str| texts.iter().find(|(text, _)| text == want).map(|(_, rect)| rect.left());
+        let who = left("Builder").expect("who");
+        let review = left("Review: 2 notes").expect("review");
+        let tokens = left("38% context").expect("tokens");
+        let branch = left("agent/quick-beacon").expect("branch");
+        assert!(who < review && review < tokens && tokens < branch, "{texts:?}");
+        let (_, narrow) = strip_frame(&ctx, &line_with_facts(), 620.0, Vec::new());
+        assert!(narrow.iter().all(|(text, _)| text != "agent/quick-beacon"), "{narrow:?}");
+    }
+
+    #[test]
+    fn a_click_on_the_review_chip_asks_to_open_the_review() {
+        let ctx = crate::fonts::test_context();
+        let line = line_with_facts();
+        let (_, texts) = strip_frame(&ctx, &line, 1400.0, Vec::new());
+        let at = texts.iter().find(|(text, _)| text == "Review: 2 notes").unwrap().1.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = strip_frame(&ctx, &line, 1400.0, vec![egui::Event::PointerMoved(at)]);
+        let _ = strip_frame(&ctx, &line, 1400.0, vec![press(true)]);
+        let (out, _) = strip_frame(&ctx, &line, 1400.0, vec![press(false)]);
+        assert!(out.open_review);
     }
 }

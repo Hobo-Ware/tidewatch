@@ -312,7 +312,7 @@ mod tests {
 
     struct Seen {
         column: Rect,
-        status_top: f32,
+        window_bottom: f32,
         boxed: Option<Rect>,
         header: Option<Rect>,
         last_row: Option<(Rect, Rect)>,
@@ -345,10 +345,6 @@ mod tests {
         };
         let mut column = Rect::NOTHING;
         let out = ctx.run_ui(raw, |ui| {
-            egui::Panel::bottom("statusbar")
-                .exact_size(crate::status_bar::HEIGHT)
-                .frame(Frame::NONE)
-                .show(ui, |_| {});
             egui::CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
                 column = ui.max_rect();
                 let facts = Facts {
@@ -387,7 +383,7 @@ mod tests {
             let row = shape.galley.rows.last()?.rect().translate(shape.pos.to_vec2());
             Some((row, clip))
         });
-        Seen { column, status_top: h - crate::status_bar::HEIGHT, boxed, header, last_row }
+        Seen { column, window_bottom: h, boxed, header, last_row }
     }
 
     fn typing_60_lines_in(window_h: f32) {
@@ -406,8 +402,8 @@ mod tests {
             seen = column_frame(&ctx, &mut state, vec![], window_h).or(seen);
             let boxed = seen.boxed.expect("the composer box is drawn");
             assert!(
-                boxed.bottom() <= seen.status_top,
-                "line {line}: {boxed:?} below the status bar"
+                boxed.bottom() <= seen.window_bottom,
+                "line {line}: {boxed:?} below the window"
             );
             assert!(boxed.top() >= seen.column.top(), "line {line}: {boxed:?} above the column");
             assert!(
@@ -435,12 +431,12 @@ mod tests {
     }
 
     #[test]
-    fn sixty_typed_lines_scroll_inside_a_box_above_the_status_bar() {
+    fn sixty_typed_lines_scroll_inside_a_box_inside_the_window() {
         typing_60_lines_in(600.0);
     }
 
     #[test]
-    fn sixty_typed_lines_in_a_short_window_still_stay_above_the_status_bar() {
+    fn sixty_typed_lines_in_a_short_window_still_stay_inside_the_window() {
         typing_60_lines_in(360.0);
     }
 }

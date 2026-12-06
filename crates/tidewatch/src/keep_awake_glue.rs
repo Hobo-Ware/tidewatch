@@ -84,7 +84,7 @@ impl<H: Hold> Host<H> {
     }
 }
 
-/// The status bar mark's tooltip.
+/// The title bar mark's tooltip.
 pub(crate) fn tip(working: usize, platform: Platform) -> String {
     let machine = match platform {
         Platform::Mac => "Mac",

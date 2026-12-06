@@ -55,7 +55,7 @@ impl Tidewatch {
         })
     }
 
-    /// `Review: 3 notes` for the status bar, while the active tab has a draft review.
+    /// `Review: 3 notes` for the chat strip, while the active tab has a draft review.
     pub(super) fn review_chip(&self, active_id: u64) -> Option<String> {
         let count = self.review_parts(active_id)?.draft.count();
         (count > 0).then(|| crate::review::chip_text(count))

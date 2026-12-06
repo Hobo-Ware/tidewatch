@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use tidewatch_core::limited;
 
-use crate::status_bar::slow::{self, Line};
+use crate::top_facts::slow::{self, Line};
 
 static ARMED: Once = Once::new();
 

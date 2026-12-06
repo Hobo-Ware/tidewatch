@@ -399,6 +399,7 @@ impl Tidewatch {
             line.note = self.paused_note(self.tabs.items()[self.tabs.active()].id, now_ms, &zone);
         }
         line.density = Some(self.chat_prefs.density);
+        line.facts = self.strip_facts(self.tabs.items()[self.tabs.active()].id);
         let rect = layout::band_above(terminal, agent_status_line::HEIGHT);
         let out = agent_status_line::show(ui, rect, &line, self.dev_remote_popover);
         if let Some(density) = out.density {
@@ -414,6 +415,9 @@ impl Tidewatch {
         }
         if out.change {
             self.open_change_active(ui.ctx());
+        }
+        if out.open_review {
+            self.open_review();
         }
     }
 }

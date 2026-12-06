@@ -23,7 +23,6 @@ use crate::pane::{Body, Pane};
 use crate::remote_session::Step;
 use crate::status_view;
 use crate::tabs::Tabs;
-use tidewatch_core::panel_view::Tone;
 
 /// When the UI next needs a frame because of agent status.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -281,7 +280,10 @@ pub(crate) fn watch_links<T>(
     later
 }
 
-/// Tones of every agent tab, in tab order (for the Overview button's badge and tests).
+#[cfg(test)]
+use tidewatch_core::panel_view::Tone;
+
+#[cfg(test)]
 pub(crate) fn tones<T>(tabs: &Tabs<Pane<T>>) -> Vec<Tone> {
     tabs.items()
         .iter()

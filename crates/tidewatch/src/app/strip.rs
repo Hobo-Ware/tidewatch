@@ -1,6 +1,7 @@
 //! The top bar: the Find an agent field over the chat list (a click opens the palette), the
-//! leftovers chip, and at the right end the Amphetamine button, the services pill, the update chip
-//! and the settings button. The tabs live in the chat list on the left (`chat_list.rs`).
+//! leftovers chip, the window's facts in the room between (`top_facts.rs`), and at the right end
+//! the Amphetamine button, the services pill, the update chip and the settings button. The tabs
+//! live in the chat list on the left (`chat_list.rs`).
 
 use egui::{CornerRadius, Frame, Margin};
 use stdusk_egui::ui::icons;
@@ -13,6 +14,7 @@ use crate::amphetamine_view;
 use crate::brand;
 use crate::commands::Command;
 use crate::services_view;
+use crate::top_facts;
 use crate::window_chrome::{self, Chrome};
 
 mod find_field;
@@ -26,12 +28,15 @@ const STRIP_VERTICAL_MARGIN: i8 = 6;
 const STRIP_SIDE_MARGIN: i8 = 8;
 const STRIP_GAP: f32 = 4.0;
 const STRIP_CORNER: u8 = 10;
+const FACTS_GAP: f32 = 16.0;
 
 impl Tidewatch {
     pub(super) fn show_tab_strip(&mut self, ui: &mut egui::Ui, now: f64, frame: &mut FrameIntent) {
         let service_rows = self.services_rows();
         let here_label = self.workspaces[self.tabs.active_group()].chip_label();
         let mut service_action = None;
+        let facts = self.title_facts(ui.ctx());
+        let mut title_clicks = top_facts::Clicks::default();
         let chrome = self.shell.chrome();
         let drawn = chrome == Chrome::Drawn;
         let buttons_width = self.desktop.controls_width();
@@ -85,7 +90,16 @@ impl Tidewatch {
                             - STRIP_GAP)
                             .max(0.0),
                     );
-                    self.amphetamine_button(ui, ui.next_widget_position().x - left_end, now);
+                    let slot_left = ui.next_widget_position().x;
+                    self.amphetamine_button(ui, slot_left - left_end, now);
+                    let capsule_left = self.amphetamine_view.pill_left().unwrap_or(slot_left);
+                    let room = egui::Rect::from_x_y_ranges(
+                        left_end + FACTS_GAP..=capsule_left - FACTS_GAP,
+                        ui.max_rect().y_range(),
+                    );
+                    if room.width() > 0.0 {
+                        title_clicks = top_facts::show(ui, room, &facts);
+                    }
                     service_action =
                         services_view::pill(ui, &service_rows, &here_label, &mut self.services_ui);
                     self.updates.pill(ui);
@@ -104,6 +118,7 @@ impl Tidewatch {
                     }
                 });
             });
+        self.apply_title_clicks(title_clicks);
         if let Some(action) = service_action {
             self.apply_service_action(action, ui.ctx());
         }
