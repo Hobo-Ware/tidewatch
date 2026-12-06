@@ -1,26 +1,27 @@
-//! The status bar panel: gathers what the bar shows from the window and draws it below the content.
-
-use egui::{Frame, Panel};
+//! What the title bar and the chat strip say, gathered from the window: the window's facts for
+//! the title bar, the active agent tab's for its strip.
 
 use super::{Tidewatch, slow};
-use crate::brand;
-use crate::commands::Platform;
-use crate::pane::Body;
-use crate::reader::Shown;
-use crate::status_bar::{self, Bar, Input, Screen, Switching, Workspace};
-use crate::{agent_frame, reader_glue, reader_view};
+use crate::agent_status_line::Fact;
+use crate::top_facts::{self, Facts, Switching};
+
+const NOTE_HINT: &str = "Hover a line and press + to leave a note";
 
 impl Tidewatch {
-    pub(super) fn show_status_bar(&mut self, ui: &mut egui::Ui, active_id: u64) {
-        let bar = self.status_bar(ui.ctx(), active_id);
-        let clicks = Panel::bottom("statusbar")
-            .exact_size(status_bar::HEIGHT)
-            .frame(Frame::new().fill(brand::sidebar()))
-            .show(ui, |ui| status_bar::show(ui, ui.max_rect(), &bar))
-            .inner;
-        if clicks.open_review {
-            self.open_review();
+    pub(super) fn title_facts(&self, ctx: &egui::Context) -> Facts {
+        let workspace_on_show = self.welcome.is_none() && self.settings.is_none() && !self.overview;
+        Facts {
+            awake: self.keep_awake.tip(),
+            fetch_failed: self.fetch_failure().filter(|_| workspace_on_show),
+            switching: self
+                .switching_line()
+                .map(|(tab, text)| Switching { text, face: self.tab_face(tab) }),
+            slow: slow::line(ctx),
+            meters: self.budget_meters(),
         }
+    }
+
+    pub(super) fn apply_title_clicks(&mut self, clicks: top_facts::Clicks) {
         if clicks.cancel_switch
             && let Some((tab, _)) = self.switching_line()
         {
@@ -31,61 +32,52 @@ impl Tidewatch {
         }
     }
 
-    fn input_in_tab(&self) -> Option<Input> {
-        if self.active_is_draft() {
-            Some(Input::Form)
-        } else if self.awaiting_first_prompt() {
-            Some(Input::Prompt)
-        } else {
-            None
-        }
-    }
-
-    fn status_bar(&self, ctx: &egui::Context, active_id: u64) -> Bar {
-        let counts = status_bar::counts(&agent_frame::tones(&self.tabs));
+    /// The active agent tab's stage, lead job, pull request, review, tokens, branch and the note hint while
+    /// a file is open, most wanted first: a fact the strip has no room for is left out.
+    pub(super) fn strip_facts(&self, active_id: u64) -> Vec<Fact> {
         let pane = &self.tabs.items()[self.tabs.active()].pane;
-        let mut review = None;
-        let (screen, place) = if self.welcome.is_some() {
-            (Screen::Welcome, None)
-        } else if self.settings.is_some() {
-            (Screen::Settings, None)
-        } else if self.overview {
-            (Screen::Overview, None)
-        } else {
-            let reader = reader_glue::shown(pane).map(|shown| shown == Shown::Reader);
-            let replying = reader == Some(true) && reader_view::reply_has_focus(ctx);
-            let workspace = Workspace {
-                focus: self.focus,
-                history: self.side_layout() && self.panes_showing(),
-                file_open: self.file_view_showing(active_id),
-                reader,
-                input: self.input_in_tab().or(replying.then_some(Input::Prompt)),
-            };
-            review = self.review_chip(active_id);
-            let place = match &pane.body {
-                Body::Draft(form) => Some(status_bar::draft_place(form.kind())),
-                _ => pane.agent.as_ref().and(pane.worktree.as_ref()).map(|worktree| {
-                    let base = self.bases.get(self.workspace().dir());
-                    status_bar::place(&worktree.branch, base)
-                }),
-            };
-            (Screen::Workspace(workspace), place)
-        };
-        Bar {
-            counts,
-            place,
-            review,
-            note_hint: status_bar::note_hint(screen),
-            hints: status_bar::hints(screen, Platform::CURRENT),
-            awake: self.keep_awake.tip(),
-            fetch_failed: self.fetch_failure().filter(|_| matches!(screen, Screen::Workspace(_))),
-            pr: self.pr_bar_item(active_id).filter(|_| matches!(screen, Screen::Workspace(_))),
-            switching: self
-                .switching_line()
-                .map(|(tab, text)| Switching { text, face: self.tab_face(tab) }),
-            slow: slow::line(ctx),
-            budget: self.budget_mark(active_id),
-            meters: self.budget_meters(),
-        }
+        let branch = pane.agent.as_ref().and(pane.worktree.as_ref()).map(|worktree| Fact::Branch {
+            name: worktree.branch.clone(),
+            base: self.bases.get(self.workspace().dir()).map(str::to_owned),
+        });
+        let note = (!self.focus && self.file_view_showing(active_id)).then_some(NOTE_HINT);
+        let now_ms = tidewatch_core::clock::now_ms();
+        let job = self.job_live.board(active_id).and_then(|board| {
+            crate::job_model::lane_line(board, now_ms, self.job_agent(active_id))
+        });
+        let stage = self.progress.ledger(active_id).and_then(|known| {
+            let kind =
+                pane.agent.as_ref().and_then(|agent| agent.meeseeks.as_ref()).map(|m| m.kind);
+            crate::progress_model::step(&known.ledger, kind.unwrap_or_default())
+        });
+        [
+            stage.map(|step| Fact::Stage(stage_text(&step))),
+            job.map(Fact::Job),
+            self.pr_bar_item(active_id).map(|(tone, text)| Fact::Pr(tone, text)),
+            self.review_chip(active_id).map(Fact::Review),
+            self.budget_mark(active_id).map(Fact::Tokens),
+            branch,
+            note.map(Fact::Hint),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// `Build 2/3`: the stage's name and its place among the stages.
+fn stage_text(step: &crate::progress_model::Step) -> String {
+    format!("{} {}/{}", step.name, step.number, step.of)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stage_text;
+    use crate::progress_model::Step;
+
+    #[test]
+    fn the_stage_says_its_name_and_its_place_among_the_stages() {
+        let step = Step { number: 2, of: 3, name: "Build".into() };
+        assert_eq!(stage_text(&step), "Build 2/3");
     }
 }

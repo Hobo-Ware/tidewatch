@@ -10,8 +10,8 @@ use egui::{
 use crate::brand;
 use crate::mascot::{self, Pose};
 use crate::screen_kit::{
-    Size, body, button_width, clickable, heading, mono, paint_pill_card, primary_button,
-    quiet_button, selection_row,
+    Size, body, clickable, heading, keyed_button_width, mono, paint_pill_card,
+    primary_button_keyed, quiet_button, selection_row,
 };
 use crate::screen_kit::{TEXT_BODY, TEXT_TITLE};
 use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG};
@@ -157,13 +157,14 @@ fn sessions_line(ui: &mut Ui, rect: Rect, running: usize, idle: usize) -> bool {
 }
 
 fn open_button(ui: &mut Ui, top_center: Pos2) -> egui::Response {
-    let width = button_width(ui, OPEN_LABEL, Size::Regular);
+    let key = crate::commands::Command::OpenRepo.keys();
+    let width = keyed_button_width(ui, OPEN_LABEL, &key, Size::Regular);
     let rect = Rect::from_min_size(
         top_center - vec2(width / 2.0, 0.0),
         vec2(width, Size::Regular.height()),
     );
     let mut inner = ui.new_child(UiBuilder::new().id_salt("open-repo").max_rect(rect));
-    primary_button(&mut inner, OPEN_LABEL, true, Size::Regular)
+    primary_button_keyed(&mut inner, OPEN_LABEL, &key, true, Size::Regular)
 }
 
 fn hint(ui: &Ui, top_center: Pos2) {

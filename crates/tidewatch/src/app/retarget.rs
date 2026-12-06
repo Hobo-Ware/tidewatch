@@ -107,13 +107,13 @@ impl Tidewatch {
         })
     }
 
-    /// The change the status bar offers to cancel: the active tab's if it waits, else the oldest.
+    /// The change the title bar offers to cancel: the active tab's if it waits, else the oldest.
     pub(super) fn switching_line(&self) -> Option<(u64, String)> {
         let held = self.retarget.waiting.held(&self.retarget.busy);
         let active = self.tabs.items().get(self.tabs.active()).map(|tab| tab.id);
         let tab = active.filter(|id| held.contains(id)).or_else(|| held.first().copied())?;
         self.tabs.index_of(tab)?;
-        Some((tab, crate::status_bar::switching_text(&self.tab_label(tab))))
+        Some((tab, crate::top_facts::switching_text(&self.tab_label(tab))))
     }
 
     pub(super) fn cancel_switch(&mut self, tab: u64) {

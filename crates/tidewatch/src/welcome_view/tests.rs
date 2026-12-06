@@ -135,7 +135,7 @@ fn the_line_button_is_off_when_no_found_session_is_idle() {
 }
 
 #[test]
-fn the_intro_names_no_workflow_and_the_shortcut_is_left_to_the_status_bar() {
+fn the_intro_names_no_workflow_and_the_open_button_wears_its_shortcut() {
     let ctx = crate::fonts::test_context();
     let mut texts = Vec::new();
     for _ in 0..2 {
@@ -161,4 +161,5 @@ fn the_intro_names_no_workflow_and_the_shortcut_is_left_to_the_status_bar() {
     assert!(said.contains("with an agent in it."), "{said}");
     assert!(!said.contains("workflow"), "{said}");
     assert!(!said.contains("opens a repo"), "{said}");
+    assert!(texts.contains(&crate::commands::Command::OpenRepo.keys()), "{said}");
 }

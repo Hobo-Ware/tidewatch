@@ -1,5 +1,5 @@
 //! Background fetch: one timer per open repo, one fetch at a time per repo, and the quiet note a
-//! failed fetch leaves for the status bar.
+//! failed fetch leaves for the title bar.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

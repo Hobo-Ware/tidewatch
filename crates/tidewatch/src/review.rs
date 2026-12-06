@@ -117,7 +117,7 @@ pub(crate) struct ReviewFacts<'a> {
     pub(crate) keys_free: bool,
 }
 
-/// The chip in the file view's header and the status bar: `Review: 3 notes`.
+/// The chip in the file view's header and the chat strip: `Review: 3 notes`.
 pub(crate) fn chip_text(count: usize) -> String {
     format!("Review: {}", plural(count, "note"))
 }

@@ -1,6 +1,6 @@
 //! The window's side of the token budget: the plan limits the agent tabs saved, save mode once per
 //! frame, its one notice, the hold on the outbox, and the token, context and cost facts of each
-//! agent tab for the tooltip, the Overview and the status bar.
+//! agent tab for the tooltip, the Overview and the chat strip.
 
 use std::time::Duration;
 
@@ -54,7 +54,7 @@ impl Tidewatch {
     }
 
     pub(super) fn budget_mark(&self, active_id: u64) -> Option<Mark> {
-        token_budget::bar_mark(
+        token_budget::strip_mark(
             self.tokens_of(active_id).as_ref(),
             self.budget.cost_of(active_id),
             self.budget.context_of(active_id),

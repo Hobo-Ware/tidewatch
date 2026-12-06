@@ -1,5 +1,5 @@
 //! What the token budget says on screen (pure, table-tested): a tab's tokens and cost for its
-//! tooltip and its Overview card, the plan limit meters of the status bar, and the tokens mark with
+//! tooltip and its Overview card, the plan limit meters of the title bar, and the chat strip's mark with
 //! how full the tab's context window is.
 
 use jiff::tz::TimeZone;
@@ -33,7 +33,7 @@ pub(crate) fn tab_tokens(tally: &Tally, share: Share) -> Option<TabTokens> {
     Some(TabTokens { short, tip })
 }
 
-/// The two meters at the right of the status bar, one per window whose reading is current.
+/// The meters in the title bar, one per window whose reading is current.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Meter {
     /// Which window it is, steady while the label counts down.
@@ -237,27 +237,23 @@ pub(crate) fn tab_tip(
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The one mark at the left of the status bar: the active tab's tokens and context fill.
+/// The chat strip's mark: how full the active tab's context is, or its tokens when that is not
+/// known, with both and the cost in the tooltip.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Mark {
     pub(crate) text: String,
     pub(crate) tip: String,
 }
 
-pub(crate) fn bar_mark(
+pub(crate) fn strip_mark(
     tab: Option<&TabTokens>,
     cost_usd: Option<f64>,
     context: Option<Context>,
 ) -> Option<Mark> {
-    let parts: Vec<String> = tab
-        .map(|tab| tab.short.clone())
-        .into_iter()
-        .chain(context.map(|context| format!("{}% context", context_percent(context))))
-        .collect();
-    if parts.is_empty() {
-        return None;
-    }
-    Some(Mark { text: parts.join(" \u{b7} "), tip: tab_tip(tab, cost_usd, context)? })
+    let text = context
+        .map(|context| format!("{}% context", context_percent(context)))
+        .or_else(|| tab.map(|tab| tab.short.clone()))?;
+    Some(Mark { text, tip: tab_tip(tab, cost_usd, context)? })
 }
 
 #[cfg(test)]
@@ -503,12 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_shows_the_active_tabs_tokens_with_its_cost_in_the_tooltip_or_nothing() {
-        assert_eq!(bar_mark(None, Some(3.0), None), None);
+    fn the_strip_shows_the_active_tabs_tokens_with_its_cost_in_the_tooltip_or_nothing() {
+        assert_eq!(strip_mark(None, Some(3.0), None), None);
         let tab = tab_tokens(&tally(), Share::default()).unwrap();
-        let mark = bar_mark(Some(&tab), None, None).unwrap();
+        let mark = strip_mark(Some(&tab), None, None).unwrap();
         assert_eq!((mark.text.as_str(), mark.tip.as_str()), ("1.2M tokens", tab.tip.as_str()));
-        let priced = bar_mark(Some(&tab), Some(20.51), None).unwrap();
+        let priced = strip_mark(Some(&tab), Some(20.51), None).unwrap();
         assert_eq!(priced.tip.lines().last(), Some("$20.51 this session"));
     }
 
@@ -536,16 +532,16 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_shows_the_context_fill_beside_the_tokens_and_its_line_in_the_tooltip() {
+    fn the_strip_shows_the_context_fill_and_leaves_the_tokens_to_the_tooltip() {
         let tab = tab_tokens(&tally(), Share::default()).unwrap();
         let fill = context(38.0, Some(380_000), Some(1_000_000));
-        let mark = bar_mark(Some(&tab), Some(20.51), Some(fill)).unwrap();
-        assert_eq!(mark.text, "1.2M tokens \u{b7} 38% context");
+        let mark = strip_mark(Some(&tab), Some(20.51), Some(fill)).unwrap();
+        assert_eq!(mark.text, "38% context");
         assert_eq!(
             mark.tip.lines().collect::<Vec<_>>(),
             [tab.tip.as_str(), "Context 38% full \u{b7} 380k of 1M tokens", "$20.51 this session"]
         );
-        let alone = bar_mark(None, None, Some(fill)).unwrap();
+        let alone = strip_mark(None, None, Some(fill)).unwrap();
         assert_eq!(alone.text, "38% context");
         assert_eq!(alone.tip, "Context 38% full \u{b7} 380k of 1M tokens");
     }

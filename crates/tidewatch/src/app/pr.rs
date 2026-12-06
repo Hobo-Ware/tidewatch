@@ -1,5 +1,5 @@
 //! The app's side of the PR cards: polling GitHub for each agent tab, card actions, the PR strip and
-//! the Overview and status bar pills.
+//! the Overview and chat strip pills.
 
 use egui::{Rect, Ui};
 use tidewatch_core::job::JobBoard;
