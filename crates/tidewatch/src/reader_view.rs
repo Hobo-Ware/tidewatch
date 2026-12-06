@@ -523,7 +523,7 @@ fn sync_live(state: &mut ViewState, shown: Option<&Row>, ledger: Option<&Ask>) {
     if state.live.as_ref().map(|live| live.seq) == seq {
         return;
     }
-    let had = state.live.is_some();
+    let had_open = state.live.as_ref().is_some_and(|live| !live.is_folded());
     state.live = match (shown, ledger) {
         (Some(row), _) => match &row.kind {
             Kind::Question(q) => Some(
@@ -544,7 +544,7 @@ fn sync_live(state: &mut ViewState, shown: Option<&Row>, ledger: Option<&Ask>) {
     if let Some(live) = state.live.as_mut() {
         live.recall = Recall::with_entries(state.recall.entries().to_vec());
     }
-    if had && state.live.is_none() {
+    if had_open && state.live.is_none() {
         state.focus_reply = true;
     }
 }
@@ -1453,7 +1453,7 @@ fn prompt_strip(
 }
 
 /// What the strip above the reply box says. A reply typed into a menu would pick its default
-/// option on Enter, so the reply box is off while a prompt waits.
+/// option on Enter, so sending waits while a prompt does; typing never does.
 pub(crate) fn prompt_text(prompt: Prompt, has_buttons: bool) -> &'static str {
     match (prompt, has_buttons) {
         (Prompt::Permission, true) => "The agent is asking for permission",
@@ -1487,9 +1487,18 @@ pub(crate) fn reply_box(
         (true, None) => "Reply to the agent",
         (false, None) => REPLY_BLOCKED,
     };
-    let mode = composer::Mode::Reply;
-    let spec =
-        Spec { id: reply_id(), hint, enabled, commands, ghost, mode, stop: working, held, files };
+    let mode = if enabled { composer::Mode::Reply } else { composer::Mode::Waiting };
+    let spec = Spec {
+        id: reply_id(),
+        hint,
+        enabled: true,
+        commands,
+        ghost,
+        mode,
+        stop: working,
+        held,
+        files,
+    };
     composer::show(ui, draft, &spec)
 }
 
@@ -1568,6 +1577,45 @@ mod tests {
         let sent = frame(&ctx, vec![enter()], &mut text, &mut focus);
         assert_eq!(sent.as_deref(), Some("run the tests"));
         assert_eq!(text, "");
+    }
+
+    #[test]
+    fn a_prompt_holds_the_send_but_never_takes_the_reply_box_or_the_typing() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut focus = true;
+        let step = |events: Vec<Event>, enabled: bool, text: &mut String, focus: &mut bool| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut sent = None;
+            let _ = ctx.run_ui(raw, |ui| sent = reply_box(ui, text, focus, enabled, &[], None));
+            sent
+        };
+        step(vec![], true, &mut text, &mut focus);
+        step(vec![Event::Text("hel".into())], true, &mut text, &mut focus);
+        step(vec![Event::Text("lo".into())], false, &mut text, &mut focus);
+        assert_eq!(text, "hello");
+        assert!(reply_has_focus(&ctx), "a prompt showing up keeps the keyboard in the box");
+        assert_eq!(step(vec![enter()], false, &mut text, &mut focus), None);
+        assert_eq!(text, "hello", "Enter while a prompt waits keeps the draft");
+        assert!(reply_has_focus(&ctx));
+        assert_eq!(step(vec![enter()], true, &mut text, &mut focus).as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn a_folded_question_going_away_leaves_the_keyboard_where_it_is() {
+        let rows = question_turn();
+        let row = rows.iter().find(|row| matches!(row.kind, Kind::Question(_)));
+        let mut state = ViewState { focus_reply: false, ..ViewState::default() };
+        sync_live(&mut state, row, None);
+        assert!(state.live.is_some());
+        sync_live(&mut state, None, None);
+        assert!(state.live.is_none());
+        assert!(!state.focus_reply, "a card the owner never opened does not move the keyboard");
     }
 
     fn flat(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
