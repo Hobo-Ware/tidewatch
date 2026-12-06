@@ -1,5 +1,5 @@
-//! The Parked pill, pinned under the chat list's rows with the parked tabs of every repo, and the
-//! list it opens.
+//! The Parked row, pinned above New agent with the parked tabs of every repo, and the list it
+//! opens.
 
 use egui::{
     Align2, Color32, CornerRadius, Id, Margin, Pos2, Rect, RectAlign, Sense, Stroke, StrokeKind,
@@ -19,7 +19,6 @@ const PAD_LEFT: f32 = 8.0;
 const PAD_RIGHT: f32 = 12.0;
 const GAP: f32 = 10.0;
 const CHEVRON_W: f32 = 12.0;
-const CHEVRON_GAP: f32 = 8.0;
 const LABEL_SIZE: f32 = 13.0;
 const MOST_FACES: usize = 3;
 const POPOVER_W: f32 = 400.0;
@@ -82,17 +81,6 @@ pub(crate) fn label(count: usize) -> String {
     format!("Parked {count}")
 }
 
-pub(crate) fn width(ui: &Ui, count: usize) -> f32 {
-    if count == 0 {
-        let galley =
-            ui.painter().layout_no_wrap(GHOST_LABEL.to_owned(), body(LABEL_SIZE), brand::soft());
-        return PAD_RIGHT * 2.0 + galley.size().x;
-    }
-    let galley = ui.painter().layout_no_wrap(label(count), body(LABEL_SIZE), brand::soft());
-    let stack = FACE + FACE_STEP * (count.min(MOST_FACES) - 1) as f32;
-    PAD_LEFT + stack + GAP + galley.size().x + CHEVRON_GAP + CHEVRON_W + PAD_RIGHT
-}
-
 pub(crate) struct Output {
     pub(crate) picked: Option<usize>,
 }
@@ -105,23 +93,29 @@ fn dot_ink(tone: Tone) -> Color32 {
     }
 }
 
+/// Points up: the list opens above the row.
 fn paint_chevron(painter: &egui::Painter, center: Pos2, ink: Color32) {
     let stroke = Stroke::new(1.5, ink);
-    let (left, middle, right) = (vec2(-3.0, -1.5), vec2(0.0, 1.5), vec2(3.0, -1.5));
+    let (left, middle, right) = (vec2(-3.0, 1.5), vec2(0.0, -1.5), vec2(3.0, 1.5));
     painter.line_segment([center + left, center + middle], stroke);
     painter.line_segment([center + middle, center + right], stroke);
 }
 
 pub(crate) fn show(ui: &mut Ui, rows: &[Row], popover: Popover) -> Output {
     let count = rows.len();
-    let (rect, _) = ui.allocate_exact_size(vec2(width(ui, count), PILL_H), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), PILL_H), Sense::hover());
     let dropping = hot(ui.ctx());
     let response = ui.interact(rect, ui.id().with("parked-pill"), Sense::click());
     let painter = ui.painter().clone();
     let fill = if response.hovered() || dropping { brand::item() } else { brand::bar() };
     let line = if dropping { brand::teal() } else { brand::field_line() };
-    painter.rect_filled(rect, CornerRadius::same(255), fill);
-    painter.rect_stroke(rect, CornerRadius::same(255), Stroke::new(1.0, line), StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::same(super::ROW_RADIUS), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(super::ROW_RADIUS),
+        Stroke::new(1.0, line),
+        StrokeKind::Inside,
+    );
     for (n, row) in rows.iter().take(MOST_FACES).enumerate() {
         let at = pos2(rect.left() + PAD_LEFT + FACE_STEP * n as f32, rect.center().y - FACE / 2.0);
         let face = Rect::from_min_size(at, vec2(FACE, FACE));
@@ -148,12 +142,11 @@ pub(crate) fn show(ui: &mut Ui, rows: &[Row], popover: Popover) -> Output {
     Output { picked }
 }
 
-pub(crate) fn drop_place(ui: &Ui, at: Pos2) {
+pub(crate) fn drop_place(ui: &Ui, rect: Rect) {
     if !dragging(ui.ctx()) {
         forget(ui.ctx());
         return;
     }
-    let rect = Rect::from_min_size(pos2(at.x, at.y - PILL_H / 2.0), vec2(width(ui, 0), PILL_H));
     let painter =
         ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new(GHOST)));
     paint_ghost(&painter, rect, hot(ui.ctx()));
@@ -165,12 +158,9 @@ pub(crate) fn drop_place(ui: &Ui, at: Pos2) {
 fn paint_ghost(painter: &egui::Painter, rect: Rect, dropping: bool) {
     let line = if dropping { brand::teal() } else { brand::field_line() };
     let ink = if dropping { brand::teal_text() } else { brand::muted() };
-    painter.rect_filled(
-        rect,
-        CornerRadius::same(255),
-        if dropping { brand::teal_nav() } else { brand::bar() },
-    );
-    painter.rect_stroke(rect, CornerRadius::same(255), Stroke::new(1.0, line), StrokeKind::Inside);
+    let radius = CornerRadius::same(super::ROW_RADIUS);
+    painter.rect_filled(rect, radius, if dropping { brand::teal_nav() } else { brand::bar() });
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
     painter.text(rect.center(), Align2::CENTER_CENTER, GHOST_LABEL, body(LABEL_SIZE), ink);
 }
 

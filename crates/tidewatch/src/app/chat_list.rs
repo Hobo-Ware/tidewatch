@@ -1,6 +1,6 @@
 //! The chat list, the window's left column: Today, then a folding section per repo with its
 //! pinned main row and its tabs as chat rows (a head's `···` menu acts on its repo), the Open
-//! repo... row after the last section, the Parked pill pinned under the rows, and the New agent
+//! repo... row after the last section, the Parked row pinned above it, and the New agent
 //! button.
 
 use std::sync::Arc;
@@ -57,8 +57,9 @@ const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
 const POOFED_VEIL: f32 = 0.6;
 const FOOTER_H: f32 = 64.0;
-/// The band under the rows the Parked pill takes while it shows or a row is dragged.
+/// The band above New agent the Parked row takes while it shows or a row is dragged.
 const PILL_SLOT: f32 = pill::PILL_H + 8.0;
+const DOCK_GAP: f32 = 4.0;
 const NEW_AGENT: &str = "New agent";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
@@ -373,7 +374,8 @@ where
     repo_menu::forget_placed(ui.ctx());
     let pill_at = pill::rect(ui.ctx());
     let pill_shows = inputs.parked.is_some() || pill::dragging(ui.ctx());
-    let rows_h = if pill_shows { (body_h - PILL_SLOT).max(ROW_H) } else { body_h };
+    let dock_top = full.bottom() - FOOTER_H - if pill_shows { PILL_SLOT } else { 0.0 };
+    let rows_h = (dock_top - DOCK_GAP - ui.next_widget_position().y).max(ROW_H);
     let mut drag = None;
     let mut any_drag = false;
     let mut over_pill = false;
@@ -436,7 +438,11 @@ where
             ui.add_space(6.0);
             out.open_repo = repo_menu::open_row(ui).clicked();
         });
-    pill_place(ui, inputs.parked, actions);
+    let band = Rect::from_min_size(
+        pos2(full.left() + ROW_INSET, dock_top),
+        vec2(full.width() - 2.0 * ROW_INSET, pill::PILL_H),
+    );
+    pill_place(ui, band, inputs.parked, actions);
     pill::set_hot(ui.ctx(), over_pill);
     pill::set_dragging(ui.ctx(), any_drag);
     out.new_tab = footer(ui, full);
@@ -470,17 +476,15 @@ fn drag_feedback(
 
 fn pill_place(
     ui: &mut egui::Ui,
+    band: Rect,
     parked: Option<(&[pill::Row], Popover)>,
     actions: &mut Vec<Action>,
 ) {
     let Some((rows, popover)) = parked else {
-        let at = ui.next_widget_position();
-        pill::drop_place(ui, pos2(at.x + ROW_INSET, at.y + 4.0 + pill::PILL_H / 2.0));
+        pill::drop_place(ui, band);
         return;
     };
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(ROW_INSET);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(band), |ui| {
         if let Some(row) = pill::show(ui, rows, popover).picked {
             actions.push(Action::Select(rows[row].index));
         }
