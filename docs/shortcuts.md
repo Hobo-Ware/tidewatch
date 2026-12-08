@@ -13,7 +13,6 @@ On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or A
 | Switch to main (1) or tab 2 to 9 | `Cmd+1 to 9` | `Alt+1 to 9` |
 | Move tab left | `Cmd+Shift+Left` | `Ctrl+Shift+PageUp` |
 | Move tab right | `Cmd+Shift+Right` | `Ctrl+Shift+PageDown` |
-| Park tab | `Cmd+Shift+K` | `Ctrl+Shift+K` |
 | Split pane right | `Cmd+D` | `Ctrl+Shift+D` |
 | Split pane down | `Cmd+Shift+D` | `Ctrl+Alt+D` |
 | Focus pane left | `Cmd+Alt+Left` | `Alt+Shift+Left` |

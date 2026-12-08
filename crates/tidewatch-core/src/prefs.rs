@@ -3,7 +3,7 @@
 //! `[window]` table (quake mode, its hotkey, the
 //! menu-bar item, the panel layout), the `[updates]` table (check for releases, install them) and
 //! the `[github]` table (what a new tab does when its pull request changes) and the `[new_tab]`
-//! table (what the new-tab form opens with), the `[tabs]` table (when a quiet tab is parked) and
+//! table (what the new-tab form opens with), the `[tabs]` table (which button Enter presses when a tab closes) and
 //! the `[terminal]` table (the terminal's font, and whether a finished selection is copied) and
 //! the `[git]` table (fetching open repos in the background) and the `[chat]` table (animated
 //! emoji, and how much of each agent turn the Reader shows).
@@ -138,51 +138,7 @@ impl Default for ChatPrefs {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ParkAfter {
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "1h")]
-    Hour,
-    #[default]
-    #[serde(rename = "4h")]
-    FourHours,
-    #[serde(rename = "8h")]
-    EightHours,
-    #[serde(rename = "24h")]
-    Day,
-}
-
-impl ParkAfter {
-    pub const ALL: [Self; 5] =
-        [Self::Off, Self::Hour, Self::FourHours, Self::EightHours, Self::Day];
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Hour => "1 h",
-            Self::FourHours => "4 h",
-            Self::EightHours => "8 h",
-            Self::Day => "24 h",
-        }
-    }
-
-    #[must_use]
-    pub fn duration(self) -> Option<Duration> {
-        match self {
-            Self::Off => None,
-            Self::Hour => Some(Duration::from_hours(1)),
-            Self::FourHours => Some(Duration::from_hours(4)),
-            Self::EightHours => Some(Duration::from_hours(8)),
-            Self::Day => Some(Duration::from_hours(24)),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabsPrefs {
-    #[serde(default)]
-    pub park_after: ParkAfter,
     #[serde(default)]
     pub close_enter: CloseEnter,
 }
@@ -1105,19 +1061,21 @@ mod tests {
     }
 
     #[test]
-    fn quiet_tabs_park_after_four_hours_until_a_choice_and_old_files_get_that() {
+    fn enter_on_close_deletes_the_branch_until_a_choice_and_old_files_get_that() {
         let (_home, paths) = paths();
-        assert_eq!(Prefs::load(&paths).tabs.park_after, ParkAfter::FourHours);
+        assert_eq!(Prefs::load(&paths).tabs.close_enter, CloseEnter::DeleteBranch);
         write_prefs(&paths, "restore_session = false\n");
         assert_eq!(Prefs::load(&paths).tabs, TabsPrefs::default());
     }
 
     #[test]
-    fn enter_on_close_deletes_the_branch_until_a_choice_and_old_files_get_that() {
+    fn a_file_with_the_removed_park_after_choice_still_loads_with_the_rest_of_its_tabs_table() {
         let (_home, paths) = paths();
-        assert_eq!(Prefs::load(&paths).tabs.close_enter, CloseEnter::DeleteBranch);
-        write_prefs(&paths, "[tabs]\npark_after = \"1h\"\n");
-        assert_eq!(Prefs::load(&paths).tabs.close_enter, CloseEnter::DeleteBranch);
+        write_prefs(&paths, "[tabs]\npark_after = \"2h\"\nclose_enter = \"keep\"\n");
+        assert_eq!(Prefs::load(&paths).tabs.close_enter, CloseEnter::KeepBranch);
+        Prefs::update(&paths, |p| p.window.quake = false).unwrap();
+        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
+        assert!(!text.contains("park_after"), "{text}");
     }
 
     #[test]
@@ -1138,27 +1096,6 @@ mod tests {
             CloseEnter::ALL.map(CloseEnter::label),
             ["Deletes the branch", "Keeps the branch"]
         );
-    }
-
-    #[test]
-    fn every_park_after_choice_reads_from_the_file_and_survives_a_save() {
-        let (_home, paths) = paths();
-        let cases = [
-            ("off", ParkAfter::Off, None),
-            ("1h", ParkAfter::Hour, Some(Duration::from_hours(1))),
-            ("4h", ParkAfter::FourHours, Some(Duration::from_hours(4))),
-            ("8h", ParkAfter::EightHours, Some(Duration::from_hours(8))),
-            ("24h", ParkAfter::Day, Some(Duration::from_hours(24))),
-        ];
-        for (word, want, after) in cases {
-            write_prefs(&paths, &format!("[tabs]\npark_after = \"{word}\"\n"));
-            let loaded = Prefs::load(&paths).tabs.park_after;
-            assert_eq!(loaded, want, "{word}");
-            assert_eq!(loaded.duration(), after, "{word}");
-            Prefs::update(&paths, |p| p.window.quake = false).unwrap();
-            assert_eq!(Prefs::load(&paths).tabs.park_after, want, "{word} after a save");
-        }
-        assert_eq!(ParkAfter::ALL.map(ParkAfter::label), ["Off", "1 h", "4 h", "8 h", "24 h"]);
     }
 
     #[test]
@@ -1255,13 +1192,6 @@ mod tests {
         let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
         assert!(!text.contains("guards") && !text.contains("done_check"), "{text}");
         assert!(!Prefs::load(&paths).restore_session);
-    }
-
-    #[test]
-    fn an_unknown_park_after_makes_the_whole_file_fall_back_to_the_defaults() {
-        let (_home, paths) = paths();
-        write_prefs(&paths, "restore_session = false\n[tabs]\npark_after = \"2h\"\n");
-        assert_eq!(Prefs::load(&paths), Prefs::default());
     }
 
     #[test]

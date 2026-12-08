@@ -1372,7 +1372,7 @@ mod tests {
         assert!(prompt.iter().any(|command| command.ends_with("--guard ledger")), "{prompt:?}");
         fx.run("claude", &claude, false, "", Some(listener())).unwrap();
         let settings = saved_claude_settings(&fx);
-        assert!(command_hooks(&settings, "Stop").is_empty());
+        assert_eq!(command_hooks(&settings, "Stop"), Vec::<String>::new());
     }
 
     #[test]

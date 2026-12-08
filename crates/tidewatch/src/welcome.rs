@@ -97,10 +97,8 @@ mod tests {
             active: 0,
             focus_mode: false,
             tabs,
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         }
     }
 

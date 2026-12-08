@@ -25,11 +25,9 @@ mod open_link;
 mod overlays;
 mod palette;
 mod panes;
-mod parking;
 mod pr;
 mod preview;
 mod progress;
-mod reopen;
 mod report_reminder;
 mod repos;
 mod restart;
@@ -42,11 +40,10 @@ mod subagents;
 mod tabs;
 mod terminal;
 mod terminal_split;
-mod todos;
 mod workflow;
 mod workspaces;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -84,9 +81,8 @@ use crate::dev_panes::DevPanes;
 use crate::dev_reader::DevReader;
 use crate::dev_screenshot::DevScreenshot;
 use crate::dev_session::DevSession;
-use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView, Popover};
+use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView};
 use crate::dev_worktree::DevWorktree;
-use crate::due;
 use crate::emoji_motion;
 use crate::flow::Flow;
 use crate::folder_panel::Folders;
@@ -216,24 +212,16 @@ pub(crate) struct Tidewatch {
     checklist: overview_checklist::Host,
     overview_state: crate::overview_view::State,
     today_folds: crate::today_folds::Folds,
-    todo_answers: crate::todo_answers::Answers,
     ask_given: HashMap<u64, crate::ask_model::Answered>,
     slash: slash_glue::Host,
     files: crate::files_glue::Host,
     branch_files: crate::branch_files_glue::Host,
-    snoozes: due::Snoozes,
-    dev_open_scheduled: Option<String>,
-    told: due::Told,
-    started: due::Told,
-    started_loaded: HashSet<u64>,
     dev_flow: DevFlow,
     notifier: Notifier,
     overview: bool,
     focus: bool,
     side_fraction: f32,
     status_log: bool,
-    dev_parked_popover: Popover,
-    parking: parking::Parking,
     close_enter: CloseEnter,
     dev_keys: Option<DevKeys>,
     dev_paste: Option<DevPaste>,
@@ -326,8 +314,7 @@ impl Tidewatch {
                 .reduce(|first, second| format!("{first}\n{second}"));
         let restored = hooks_port.is_some();
         let loaded = paths.as_ref().map_or_default(Prefs::load);
-        let (new_tab_prefs, park_after, close_enter) =
-            (loaded.new_tab, loaded.tabs.park_after, loaded.tabs.close_enter);
+        let (new_tab_prefs, close_enter) = (loaded.new_tab, loaded.tabs.close_enter);
         let dev_flow = DevFlow::from_env();
         let flow = Flow::new(Tools::with_path(dev_flow.tool_path(agent_path.clone())));
         let pr = pr_glue::Host::new(
@@ -341,10 +328,7 @@ impl Tidewatch {
             &cc.egui_ctx,
             screenshot.is_some() || shell.env.background,
         );
-        let progress = progress_glue::Host::new(
-            paths.as_ref().filter(|_| screenshot.is_none()),
-            progress_glue::Dev::from_env(),
-        );
+        let progress = progress_glue::Host::new(progress_glue::Dev::from_env());
         let job_live = job_glue::Host::from_env(paths.is_some() && screenshot.is_none());
         let link_live = link_glue::Host::from_env(paths.is_some() && screenshot.is_none());
         let subagent_live = subagents_glue::Host::from_env();
@@ -491,26 +475,16 @@ impl Tidewatch {
             checklist: overview_checklist::Host::new(),
             overview_state: crate::overview_fake::initial_state(),
             today_folds: crate::today_folds::Folds::default(),
-            todo_answers: crate::todo_answers::Answers::default(),
             ask_given: HashMap::new(),
             slash: slash_glue::Host::new(),
             files: crate::files_glue::Host::new(),
             branch_files: crate::branch_files_glue::Host::new(),
-            snoozes: due::Snoozes::default(),
-            dev_open_scheduled: std::env::var("TIDEWATCH_DEV_OPEN_SCHEDULED")
-                .ok()
-                .filter(|name| !name.is_empty()),
-            told: due::Told::default(),
-            started: due::Told::default(),
-            started_loaded: HashSet::new(),
             dev_flow,
             notifier: Notifier::desktop(),
             overview: dev_view.overview,
             focus: dev_view.focus || focus,
             side_fraction: dev_view.side.unwrap_or(layout::SIDE_FRACTION),
             status_log: dev_view.status_log,
-            dev_parked_popover: dev_view.parked_popover,
-            parking: parking::Parking::new(park_after),
             close_enter,
             dev_keys: dev_view.keys,
             dev_paste: dev_view.paste,
@@ -707,7 +681,7 @@ impl eframe::App for Tidewatch {
             self.restore.settled(),
             workspaces::window_views(
                 &self.workspaces,
-                (self.focus, &self.today_folds, &self.todo_answers),
+                (self.focus, &self.today_folds),
                 &self.tabs,
                 &self.main_splits,
             ),

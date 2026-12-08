@@ -26,8 +26,6 @@ pub mod because {
     pub const LEDGER_FINAL: &str = "the progress report still said working at the end of the turn";
     pub const AVATAR_DRAW: &str = "you asked for an avatar";
     pub const AVATAR_REDRAW: &str = "you asked for a new avatar";
-    pub const DUE_CLICK: &str = "you pressed Ask on the Due today card";
-    pub const DUE_OWN: &str = "this tab runs on its own and an item is due today";
     pub const STUCK_JOB: &str = "you pressed Ask agent on a stuck job";
     pub const BUILD_WORKFLOW: &str = "you ran Build workflow from this session";
     pub const BACKGROUND_JOB: &str = "a background job has reported no progress";
@@ -37,12 +35,10 @@ pub mod because {
         "you are away and the agent stopped with open steps and no wake-up set";
     pub const PR_ENDED: &str = "the pull request was merged or closed";
     pub const BROADCAST: &str = "you sent it to all your agents at once";
-    pub const TODO_DONE: &str = "you marked a to-do Done on Today";
-    pub const TODO_NOT_MINE: &str = "you marked a to-do Not mine on Today";
 
     pub const NAMED: [&str; 1] = ["Auto"];
 
-    pub const ALL: [&str; 21] = [
+    pub const ALL: [&str; 17] = [
         AUTO_CHECKS,
         AUTO_REVIEWS,
         AUTO_CONFLICTS,
@@ -52,8 +48,6 @@ pub mod because {
         LEDGER_FINAL,
         AVATAR_DRAW,
         AVATAR_REDRAW,
-        DUE_CLICK,
-        DUE_OWN,
         STUCK_JOB,
         BUILD_WORKFLOW,
         BACKGROUND_JOB,
@@ -62,8 +56,6 @@ pub mod because {
         KEEP_GOING,
         PR_ENDED,
         BROADCAST,
-        TODO_DONE,
-        TODO_NOT_MINE,
     ];
 }
 
@@ -73,7 +65,6 @@ pub enum Reason {
     #[serde(alias = "auto_push")]
     AutoFix,
     PullRequest,
-    DueToday,
     LedgerGuard,
     Avatar,
     Workflow,
@@ -83,7 +74,6 @@ pub enum Reason {
     Away,
     KeepGoing,
     Broadcast,
-    TodoAnswer,
 }
 
 impl Reason {
@@ -92,7 +82,6 @@ impl Reason {
         match self {
             Self::AutoFix => "auto",
             Self::PullRequest => "pull request",
-            Self::DueToday => "due today",
             Self::LedgerGuard => "report check",
             Self::Avatar => "avatar",
             Self::Workflow => "workflow",
@@ -102,7 +91,6 @@ impl Reason {
             Self::Away => "away",
             Self::KeepGoing => "keep going",
             Self::Broadcast => "to all",
-            Self::TodoAnswer => "to-do",
         }
     }
 
@@ -117,13 +105,11 @@ impl Reason {
             Self::StuckJob => Some("Tidewatch asked the agent about a stuck job"),
             Self::AutoFix
             | Self::PullRequest
-            | Self::DueToday
             | Self::Workflow
             | Self::BackgroundJob
             | Self::Away
             | Self::KeepGoing
-            | Self::Broadcast
-            | Self::TodoAnswer => None,
+            | Self::Broadcast => None,
         }
     }
 
@@ -337,12 +323,10 @@ mod tests {
             (Reason::Avatar, true, false),
             (Reason::AutoFix, false, false),
             (Reason::PullRequest, false, false),
-            (Reason::DueToday, false, false),
             (Reason::BackgroundJob, false, false),
             (Reason::Away, true, false),
             (Reason::Away, false, false),
             (Reason::KeepGoing, false, false),
-            (Reason::TodoAnswer, true, false),
         ];
         for (reason, hand, quiet) in cases {
             let sent = Record { hand, ..Record::new(reason, "why", "text", None) };
@@ -381,7 +365,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sent.jsonl");
         assert_eq!(load(&file), []);
-        let kept = record(Reason::DueToday, "start the thing", 5);
+        let kept = record(Reason::PullRequest, "start the thing", 5);
         append(&file, &kept).unwrap();
         append_claim(&file, 1, 2).unwrap();
         std::fs::OpenOptions::new()
@@ -397,7 +381,7 @@ mod tests {
     fn a_record_saved_by_the_removed_auto_pick_is_skipped_and_the_rest_still_load() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sent.jsonl");
-        let kept = record(Reason::DueToday, "start the thing", 5);
+        let kept = record(Reason::PullRequest, "start the thing", 5);
         append(&file, &kept).unwrap();
         let old = r#"{"id":3,"at_ms":9,"reason":"auto_pick","because":"nobody answered its question in 5 minutes","text":"x"}"#;
         std::fs::OpenOptions::new()
@@ -424,7 +408,7 @@ mod tests {
 
     #[test]
     fn the_footer_says_why_and_counts_a_capped_send() {
-        let plain = record(Reason::DueToday, "x", 0);
+        let plain = record(Reason::PullRequest, "x", 0);
         assert_eq!(plain.footer(), "Because a rule fired");
         let capped = Record {
             because: because::AUTO_CONFLICTS.into(),
@@ -476,7 +460,6 @@ mod tests {
         let reasons = [
             Reason::AutoFix,
             Reason::PullRequest,
-            Reason::DueToday,
             Reason::LedgerGuard,
             Reason::Avatar,
             Reason::Workflow,
@@ -486,7 +469,6 @@ mod tests {
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,
-            Reason::TodoAnswer,
         ];
         for reason in reasons {
             let line = format!("- `{}`:", reason.tag());
@@ -499,7 +481,6 @@ mod tests {
         let tags = [
             Reason::AutoFix,
             Reason::PullRequest,
-            Reason::DueToday,
             Reason::LedgerGuard,
             Reason::Avatar,
             Reason::Workflow,
@@ -509,7 +490,6 @@ mod tests {
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,
-            Reason::TodoAnswer,
         ]
         .map(Reason::tag);
         for shown in because::ALL.into_iter().chain(tags) {
@@ -558,6 +538,8 @@ mod tests {
             r#"{"id":1,"at_ms":2,"reason":"meeseeks_check","because":"a check of this Meeseeks' work did not pass","text":"x"}"#,
             r#"{"id":4,"at_ms":2,"reason":"done_check","because":"the done check found something to fix","text":"x"}"#,
             r#"{"id":5,"at_ms":2,"reason":"comment_guard","because":"the branch has new comments the comment guard flags","text":"x"}"#,
+            r#"{"id":6,"at_ms":2,"reason":"due_today","because":"this tab runs on its own and an item is due today","text":"x"}"#,
+            r#"{"id":7,"at_ms":2,"reason":"todo_answer","because":"you marked a to-do Done on Today","text":"x"}"#,
         ];
         for line in gone {
             append_line(&file, line).unwrap();

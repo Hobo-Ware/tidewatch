@@ -23,7 +23,7 @@ use tidewatch_core::prefs::{Prefs, ResumeAgents};
 use tidewatch_core::prepare::Prepared;
 use tidewatch_core::restore::{RealDisk, TabAction, TabPlan, WindowPlan};
 use tidewatch_core::resume_mode::Resume;
-use tidewatch_core::session::{SavedAgentTab, SavedSnooze, SavedSplit, SavedTab};
+use tidewatch_core::session::{SavedAgentTab, SavedSplit, SavedTab};
 use tidewatch_core::trust_apply::Grant;
 use tidewatch_core::worktree::Leftover;
 
@@ -31,7 +31,6 @@ use crate::catalog::Catalog;
 use crate::jobs::Jobs;
 use crate::leftover_glue::merge;
 use crate::pane::{Body, Pane, STARTING_TITLE, finish_open};
-use crate::park::Park;
 use crate::repo::Workspace;
 use crate::restore_jobs::{self, Done, ReopenSpec, Reopened, Startup, StartupSpec};
 use crate::tabs::Tabs;
@@ -98,8 +97,6 @@ pub(crate) struct Report {
     pub(crate) splits: Vec<MainSplit>,
     /// The Today sections each restored repo had open, by its folder.
     pub(crate) today: Vec<(PathBuf, Vec<String>)>,
-    /// The to-dos each restored repo had snoozed, by its folder.
-    pub(crate) snoozed: Vec<(PathBuf, Vec<SavedSnooze>)>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -258,7 +255,6 @@ impl Host {
                         report.focus = report.focus.or(applied.focus);
                         report.splits.extend(applied.splits);
                         report.today.extend(applied.today);
-                        report.snoozed.extend(applied.snoozed);
                     }
                 }
                 Done::Reopened(done) => reopened(*done, tabs, spawn, now, &mut report.toasts),
@@ -311,14 +307,6 @@ impl Host {
                 self.open_one(&opened, tabs, spawn)
             })
             .collect();
-        for (tab, id) in plan.tabs.iter().zip(&ids) {
-            if let (Some(saved), Some(found)) = (tab.park, tabs.get_mut(*id))
-                && !found.pinned
-            {
-                found.park = saved.why.map(|why| Park { why, since_ms: saved.since_ms });
-                found.keep = saved.keep;
-            }
-        }
         let selected = if untouched { ids.get(plan.active).copied() } else { None };
         tabs.select_id(selected.unwrap_or(current));
         if untouched && group == 0 {
@@ -327,9 +315,6 @@ impl Host {
         report.notice = plan.toast();
         if !plan.today_open.is_empty() {
             report.today.push((plan.dir.clone(), plan.today_open.clone()));
-        }
-        if !plan.todo_snoozed.is_empty() {
-            report.snoozed.push((plan.dir.clone(), plan.todo_snoozed.clone()));
         }
         report.splits.extend(
             plan.main_splits.clone().zip(tabs.main_id(group)).map(|(shape, tab)| MainSplit {

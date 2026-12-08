@@ -12,10 +12,9 @@ use std::path::{Path, PathBuf};
 
 use tidewatch_core::agents::Level;
 use tidewatch_core::paths::tab_key_of;
-use tidewatch_core::session::{SavedAgentTab, SavedPark, SavedSnooze, SavedTab, SavedWindow};
+use tidewatch_core::session::{SavedAgentTab, SavedTab, SavedWindow};
 
 use crate::pane::{AgentTab, Body, Pane};
-use crate::park::Park;
 use crate::repo::Workspace;
 use crate::split::Layout;
 use crate::tabs::{Tab, Tabs};
@@ -31,7 +30,6 @@ pub(crate) struct WindowView<'a> {
     pub(crate) focus: bool,
     pub(crate) splits: Option<&'a Layout>,
     pub(crate) today: &'a [Fold],
-    pub(crate) snoozed: &'a [SavedSnooze],
 }
 
 impl<'a> WindowView<'a> {
@@ -43,16 +41,11 @@ impl<'a> WindowView<'a> {
             focus,
             splits: None,
             today: &[],
-            snoozed: &[],
         }
     }
 
     pub(crate) fn with_today(self, today: &'a [Fold]) -> Self {
         Self { today, ..self }
-    }
-
-    pub(crate) fn with_snoozed(self, snoozed: &'a [SavedSnooze]) -> Self {
-        Self { snoozed, ..self }
     }
 
     pub(crate) fn with_splits(self, splits: Option<&'a Layout>) -> Self {
@@ -162,34 +155,15 @@ fn tab_ref<'a, T>(tab: &'a Tab<Pane<T>>, window_dir: &'a Path) -> Option<TabRef<
     }
 }
 
-#[derive(Clone, Copy, Hash)]
-struct Parking {
-    park: Option<Park>,
-    keep: bool,
-}
-
-impl Parking {
-    fn saved(self, tab: usize) -> Option<SavedPark> {
-        (self.park.is_some() || self.keep).then(|| SavedPark {
-            tab,
-            why: self.park.map(|park| park.why),
-            since_ms: self.park.map_or(0, |park| park.since_ms),
-            keep: self.keep,
-        })
-    }
-}
-
 /// The tabs of the view's group to save, in order, each with whether it sits at or before the
 fn kept<'a, T>(
     tabs: &'a Tabs<Pane<T>>,
     view: &WindowView<'a>,
-) -> impl Iterator<Item = (bool, Parking, TabRef<'a>)> {
+) -> impl Iterator<Item = (bool, TabRef<'a>)> {
     let selected = tabs.selected_in(view.group);
     let dir = view.dir;
-    tabs.in_group(view.group).filter_map(move |(i, tab)| {
-        let parking = Parking { park: tab.park, keep: tab.keep };
-        tab_ref(tab, dir).map(|saved| (i <= selected, parking, saved))
-    })
+    tabs.in_group(view.group)
+        .filter_map(move |(i, tab)| tab_ref(tab, dir).map(|saved| (i <= selected, saved)))
 }
 
 fn active_index(before_or_at_active: usize) -> usize {
@@ -200,12 +174,9 @@ fn active_index(before_or_at_active: usize) -> usize {
 /// group's selected tab, so it still points somewhere when that tab is one that is not saved.
 pub(crate) fn saved_window<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> SavedWindow {
     let mut active = 0;
-    let mut parked = Vec::new();
     let saved: Vec<SavedTab> = kept(tabs, view)
-        .enumerate()
-        .map(|(index, (upto_active, parking, tab))| {
+        .map(|(upto_active, tab)| {
             active += usize::from(upto_active);
-            parked.extend(parking.saved(index));
             tab.into_saved()
         })
         .collect();
@@ -215,10 +186,8 @@ pub(crate) fn saved_window<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> SavedW
         active: active_index(active),
         focus_mode: view.focus,
         tabs: saved,
-        parked,
         main_splits: view.split_shape().map(Layout::to_saved),
         today_open: view.today.iter().map(|fold| fold.name().to_owned()).collect(),
-        todo_snoozed: view.snoozed.to_vec(),
     }
 }
 
@@ -230,11 +199,9 @@ pub(crate) fn signature<T>(view: &WindowView, tabs: &Tabs<Pane<T>>) -> u64 {
     view.focus.hash(&mut hasher);
     view.split_shape().hash(&mut hasher);
     view.today.hash(&mut hasher);
-    view.snoozed.hash(&mut hasher);
     let mut active = 0;
-    for (upto_active, parking, tab) in kept(tabs, view) {
+    for (upto_active, tab) in kept(tabs, view) {
         active += usize::from(upto_active);
-        parking.hash(&mut hasher);
         tab.hash(&mut hasher);
     }
     active_index(active).hash(&mut hasher);
@@ -263,15 +230,7 @@ mod tests {
     const DIR: &str = "/work/web";
 
     fn view(focus: bool) -> WindowView<'static> {
-        WindowView {
-            group: 0,
-            dir: Path::new(DIR),
-            other: false,
-            focus,
-            splits: None,
-            today: &[],
-            snoozed: &[],
-        }
+        WindowView { group: 0, dir: Path::new(DIR), other: false, focus, splits: None, today: &[] }
     }
 
     fn worktree(name: &str) -> Worktree {
@@ -341,24 +300,12 @@ mod tests {
     #[test]
     fn the_open_today_sections_are_saved_with_the_repo_and_move_the_signature() {
         let tabs = tabs();
-        let open = [Fold::Todos, Fold::Idle];
+        let open = [Fold::Working, Fold::Idle];
         let folded = view(false);
         let opened = view(false).with_today(&open);
         assert_ne!(signature(&folded, &tabs), signature(&opened, &tabs));
-        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["todos", "idle"]);
+        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["working", "idle"]);
         assert_eq!(saved_window(&folded, &tabs).today_open, Vec::<String>::new());
-    }
-
-    #[test]
-    fn the_snoozed_to_dos_are_saved_with_the_repo_and_move_the_signature() {
-        let tabs = tabs();
-        let on = tidewatch_core::civil_date::Date::new(2026, 12, 5).unwrap();
-        let snoozed = [SavedSnooze { text: "Plug the laptop in".into(), on }];
-        let plain = view(false);
-        let with = view(false).with_snoozed(&snoozed);
-        assert_ne!(signature(&plain, &tabs), signature(&with, &tabs));
-        assert_eq!(saved_window(&with, &tabs).todo_snoozed, snoozed);
-        assert_eq!(saved_window(&plain, &tabs).todo_snoozed, []);
     }
 
     #[test]
@@ -383,10 +330,8 @@ mod tests {
                 active: 0,
                 focus_mode: false,
                 tabs: vec![SavedTab::Main],
-                parked: Vec::new(),
                 main_splits: None,
                 today_open: Vec::new(),
-                todo_snoozed: Vec::new(),
             }
         );
     }
@@ -531,7 +476,6 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
-            snoozed: &[],
         };
         let saved = saved_window(&other, &tabs);
         assert!(saved.other);
@@ -634,34 +578,6 @@ mod tests {
     }
 
     #[test]
-    fn parking_is_saved_by_the_place_among_the_saved_tabs_and_moves_the_signature() {
-        use crate::park::{Park, Why};
-        use tidewatch_core::session::SavedPark;
-        let mut tabs = tabs();
-        tabs.push("making".into(), pane(Body::Creating, None, None));
-        let calm = tabs.push("calm".into(), pane(Body::Shell(1), Some(worktree("calm")), None));
-        let late = tabs.push("late".into(), pane(Body::Shell(2), Some(worktree("late")), None));
-        tabs.push("last".into(), pane(Body::Shell(3), Some(worktree("last")), None));
-        let before = signature(&view(false), &tabs);
-        assert_eq!(saved_window(&view(false), &tabs).parked, []);
-        tabs.set_park(calm, Park { why: Why::Job, since_ms: 77 });
-        tabs.get_mut(late).unwrap().keep = true;
-        let saved = saved_window(&view(false), &tabs);
-        assert_eq!(
-            saved.parked,
-            [
-                SavedPark { tab: 1, why: Some(Why::Job), since_ms: 77, keep: false },
-                SavedPark { tab: 2, why: None, since_ms: 0, keep: true },
-            ],
-            "the tab still being made is not saved, so the places count from the saved ones"
-        );
-        assert_ne!(signature(&view(false), &tabs), before);
-        tabs.unpark(calm);
-        tabs.get_mut(late).unwrap().keep = false;
-        assert_eq!(signature(&view(false), &tabs), before);
-    }
-
-    #[test]
     fn moving_a_tab_changes_the_saved_order_the_active_index_and_the_signature() {
         let mut tabs = tabs();
         tabs.push("a".into(), pane(Body::Shell(1), Some(worktree("a")), None));
@@ -742,7 +658,6 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
-            snoozed: &[],
         };
         let api = saved_window(&other, &tabs);
         assert_eq!((web.tabs.len(), web.active), (2, 1));
@@ -762,7 +677,6 @@ mod tests {
             focus: false,
             splits: None,
             today: &[],
-            snoozed: &[],
         };
         let (web_before, api_before) = (signature(&view(false), &tabs), signature(&other, &tabs));
         tabs.push_in(api, "b".into(), pane(Body::Shell(2), Some(worktree("b")), None));

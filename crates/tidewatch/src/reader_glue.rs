@@ -23,8 +23,6 @@ use crate::brand;
 use crate::choice::{self, Delivery, Route};
 use crate::commands::Command;
 use crate::dev_reader::DevReader;
-use crate::due::{Due, ask_blocked};
-use crate::due_view::{self, Facts as DueFacts};
 use crate::flow::Flow;
 use crate::flow_glue;
 use crate::note_send::ENTER_DELAY_SECS;
@@ -269,7 +267,7 @@ pub(crate) fn draw(
     dev: &mut DevReader,
     now: f64,
     review: Option<ReviewFacts<'_>>,
-    (pr, due): (Option<PrData<'_>>, Option<(&Due, usize)>),
+    pr: Option<PrData<'_>>,
     ask: Option<&Ask>,
     avatar: Option<Arc<Avatar>>,
     agents: &[tidewatch_core::subagents::Agent],
@@ -285,12 +283,6 @@ pub(crate) fn draw(
         AgentStatus::Working | AgentStatus::NeedsYou(_) => Turn::Running,
         _ => Turn::Finished,
     };
-    let due = due.map(|(due, more)| DueFacts {
-        due,
-        more,
-        profile: &agent.profile_name,
-        blocked: ask_blocked(Some(agent.run.status())),
-    });
     let face = Face::of(&agent.profile_name, &agent.run.agent_id, avatar);
     let agents = crate::subagents_model::list(agents, now_ms());
     agent.reader.view.pastes = agent
@@ -307,7 +299,6 @@ pub(crate) fn draw(
         root,
         review,
         pr,
-        due,
         ask,
         profile: &agent.profile_name,
         face: Some(&face),
@@ -459,19 +450,6 @@ pub(crate) fn take_agent_reads(actions: &mut Vec<Action>) -> Vec<String> {
     reads
 }
 
-/// Takes the clicks on the Due today card out of the Reader's actions; the app handles them.
-pub(crate) fn take_due_clicks(actions: &mut Vec<Action>) -> Vec<due_view::Action> {
-    let mut clicks = Vec::new();
-    actions.retain(|action| match action {
-        Action::Due(click) => {
-            clicks.push(click.clone());
-            false
-        }
-        _ => true,
-    });
-    clicks
-}
-
 /// The small note over the terminal that says why it is shown instead of the Reader.
 pub(crate) fn note(ui: &mut Ui, area: Rect, note: Note) {
     let text = note.text();
@@ -589,7 +567,6 @@ pub(crate) fn apply(
             Action::Review(_)
             | Action::Pr(_)
             | Action::Tidewatch(_)
-            | Action::Due(_)
             | Action::Ledger(_)
             | Action::SubAgent(_)
             | Action::Reply(_)

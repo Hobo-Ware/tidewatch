@@ -95,7 +95,7 @@ mod tests {
             record(Reason::Avatar, 3 * MINUTE),
             record(Reason::LedgerGuard, 4 * MINUTE),
             record(Reason::LedgerGuard, 5 * MINUTE),
-            record(Reason::DueToday, 6 * MINUTE),
+            record(Reason::BackgroundJob, 6 * MINUTE),
         ];
         let cases: [(&str, Vec<Place>, Vec<&str>); 6] = [
             (

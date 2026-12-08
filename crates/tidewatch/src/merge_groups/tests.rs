@@ -175,18 +175,15 @@ fn a_main_shell_that_runs_a_command_stays_as_a_tab_with_its_pty() {
 }
 
 #[test]
-fn the_active_tab_the_front_group_and_the_marks_survive() {
+fn the_active_tab_and_the_front_group_survive() {
     let (mut tabs, mut workspaces) = window();
     let nn = tabs.in_group(2).nth(1).map(|(_, tab)| tab.id).unwrap();
-    let fix = tabs.in_group(1).nth(1).map(|(_, tab)| tab.id).unwrap();
-    tabs.get_mut(fix).unwrap().keep = true;
     tabs.apply(crate::tabs::Action::ShowGroup(2), || unreachable!());
     tabs.select_id(nn);
     fold(&mut tabs, &mut workspaces, |_| false);
 
     assert_eq!(tabs.items()[tabs.active()].id, nn);
     assert_eq!(tabs.active_group(), 0);
-    assert!(tabs.get_mut(fix).unwrap().keep);
 }
 
 #[test]

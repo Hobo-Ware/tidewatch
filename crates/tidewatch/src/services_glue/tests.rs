@@ -428,8 +428,6 @@ fn services_travel_behind_the_tabs_and_pair_with_their_entries_by_position() {
                 live: true,
                 worktree: None,
                 agent: None,
-                park: None,
-                keep: false,
             }],
         }],
         active_group: 0,

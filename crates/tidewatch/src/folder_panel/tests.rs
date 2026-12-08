@@ -7,7 +7,7 @@ use crate::pane::{AgentTab, Launched};
 use tidewatch_core::agents::Level;
 
 fn tab(pinned: bool, pane: Pane<u8>) -> Tab<Pane<u8>> {
-    Tab { id: 3, group: 0, title: "t".into(), pinned, pane, park: None, keep: false }
+    Tab { id: 3, group: 0, title: "t".into(), pinned, pane }
 }
 
 fn agent(dir: Option<&str>) -> AgentTab {

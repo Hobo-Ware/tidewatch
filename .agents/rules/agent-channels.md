@@ -18,7 +18,7 @@ to show a choice, about 14 status sources and 18 senders. This file keeps it fro
 | --- | --- | --- |
 | Show the owner a choice | The question card: one model with an answer route (Claude menu, held `ask_user` call, typed chat), one widget, one answer function, a "Let's chat about this" button that sends only the owner's typed words, or nothing. Claude's menu and permission prompt answer through its held `PermissionRequest` hook (allow with `answers`, or deny with the skip text or the owner's words); keys and the screen read are only the logged fallback when no hook is held | `question_view.rs`, `tidewatch-core/src/question.rs`, `tidewatch-core/src/permission_answer.rs`, `choice.rs` |
 | Live state (working, needs you, done, failed, paused at a usage limit) | Hooks and terminal signals, folded by the status tracker | `tidewatch-core/src/status.rs` |
-| Task state (stages, the checklist with dates, done, waiting, blocked) | The agent's `update_progress` report, nothing parsed from chat text. Its steps are the one checklist of the whole goal: later work is a step with a `when`, never a second list; Coming up, due today and the Overview cards read those steps | `tidewatch-core/src/progress_report.rs` |
+| Task state (stages, the checklist with dates, done, waiting, blocked) | The agent's `update_progress` report, nothing parsed from chat text. Its steps are the one checklist of the whole goal: later work is a step with a `when`, never a second list; the Overview cards read those steps | `tidewatch-core/src/progress_report.rs` |
 | PR and issue news to the agent | The tab's `$TIDEWATCH_EVENTS` file: a JSON line when a link's state, checks, review, conflicts or comment count changes, whichever source saw it (webhook, timed lookup, PR watch); the agent watches it itself | `tidewatch-core/src/github_feed.rs`, `link_glue.rs` |
 | Show the owner a file or a page | The tab's Preview pane, opened by the owner's click (file chip, Changes row, service port, local link) or the agent's `show_preview` call, both through `Tidewatch::open_preview`; never `open`, Finder or a browser | `tidewatch-core/src/preview_mcp.rs`, `preview_target.rs`, `app/preview.rs` |
 | Job progress | `report_job`, or JSON lines in `$TIDEWATCH_PROGRESS`; never scraped from the terminal | `job_mcp.rs`, `job_glue.rs` |
@@ -56,7 +56,6 @@ Kept current by the test in `tidewatch-core/src/sent.rs`.
 - `auto`: Auto mode on a pull request, sent only when the agent has not picked up a failed check,
   review or conflict itself.
 - `pull request`: the owner asked for a push or a PR from a card, or the PR was merged or closed.
-- `due today`: a report item is due today (the owner clicked Ask, or the tab runs on its own).
 - `report check`: the turn ended with the progress report not saved.
 - `avatar`: the tab has a goal and no icon yet, or the owner asked for a new avatar.
 - `workflow`: the owner ran Build workflow from the session.
@@ -69,5 +68,3 @@ Kept current by the test in `tidewatch-core/src/sent.rs`.
 - `to all`: the owner wrote one message and sent it to every ticked agent from the palette's
   Message all agents sheet. The owner's own words through the reply box's path, so it is not
   automatic and does not count in the budget; the tag only labels the bubble.
-- `to-do`: the owner pressed Done or Not mine on a To-do of the Today screen; the fact of which
-  step, quoted. The owner's own click, so it is a hand send and does not count in the budget.

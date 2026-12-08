@@ -1,8 +1,6 @@
 use super::*;
-use crate::agenda::{Item, Mark};
 use crate::overview::{PlaceInput, Row, test_row};
 use crate::test_support::painted_text_rects_nonblank;
-use crate::todo_answers::TodoAnswer;
 use egui::{Event, PointerButton, RawInput};
 use tidewatch_core::progress::{Entry, Ledger};
 use tidewatch_core::progress_report::ProgressReport;
@@ -45,11 +43,9 @@ struct Screen {
     ctx: egui::Context,
     data: Overview,
     state: State,
-    agenda: Vec<Day>,
     width: f32,
     height: f32,
     now_secs: i64,
-    answers: Answers,
 }
 
 impl Screen {
@@ -58,11 +54,9 @@ impl Screen {
             ctx: crate::fonts::test_context(),
             data,
             state: State::default(),
-            agenda: Vec::new(),
             width: 1200.0,
             height: 900.0,
             now_secs: 0,
-            answers: Answers::default(),
         }
     }
 
@@ -79,11 +73,7 @@ impl Screen {
             ..RawInput::default()
         };
         let mut out = Out::default();
-        let sections = Sections {
-            agenda: &self.agenda,
-            now_secs: self.now_secs,
-            answers: Some((&self.answers, today())),
-        };
+        let sections = Sections { now_secs: self.now_secs };
         let output = self.ctx.run_ui(raw, |ui| {
             let area = ui.max_rect();
             out = show(ui, area, &self.data, &mut self.state, &sections);
@@ -137,10 +127,6 @@ impl Screen {
             }
         }
     }
-}
-
-fn today() -> Date {
-    Date::new(2026, 12, 5).expect("a real day")
 }
 
 fn has(texts: &[String], want: &str) -> bool {
@@ -275,17 +261,25 @@ fn rail_right(screen: &mut Screen) -> f32 {
 
 #[test]
 fn the_rail_reaches_the_header_edge_until_the_body_scrolls_and_then_leaves_the_bar_room() {
-    let mut screen = Screen::new(two_repos());
+    let now = i64::try_from(tidewatch_core::clock::now_secs()).unwrap();
+    let mut screen = Screen::new(owner_like());
+    screen.now_secs = now;
     brand::tint_visuals(&screen.ctx);
-    screen.agenda =
-        vec![day("TODAY \u{b7} MON 26", true, vec![item(0, "web chore", "acme-web", Mark::Plain)])];
     assert_eq!(rail_right(&mut screen), screen.width - SIDE);
-    let rows: Vec<Row> =
-        (0..40).map(|n| row(n, &format!("agent-{n}"), "acme-web", AgentStatus::Working)).collect();
+    let rows: Vec<Row> = (0..40)
+        .map(|n| {
+            let name = format!("agent-{n}");
+            shaped_row(
+                (n, &name, "acme-web", AgentStatus::Working),
+                (9, 18, false),
+                ("working", &[]),
+            )
+        })
+        .collect();
     let mut busy = Screen::new(overview(rows));
+    busy.now_secs = now;
     busy.state.opened = vec![Fold::Working];
     brand::tint_visuals(&busy.ctx);
-    busy.agenda = screen.agenda.clone();
     let right = rail_right(&mut busy);
     assert_eq!(right, busy.width - SIDE - brand::SCROLL_ROOM);
 }
@@ -341,48 +335,6 @@ fn a_repo_chip_narrows_every_row_and_all_brings_them_back() {
     assert!(has(&screen.texts(), "web-asks \u{b7} waiting 10m"));
 }
 
-fn item(row: usize, what: &str, place: &str, mark: Mark) -> Item {
-    Item {
-        row,
-        what: what.into(),
-        place: place.into(),
-        tab: "t".into(),
-        tab_id: None,
-        note: None,
-        mark,
-        about: false,
-        tip: String::new(),
-    }
-}
-
-fn day(label: &str, today: bool, items: Vec<Item>) -> Day {
-    Day {
-        label: label.into(),
-        today,
-        month: (!today && label != "NO DATE").then(|| "October".to_owned()),
-        starts_month: false,
-        items,
-    }
-}
-
-#[test]
-fn a_repo_chip_narrows_the_rail_too() {
-    let mut screen = Screen::new(two_repos());
-    screen.agenda = vec![day(
-        "TODAY \u{b7} MON 26",
-        true,
-        vec![
-            item(0, "web chore", "acme-web", Mark::Plain),
-            item(1, "api chore", "acme-api", Mark::Plain),
-        ],
-    )];
-    let all = screen.texts();
-    assert!(has(&all, "web chore") && has(&all, "api chore") && has(&all, "2 scheduled"));
-    screen.click("acme-web");
-    let web = screen.texts();
-    assert!(has(&web, "web chore") && !has(&web, "api chore") && has(&web, "1 scheduled"));
-}
-
 fn eight_working() -> Overview {
     overview(
         (0..8).map(|n| row(n, &format!("worker-{n}"), "acme-web", AgentStatus::Working)).collect(),
@@ -429,7 +381,7 @@ fn an_idle_row_reads_its_idle_line() {
     idle.idle_secs = 3.0 * 3600.0;
     let mut screen = Screen::new(overview(vec![idle]));
     screen.click("Idle \u{b7} 1");
-    assert!(screen.texts().iter().any(|text| text == "Idle 3h \u{b7} nothing scheduled"));
+    assert!(screen.texts().iter().any(|text| text == "Idle 3h"));
 }
 
 #[test]
@@ -438,56 +390,6 @@ fn the_overview_has_no_checklist() {
     let texts = screen.texts();
     assert!(!texts.iter().any(|text| text.contains("Checklist") || text == "Edit"));
     assert!(!texts.iter().any(|text| text.contains("Four stages")));
-}
-
-#[test]
-fn an_ask_for_the_owner_from_the_rail_is_a_folded_to_do_whose_open_button_opens_its_row() {
-    let mut screen = Screen::new(two_repos());
-    screen.agenda = vec![
-        day(
-            "NO DATE",
-            false,
-            vec![
-                item(3, "Install the bot", "acme-web", Mark::Decide),
-                item(4, "Watch the deploy", "acme-web", Mark::Plain),
-            ],
-        ),
-        day("TODAY \u{b7} MON 26", true, vec![item(5, "Dated chore", "acme-web", Mark::Plain)]),
-    ];
-    let texts = screen.texts();
-    assert!(!has(&texts, "Install the bot") && has(&texts, "To-dos \u{b7} 1"), "{texts:?}");
-    screen.click("Show");
-    let texts = screen.texts();
-    assert_eq!(texts.iter().filter(|text| *text == "Install the bot").count(), 1, "{texts:?}");
-    assert!(!has(&texts, "Decide") && !has(&texts, "NO DATE"), "{texts:?}");
-    assert!(has(&texts, "Dated chore") && has(&texts, "Waiting on events \u{b7} 1"));
-    assert!(!has(&texts, "Watch the deploy"), "folded until opened");
-    let out = screen.click("Open");
-    assert_eq!((out.agenda, out.jump), (Some(3), None));
-}
-
-#[test]
-fn the_rail_folds_events_and_parked_items_open_in_place() {
-    let mut screen = Screen::new(two_repos());
-    screen.agenda = vec![day(
-        "NO DATE",
-        false,
-        vec![
-            item(0, "Watch the deploy", "acme-web", Mark::Plain),
-            item(1, "Revisit the plan", "acme-web", Mark::Parked),
-        ],
-    )];
-    let texts = screen.texts();
-    assert!(has(&texts, "Waiting on events \u{b7} 1") && has(&texts, "Parked \u{b7} 1"));
-    assert!(!has(&texts, "Watch the deploy") && !has(&texts, "Revisit the plan"));
-    screen.click("Waiting on events \u{b7} 1");
-    let texts = screen.texts();
-    assert!(has(&texts, "Watch the deploy") && !has(&texts, "Revisit the plan"));
-    assert_eq!(screen.click("Watch the deploy").agenda, Some(0));
-    screen.click("Parked \u{b7} 1");
-    assert!(has(&screen.texts(), "Revisit the plan"));
-    screen.click("Parked \u{b7} 1");
-    assert!(!has(&screen.texts(), "Revisit the plan"));
 }
 
 #[test]
@@ -646,15 +548,11 @@ fn main_panel(boxes: &[Rect]) -> Rect {
 }
 
 #[test]
-fn the_owner_shaped_overview_asks_only_the_questions_and_folds_the_shared_chore_into_to_dos() {
+fn the_owner_shaped_overview_asks_only_the_questions() {
     let mut screen = Screen::new(owner_like());
     let texts = screen.texts();
     assert!(has(&texts, "Needs you now \u{b7} 2"), "the two questions only: {texts:?}");
-    assert!(has(&texts, "To-dos \u{b7} 1") && !has(&texts, MAC), "folded: {texts:?}");
-    screen.click("Show");
-    let texts = screen.texts();
-    assert_eq!(texts.iter().filter(|text| *text == MAC).count(), 1, "{texts:?}");
-    assert!(has(&texts, "2 agents"), "a to-do has no age: {texts:?}");
+    assert!(!has(&texts, MAC), "an owner step is no inbox row: {texts:?}");
     for name in ["fix-login-redirect", "album-covers", "import-backfill \u{b7} waiting 10m"] {
         assert!(has(&texts, name), "{name}");
     }
@@ -711,21 +609,6 @@ fn no_text_overlaps_in_the_owner_shaped_overview_at_any_width() {
             let mut screen = Screen::new(owner_like());
             screen.width = width;
             screen.height = height;
-            screen.agenda = vec![
-                day(
-                    "TODAY \u{b7} MON 26",
-                    true,
-                    vec![item(0, "Rerun the check", "garden", Mark::Plain)],
-                ),
-                day(
-                    "NO DATE",
-                    false,
-                    vec![
-                        item(1, MAC, "garden", Mark::Decide),
-                        item(2, "Revisit", "garden", Mark::Parked),
-                    ],
-                ),
-            ];
             screen.assert_no_overlap();
         }
     }
@@ -786,14 +669,12 @@ fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
     use crate::overview_fake::{Scenario, build};
     for scenario in [Scenario::Busy(5), Scenario::Busy(8), Scenario::Triage] {
         for (width, height) in [(1512.0, 900.0), (1280.0, 800.0)] {
-            let all_open =
-                vec![Fold::Working, Fold::Idle, Fold::Todos, Fold::FinishedTodos, Fold::Finished];
+            let all_open = vec![Fold::Working, Fold::Idle, Fold::Finished];
             for opened in [Vec::new(), all_open] {
                 let fake = build(scenario);
                 let board = fake.overview.board(None);
                 let mut screen = Screen::new(fake.overview);
                 (screen.width, screen.height) = (width, height);
-                screen.agenda = fake.agenda;
                 screen.state.opened = opened.clone();
                 let texts = screen.texts();
                 let seen = format!("{scenario:?} {width}x{height} {opened:?}: {texts:?}");
@@ -828,60 +709,5 @@ fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
                 }
             }
         }
-    }
-}
-
-#[test]
-fn each_to_do_answer_reports_its_step_and_every_agent_behind_it() {
-    for answer in [TodoAnswer::Done, TodoAnswer::NotMine, TodoAnswer::Snooze] {
-        let mut screen = Screen::new(owner_like());
-        screen.click("Show");
-        let click = screen.click(answer.label()).todo.expect("a to-do answer");
-        let mut tabs = click.tabs.clone();
-        tabs.sort_unstable();
-        assert_eq!((click.answer, click.text.as_str(), tabs), (answer, MAC, vec![2, 3]));
-        assert_eq!(click.scheduled, None);
-    }
-}
-
-#[test]
-fn a_to_do_answered_for_every_agent_or_snoozed_today_leaves_the_panel() {
-    let mut screen = Screen::new(owner_like());
-    screen.click("Show");
-    assert!(has(&screen.texts(), MAC));
-    screen.answers.answered(2, MAC);
-    let texts = screen.texts();
-    assert!(has(&texts, MAC) && has(&texts, "import-backfill"), "{texts:?}");
-    screen.answers.answered(3, MAC);
-    let texts = screen.texts();
-    assert!(!has(&texts, MAC) && !texts.iter().any(|t| t.starts_with("To-dos")), "{texts:?}");
-    let mut snoozed = Screen::new(owner_like());
-    snoozed.answers.snooze(std::path::Path::new("/work/garden"), MAC, today());
-    assert!(!snoozed.texts().iter().any(|t| t.starts_with("To-dos")));
-}
-
-#[test]
-fn a_to_do_of_a_closed_tab_offers_only_snooze_and_keeps_its_open_button() {
-    let mut screen = Screen::new(two_repos());
-    screen.agenda =
-        vec![day("NO DATE", false, vec![item(3, "Install the bot", "acme-web", Mark::Decide)])];
-    screen.click("Show");
-    let texts = screen.texts();
-    assert!(has(&texts, "Snooze") && has(&texts, "Open"), "{texts:?}");
-    assert!(!has(&texts, "Done") && !has(&texts, "Not mine"), "{texts:?}");
-    let click = screen.click("Snooze").todo.expect("a snooze");
-    assert_eq!((click.tabs, click.scheduled), (vec![], Some(3)));
-    assert_eq!(screen.click("Open").agenda, Some(3));
-}
-
-#[test]
-fn no_text_overlaps_with_the_to_dos_open_at_any_width() {
-    for width in [700.0, 900.0, 1280.0, 1512.0] {
-        let mut screen = Screen::new(owner_like());
-        screen.width = width;
-        screen.height = 1400.0;
-        screen.state.opened = vec![Fold::Todos];
-        assert!(has(&screen.texts(), "Not mine"), "{width}");
-        screen.assert_no_overlap();
     }
 }

@@ -447,7 +447,7 @@ mod tests {
         let (mut tabs, id) = lone_agent_tab();
         let mut flow = Flow::new(Tools::default());
         let ctx = Context::default();
-        let send = Send::auto("x", tidewatch_core::sent::Reason::DueToday, "an item is due");
+        let send = Send::auto("x", tidewatch_core::sent::Reason::BackgroundJob, "a job is quiet");
         assert_eq!(
             offer_to_agent(&mut tabs, &mut flow, id, &send, &ctx, 1.0),
             Offer::Refuse(NO_AGENT)

@@ -1,22 +1,18 @@
 //! Draws the Needs you inbox of the Overview: a panel with one 60 point row per ask (a colored left
 //! edge, a tile for its kind, the ask over who waits and for how long) and its answer at the right.
-//! The owner's to-dos follow in a quiet panel, folded until its head is clicked, with the to-dos of
-//! finished tabs folded once more below them.
 //! A lone question shows its options as buttons that answer through the question card's function;
 //! every other ask opens its tab.
 
-use egui::{
-    Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Shape, Stroke, Ui, pos2, vec2,
-};
+use egui::{Align2, Color32, CornerRadius, FontId, Painter, Rect, Sense, Stroke, Ui, pos2, vec2};
 use tidewatch_core::text::clip;
 
 use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::choice::CHAT_LABEL;
 use crate::overview::{Board, Row, fmt_elapsed};
-use crate::overview_inbox::{Answer, Entry, Go, Inbox, Kind, summary};
+use crate::overview_inbox::{Answer, Entry, Go, Kind, summary};
 use crate::overview_view::{
-    HEAD_GAP, Head, Out, SECTION_HEAD_H, SECTION_PAD, ghost, in_rect, section_frame, section_head,
+    HEAD_GAP, Head, Out, SECTION_HEAD_H, SECTION_PAD, in_rect, section_frame, section_head,
 };
 use crate::question_compact::Click;
 use crate::reader_view::ellipsized;
@@ -24,7 +20,6 @@ use crate::screen_kit::{
     Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TITLE, button_width, heading, primary_button,
     quiet_button,
 };
-use crate::todo_answers::{TodoAnswer, TodoClick, offered};
 
 pub(crate) const ROW_H: f32 = 60.0;
 const ROW_GAP: f32 = 6.0;
@@ -47,7 +42,6 @@ pub(crate) fn height(count: usize) -> f32 {
 fn ink_of(kind: Kind) -> Color32 {
     match kind {
         Kind::Failure => brand::failed(),
-        Kind::DoThis => brand::needs(),
         Kind::Decision => brand::waiting(),
     }
 }
@@ -77,22 +71,18 @@ pub(crate) fn show(ui: &mut Ui, width: f32, entries: &[Entry], board: &Board, ou
         },
     );
     let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
-    rows(ui, &painter, (rect, top), (0, entries), (board, false), out);
+    rows(ui, &painter, (rect, top), entries, board, out);
 }
 
-/// Draws `entries` one under the other from `top`, their ids counted from `first`; returns the y
-/// under the last row. A to-do row adds the owner's answers before its Open.
+/// Draws `entries` one under the other from `top`.
 fn rows(
     ui: &mut Ui,
     painter: &Painter,
     (rect, top): (Rect, f32),
-    (first, entries): (usize, &[Entry]),
-    (board, todo): (&Board, bool),
+    entries: &[Entry],
+    board: &Board,
     out: &mut Out,
-) -> f32 {
-    if entries.is_empty() {
-        return top;
-    }
+) {
     let clip_rect = ui.clip_rect();
     let mut y = top;
     for (index, entry) in entries.iter().enumerate() {
@@ -102,94 +92,13 @@ fn rows(
         );
         y += ROW_H + ROW_GAP;
         if row.intersects(clip_rect) {
-            entry_row(ui, painter, row, (first + index, entry), (board, todo), out);
+            entry_row(ui, painter, row, (index, entry), board, out);
         }
     }
-    y - ROW_GAP
 }
 
 fn rows_h(count: usize) -> f32 {
     count as f32 * ROW_H + count.saturating_sub(1) as f32 * ROW_GAP
-}
-
-/// What the to-dos panel did this frame.
-pub(crate) struct Drawn {
-    pub(crate) toggled_todos: bool,
-    pub(crate) toggled_finished: bool,
-}
-
-/// The height of the to-dos panel: its head alone when folded, else its rows and the line that
-/// folds the finished tabs' to-dos, and their rows when that is open too.
-pub(crate) fn todos_height(inbox: &Inbox, (open, finished_open): (bool, bool)) -> f32 {
-    let head = SECTION_PAD * 2.0 + SECTION_HEAD_H;
-    if !open {
-        return head;
-    }
-    let mut body = rows_h(inbox.todos.len());
-    if !inbox.finished.is_empty() {
-        body += if inbox.todos.is_empty() { 0.0 } else { ROW_GAP } + Size::Compact.height();
-        if finished_open {
-            body += ROW_GAP + rows_h(inbox.finished.len());
-        }
-    }
-    head + HEAD_GAP + body
-}
-
-/// The to-dos head: `To-dos · 4`, and how many come from finished work.
-pub(crate) fn todos_title(inbox: &Inbox) -> (String, String) {
-    let caption = if inbox.finished.is_empty() {
-        String::new()
-    } else {
-        format!("{} from finished work", inbox.finished.len())
-    };
-    (format!("To-dos \u{b7} {}", inbox.todos.len()), caption)
-}
-
-pub(crate) fn todos(
-    ui: &mut Ui,
-    width: f32,
-    inbox: &Inbox,
-    (open, finished_open): (bool, bool),
-    board: &Board,
-    out: &mut Out,
-) -> Drawn {
-    let height = todos_height(inbox, (open, finished_open));
-    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    let painter = ui.painter_at(rect);
-    section_frame(&painter, rect, false);
-    let (title, caption) = todos_title(inbox);
-    let fold = if open { "Hide" } else { "Show" };
-    section_head(
-        &painter,
-        rect,
-        &Head { title: &title, caption: &caption, count: fold, dot: None, ink: brand::text() },
-    );
-    let head = Rect::from_min_size(rect.min, vec2(width, SECTION_PAD * 2.0 + SECTION_HEAD_H));
-    let toggled_todos = ui
-        .interact(head, ui.id().with("todos-head"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked();
-    let mut toggled_finished = false;
-    if open {
-        let top = rect.top() + SECTION_PAD + SECTION_HEAD_H + HEAD_GAP;
-        let mut y = rows(ui, &painter, (rect, top), (1000, &inbox.todos), (board, true), out);
-        if !inbox.finished.is_empty() {
-            if !inbox.todos.is_empty() {
-                y += ROW_GAP;
-            }
-            let label = if finished_open {
-                "Hide finished work".to_owned()
-            } else {
-                "From finished work".to_owned()
-            };
-            toggled_finished = ghost(ui, pos2(rect.left() + SECTION_PAD, y), &label);
-            if finished_open {
-                let top = y + Size::Compact.height() + ROW_GAP;
-                rows(ui, &painter, (rect, top), (2000, &inbox.finished), (board, true), out);
-            }
-        }
-    }
-    Drawn { toggled_todos, toggled_finished }
 }
 
 fn entry_row(
@@ -197,7 +106,7 @@ fn entry_row(
     painter: &Painter,
     rect: Rect,
     (index, entry): (usize, &Entry),
-    (board, todo): (&Board, bool),
+    board: &Board,
     out: &mut Out,
 ) {
     let ink = ink_of(entry.kind);
@@ -221,8 +130,7 @@ fn entry_row(
         ),
         entry.kind,
     );
-    let open_at = answers(ui, rect, (entry, todo), out);
-    let right = if todo { todo_answers(ui, rect, open_at, entry, out) } else { open_at };
+    let right = answers(ui, rect, entry, out);
     let text_x = rect.left() + TEXT_X;
     let room = (right - text_x - 12.0).max(40.0);
     let ask = ellipsized(painter, &entry.text, heading(TEXT_BODY), brand::text(), room);
@@ -237,7 +145,7 @@ fn entry_row(
     }
 }
 
-/// Where a click on the row goes: the first agent's tab, or the rail row of the ask.
+/// Where a click on the row goes: the first agent's tab.
 fn first_stop(entry: &Entry) -> Go {
     match &entry.answer {
         Answer::Open { go, .. } => *go,
@@ -248,26 +156,14 @@ fn first_stop(entry: &Entry) -> Go {
 fn apply(go: Go, out: &mut Out) {
     match go {
         Go::Tab(id) => out.jump = out.jump.or(Some(id)),
-        Go::Scheduled(row) => out.agenda = out.agenda.or(Some(row)),
     }
 }
 
 fn tile(painter: &Painter, rect: Rect, kind: Kind) {
     let ink = ink_of(kind);
     painter.rect_filled(rect, CornerRadius::same(8), ink.gamma_multiply(0.18));
-    match kind {
-        Kind::DoThis => {
-            let c = rect.center();
-            painter.add(Shape::line(
-                vec![c + vec2(-5.5, 0.5), c + vec2(-1.5, 4.5), c + vec2(5.5, -4.0)],
-                Stroke::new(2.0, ink),
-            ));
-        }
-        Kind::Failure | Kind::Decision => {
-            let glyph = if kind == Kind::Failure { "!" } else { "?" };
-            painter.text(rect.center(), Align2::CENTER_CENTER, glyph, heading(TEXT_TITLE), ink);
-        }
-    }
+    let glyph = if kind == Kind::Failure { "!" } else { "?" };
+    painter.text(rect.center(), Align2::CENTER_CENTER, glyph, heading(TEXT_TITLE), ink);
 }
 
 fn meta(ui: &Ui, painter: &Painter, (x, mid): (f32, f32), room: f32, entry: &Entry, board: &Board) {
@@ -316,37 +212,8 @@ fn board_row(board: &Board, id: u64) -> Option<&Row> {
         .find(|row| row.tab_id == id)
 }
 
-/// Done, Not mine and Snooze left of a to-do's Open, the first that can be told as the main one;
-/// returns the x where they start.
-fn todo_answers(ui: &mut Ui, rect: Rect, right: f32, entry: &Entry, out: &mut Out) -> f32 {
-    let h = Size::Compact.height();
-    let top = rect.center().y - h / 2.0;
-    let offered = offered(entry);
-    let mut x = right;
-    for (index, answer) in offered.iter().enumerate().rev() {
-        let label = answer.label();
-        let w = button_width(ui, label, Size::Compact);
-        x -= ANSWER_GAP + w;
-        let at = Rect::from_min_size(pos2(x, top), vec2(w, h));
-        let main = index == 0 && *answer != TodoAnswer::Snooze;
-        let clicked = in_rect(ui, at, |ui| {
-            if main {
-                primary_button(ui, label, true, Size::Compact)
-            } else {
-                quiet_button(ui, label, true, Size::Compact)
-            }
-            .clicked()
-        });
-        if clicked && out.todo.is_none() {
-            out.todo = Some(TodoClick::of(*answer, entry));
-        }
-    }
-    x
-}
-
-/// The buttons at the right end of a row; returns the x where they start. A to-do's Open is quiet:
-/// its Done is the main button.
-fn answers(ui: &mut Ui, rect: Rect, (entry, todo): (&Entry, bool), out: &mut Out) -> f32 {
+/// The buttons at the right end of a row; returns the x where they start.
+fn answers(ui: &mut Ui, rect: Rect, entry: &Entry, out: &mut Out) -> f32 {
     let h = Size::Compact.height();
     let right = rect.right() - 14.0;
     let top = rect.center().y - h / 2.0;
@@ -354,14 +221,8 @@ fn answers(ui: &mut Ui, rect: Rect, (entry, todo): (&Entry, bool), out: &mut Out
         Answer::Open { label, go } => {
             let w = button_width(ui, label, Size::Compact);
             let at = Rect::from_min_size(pos2(right - w, top), vec2(w, h));
-            let clicked = in_rect(ui, at, |ui| {
-                if todo {
-                    quiet_button(ui, label, true, Size::Compact)
-                } else {
-                    primary_button(ui, label, true, Size::Compact)
-                }
-                .clicked()
-            });
+            let clicked =
+                in_rect(ui, at, |ui| primary_button(ui, label, true, Size::Compact).clicked());
             if clicked {
                 apply(*go, out);
             }
@@ -451,54 +312,4 @@ fn inline_buttons(ui: &Ui, options: &[tidewatch_core::progress::Choice], room: f
         tip: Some(CHAT_LABEL.to_owned()),
     });
     buttons
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(text: &str) -> Entry {
-        Entry {
-            kind: Kind::DoThis,
-            text: text.into(),
-            who: Vec::new(),
-            waited: None,
-            answer: Answer::Open { label: "Open", go: Go::Tab(1) },
-        }
-    }
-
-    #[test]
-    fn the_to_dos_panel_is_its_head_alone_until_opened_and_grows_by_what_is_open() {
-        let inbox = Inbox {
-            now: Vec::new(),
-            todos: vec![entry("a"), entry("b")],
-            finished: vec![entry("c")],
-        };
-        let head = SECTION_PAD * 2.0 + SECTION_HEAD_H;
-        let fold_line = Size::Compact.height();
-        let cases = [
-            ((false, true), head),
-            ((true, false), head + HEAD_GAP + rows_h(2) + ROW_GAP + fold_line),
-            ((true, true), head + HEAD_GAP + rows_h(2) + ROW_GAP + fold_line + ROW_GAP + rows_h(1)),
-        ];
-        for (open, want) in cases {
-            assert!((todos_height(&inbox, open) - want).abs() < 0.01, "{open:?}");
-        }
-        let only_finished = Inbox { todos: Vec::new(), ..inbox.clone() };
-        assert!(
-            (todos_height(&only_finished, (true, false)) - (head + HEAD_GAP + fold_line)).abs()
-                < 0.01
-        );
-    }
-
-    #[test]
-    fn the_to_dos_title_counts_open_ones_and_names_finished_work_only_when_there_is_some() {
-        let inbox = Inbox { now: Vec::new(), todos: vec![entry("a")], finished: vec![entry("b")] };
-        assert_eq!(
-            todos_title(&inbox),
-            ("To-dos \u{b7} 1".to_owned(), "1 from finished work".to_owned())
-        );
-        let none = Inbox { finished: Vec::new(), ..inbox };
-        assert_eq!(todos_title(&none).1, "");
-    }
 }

@@ -26,7 +26,6 @@ use crate::brand;
 use crate::bubble_toolbar::BubbleAction;
 use crate::choice::Route;
 use crate::composer::{self, Draft, Outcome, Spec};
-use crate::due_view::{self, Facts as DueFacts};
 use crate::held_view;
 use crate::job_model::clock_label;
 use crate::pr_card_model::CardAction;
@@ -328,8 +327,6 @@ pub(crate) struct Facts<'a> {
     pub(crate) review: Option<ReviewFacts<'a>>,
     /// The tab's pull request cards, drawn between the rows by time.
     pub(crate) pr: Option<PrData<'a>>,
-    /// An item due today in this tab, offered above the reply box.
-    pub(crate) due: Option<DueFacts<'a>>,
     /// The ledger's question waiting for the owner, drawn right above the reply box.
     pub(crate) ask: Option<&'a Ask>,
     /// The profile's name, for "<Profile> asks".
@@ -382,8 +379,6 @@ pub(crate) enum Action {
     Ask(u64, Reply),
     /// Answer every waiting question that has a pick with it.
     GoWithPicks,
-    /// A click on the Due today card.
-    Due(due_view::Action),
     /// The owner answered, skipped or chose to chat about the ledger's question on the card.
     Ledger(Reply),
     Resume,
@@ -612,22 +607,15 @@ pub(crate) fn show(
         pos2(rect.left(), strip.top() - review_h),
         pos2(rect.right(), strip.top()),
     );
-    let due_h = facts.due.map_or(0.0, |due| {
-        due_view::height(due.due, rect.height() - input_h - reason_h - dock_h - review_h)
-    });
-    let due_band = Rect::from_min_max(
-        pos2(rect.left(), review_band.top() - due_h),
-        pos2(rect.right(), review_band.top()),
-    );
     if state.held_edit.as_ref().is_some_and(|(id, _)| state.line.text_of(*id).is_none()) {
         state.held_edit = None;
     }
-    let free_h = rect.height() - input_h - reason_h - dock_h - review_h - due_h;
+    let free_h = rect.height() - input_h - reason_h - dock_h - review_h;
     let held_h = held_view::height(ui, rect.width(), (state.line.len(), state.held_edit.is_some()))
         .min((free_h / 2.0).max(0.0));
     let held_band = Rect::from_min_max(
-        pos2(rect.left(), due_band.top() - held_h),
-        pos2(rect.right(), due_band.top()),
+        pos2(rect.left(), review_band.top() - held_h),
+        pos2(rect.right(), review_band.top()),
     );
     let agents_h = facts.agents.filter(|_| composing.is_none()).map_or(0.0, |list| {
         let room = (free_h - held_h).max(0.0) * AGENTS_SHARE;
@@ -674,9 +662,6 @@ pub(crate) fn show(
                 }
             }
         }
-    }
-    if let Some(due) = facts.due.filter(|_| due_h > 0.0) {
-        actions.extend(due_view::show(ui, due_band, due).map(Action::Due));
     }
     if let Some(review) = facts.review.as_ref().filter(|_| review_h > 0.0) {
         let asked = review_view::show(ui, review_band, &mut state.review, review);
@@ -1948,7 +1933,6 @@ mod tests {
                         root: None,
                         review: None,
                         pr: None,
-                        due: None,
                         ask: None,
                         profile: "Builder",
                         face: None,
@@ -2033,7 +2017,6 @@ mod tests {
                     root: None,
                     review: None,
                     pr: None,
-                    due: None,
                     ask: None,
                     profile: "Builder",
                     face: None,
@@ -2122,7 +2105,6 @@ mod tests {
                         root: None,
                         review: Some(review),
                         pr: None,
-                        due: None,
                         ask: None,
                         profile: "Builder",
                         face: None,
@@ -2143,67 +2125,6 @@ mod tests {
             assert_eq!(sent, vec![Action::Review(ReviewAction::Send("go".into()))]);
             assert_eq!(run(vec![]), vec![]);
         }
-    }
-
-    #[test]
-    fn the_due_card_sits_above_the_reply_box_and_its_buttons_reach_the_caller() {
-        use crate::due::Due;
-        use tidewatch_core::progress::Mark;
-        use tidewatch_core::transcript::{Entry, Role};
-
-        let due = Due {
-            what: "Switch off the old webhook".into(),
-            days: 0,
-            steps: vec![(Mark::Todo, "Merge the switch".into())],
-        };
-        let mut rows = Rows::default();
-        rows.push(Entry {
-            role: Role::User,
-            text: "hi".into(),
-            tool: None,
-            ts: None,
-            images: Vec::new(),
-            end_turn: false,
-        });
-        let ctx = crate::fonts::test_context();
-        let mut state = ViewState::default();
-        let mut run = |events: Vec<egui::Event>| {
-            let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 700.0))),
-                events,
-                focused: true,
-                ..RawInput::default()
-            };
-            let mut actions = Vec::new();
-            let output = ctx.run_ui(raw, |ui| {
-                let rect = ui.max_rect();
-                let mut facts = facts(None, Turn::Finished);
-                facts.due =
-                    Some(DueFacts { due: &due, more: 0, profile: "Builder", blocked: None });
-                actions = show(ui, rect, &rows, &mut state, &facts);
-            });
-            let mut found = Vec::new();
-            output.shapes.iter().for_each(|clipped| painted_text_rects(&clipped.shape, &mut found));
-            (actions, found)
-        };
-        run(vec![]);
-        let (_, found) = run(vec![]);
-        let at = |text: &str| found.iter().find(|(drawn, _)| drawn == text).unwrap().1.center();
-        assert!(at("Ask Builder to start").y < at("Reply to the agent").y);
-        let ask = at("Ask Builder to start");
-        let button = |pressed| egui::Event::PointerButton {
-            pos: ask,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        run(vec![egui::Event::PointerMoved(ask)]);
-        run(vec![button(true)]);
-        let (actions, _) = run(vec![button(false)]);
-        let [Action::Due(crate::due_view::Action::Ask(text))] = actions.as_slice() else {
-            panic!("{actions:?}")
-        };
-        assert!(text.starts_with("Due today: Switch off the old webhook."));
     }
 
     #[test]
@@ -2369,7 +2290,6 @@ mod tests {
                     root: None,
                     review: Some(review),
                     pr: None,
-                    due: None,
                     ask: None,
                     profile: "Builder",
                     face: None,
@@ -2399,7 +2319,6 @@ mod tests {
             root: None,
             review: None,
             pr: None,
-            due: None,
             ask: None,
             profile: "Builder",
             face: None,
@@ -3889,55 +3808,6 @@ mod tests {
         assert!(row > 10.0, "{heights:?}");
         assert!((heights[3] - INPUT_H - 2.0 * row).abs() < 0.5, "{heights:?}");
         assert_eq!(heights[4], 600.0 * composer::SHARE + 2.0 * composer::GAP_Y);
-    }
-
-    #[test]
-    fn the_due_card_docks_above_a_grown_reply_box() {
-        use crate::due::Due;
-        use tidewatch_core::progress::Mark;
-
-        let due = Due {
-            what: "Switch off the old webhook".into(),
-            days: 0,
-            steps: vec![(Mark::Todo, "Merge the switch".into())],
-        };
-        let ctx = crate::fonts::test_context();
-        let rows = long_chat();
-        let mut state = ViewState { reply: "a\n".repeat(30), ..ViewState::default() };
-        let mut card_and_box = || {
-            let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 700.0))),
-                focused: true,
-                ..RawInput::default()
-            };
-            let out = ctx.run_ui(raw, |ui| {
-                let rect = ui.max_rect();
-                let mut facts = facts(None, Turn::Finished);
-                facts.due =
-                    Some(DueFacts { due: &due, more: 0, profile: "Builder", blocked: None });
-                show(ui, rect, &rows, &mut state, &facts);
-            });
-            let mut texts = Vec::new();
-            out.shapes.iter().for_each(|c| texts_in(&c.shape, c.clip_rect, &mut texts));
-            let card = texts
-                .iter()
-                .find(|(g, ..)| g.text() == "Ask Builder to start")
-                .map(|(g, pos, _)| g.rect.translate(pos.to_vec2()));
-            let boxed = out.shapes.iter().find_map(|c| match &c.shape {
-                egui::Shape::Rect(rect)
-                    if rect.fill == brand::card() && rect.rect.width() > 700.0 =>
-                {
-                    Some(rect.rect)
-                }
-                _ => None,
-            });
-            (card, boxed)
-        };
-        card_and_box();
-        let (card, boxed) = card_and_box();
-        let (card, boxed) = (card.expect("the card is drawn"), boxed.expect("the box is drawn"));
-        assert!(boxed.height() > INPUT_H);
-        assert!(card.bottom() <= boxed.top(), "{card:?} over {boxed:?}");
     }
 
     fn drawn_texts(rows: &Rows, width: f32) -> Vec<String> {

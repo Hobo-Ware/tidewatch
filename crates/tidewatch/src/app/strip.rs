@@ -118,7 +118,7 @@ impl Tidewatch {
                     }
                 });
             });
-        self.apply_title_clicks(title_clicks);
+        Self::apply_title_clicks(title_clicks);
         if let Some(action) = service_action {
             self.apply_service_action(action, ui.ctx());
         }
