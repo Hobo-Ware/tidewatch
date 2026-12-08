@@ -207,7 +207,6 @@ impl Tidewatch {
         match answer {
             Answer::Cancel => {}
             Answer::Pick(Choice::KeepWorktree) => {
-                self.note_kept_tab(tab, ctx);
                 let worktree = self.tabs.get(tab).and_then(|t| t.pane.worktree.clone());
                 self.tabs.remove_id(tab);
                 self.close_tab_for_good(tab);
@@ -223,10 +222,7 @@ impl Tidewatch {
                     return;
                 };
                 let trust = self.trust.grant();
-                let terms = Terms::new(branch, mode)
-                    .why(Why::ClosedTab)
-                    .owner(Owner::ThisWindow)
-                    .closed(self.closed_facts(tab));
+                let terms = Terms::new(branch, mode).why(Why::ClosedTab).owner(Owner::ThisWindow);
                 worktree_jobs::remove(&self.jobs, ctx, paths, tab, shell, worktree, terms, trust);
             }
         }
@@ -277,7 +273,6 @@ impl Tidewatch {
                 Ok(outcome) => {
                     self.tabs.remove_id(tab);
                     self.close_tab_for_good(tab);
-                    self.closed.mark_changed();
                     if let Some(toast) = kept_extra_worktrees_toast(&kept) {
                         self.show_toast(toast, ctx);
                     }

@@ -45,7 +45,6 @@ pub(crate) struct ProfileOption {
 pub(crate) struct Placed {
     pub(crate) agent: Option<Rect>,
     pub(crate) permission: Option<Rect>,
-    pub(crate) remote: Option<Rect>,
     pub(crate) start_from: Option<Rect>,
     pub(crate) right_panel: Option<Rect>,
 }
@@ -105,17 +104,6 @@ pub(crate) fn card(
             });
         if let Some(index) = clicked {
             changed = Some(NewTabPrefs { permission: Some(Level::ALL[index]), ..prefs.clone() });
-        }
-
-        let mut on = prefs.remote;
-        let desc = "Claude Code and Copilot CLI";
-        let flipped = settings_ui::row(ui, "Remote control", desc, Control::SWITCH, |ui| {
-            let switch = settings_ui::switch(ui, &mut on);
-            placed.remote = Some(switch.rect);
-            switch.changed()
-        });
-        if flipped {
-            changed = Some(NewTabPrefs { remote: on, ..prefs.clone() });
         }
 
         let options = start_options(default_branch);

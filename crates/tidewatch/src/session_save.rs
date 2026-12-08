@@ -80,7 +80,6 @@ struct AgentRef<'a> {
     level: Level,
     session_id: Option<&'a str>,
     crashed: bool,
-    remote: bool,
     folder_repo: Option<&'a Path>,
     chosen_name: Option<&'a str>,
     state_key: Option<&'a str>,
@@ -103,7 +102,6 @@ impl TabRef<'_> {
                 session_id: a.session_id.map(str::to_owned),
                 stages: None,
                 crashed: a.crashed,
-                remote: a.remote,
                 folder_repo: a.folder_repo.map(Path::to_path_buf),
                 chosen_name: a.chosen_name.map(str::to_owned),
                 state_key: a.state_key.map(str::to_owned),
@@ -119,12 +117,8 @@ fn agent_ref<'a>(
     branch: Option<&'a str>,
 ) -> Option<TabRef<'a>> {
     let launched = agent.launched.as_ref()?;
-    let (profile, level, session_id, remote) = (
-        launched.profile_id.as_str(),
-        launched.level,
-        launched.session_id.as_deref(),
-        launched.remote,
-    );
+    let (profile, level, session_id) =
+        (launched.profile_id.as_str(), launched.level, launched.session_id.as_deref());
     Some(TabRef::Agent(AgentRef {
         dir,
         branch,
@@ -133,7 +127,6 @@ fn agent_ref<'a>(
         level,
         session_id,
         crashed: agent.run.exited_abnormally(),
-        remote,
         folder_repo: agent.folder_pick.as_deref(),
         chosen_name: agent.chosen_name.as_deref(),
         state_key: branch
@@ -294,7 +287,6 @@ mod tests {
             profile_id: "builder".into(),
             level: Level::Edits,
             session_id: session.map(str::to_owned),
-            remote: false,
             dir: None,
             account: None,
         }
@@ -431,7 +423,6 @@ mod tests {
                     session_id: Some("0c2cbc96-1111-4222-8333-444455556666".into()),
                     stages: None,
                     crashed: false,
-                    remote: false,
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
@@ -481,31 +472,6 @@ mod tests {
             })
             .collect();
         assert_eq!(keys, [Some("tab-5e6f7a8b".to_owned()), None]);
-    }
-
-    #[test]
-    fn an_agent_started_with_remote_control_is_saved_with_it_until_it_is_turned_off() {
-        let mut remote = agent(Some("0c2cbc96-1111-4222-8333-444455556666"));
-        remote.launched.as_mut().unwrap().remote = true;
-        let mut tabs = tabs();
-        tabs.push(
-            "brave-otter".into(),
-            pane(Body::Shell(2), Some(worktree("brave-otter")), Some(remote)),
-        );
-        let flags = |tabs: &Tabs<Pane<u32>>| -> Vec<bool> {
-            saved_window(&view(true), tabs)
-                .tabs
-                .iter()
-                .filter_map(|tab| match tab {
-                    SavedTab::Agent(agent) => Some(agent.remote),
-                    _ => None,
-                })
-                .collect()
-        };
-        assert_eq!(flags(&tabs), [true]);
-        let launched = tabs.items_mut()[1].pane.agent.as_mut().unwrap().launched.as_mut().unwrap();
-        launched.remote = false;
-        assert_eq!(flags(&tabs), [false]);
     }
 
     #[test]

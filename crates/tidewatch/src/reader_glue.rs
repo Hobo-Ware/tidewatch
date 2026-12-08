@@ -1782,7 +1782,6 @@ mod tests {
                 profile_id: "builder".into(),
                 level,
                 session_id: None,
-                remote: false,
                 dir: None,
                 account: None,
             });

@@ -20,7 +20,7 @@ use tidewatch_core::service_supervisor::Word;
 use tidewatch_core::services::{Key as ServiceKey, Service, clashing, problems};
 
 use crate::brand;
-use crate::remote_pill::Popover;
+use crate::dev_view::Popover;
 use crate::screen_kit::{
     DialogWidth, Glyph, MENU_ROW_H, Size, TEXT_BODY, TEXT_TAG, body, danger_button, dialog_frame,
     field_label, footer_row, glyph_button, menu_divider, menu_label_with, menu_row, mono,

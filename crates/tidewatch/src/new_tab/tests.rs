@@ -513,62 +513,6 @@ fn all_clis() -> Catalog {
     ]))
 }
 
-fn agent_request_of(state: &NewTab, catalog: &Catalog) -> AgentRequest {
-    match state.request(catalog, None).unwrap() {
-        Request::Agent(request) => *request,
-        other => panic!("not an agent request: {other:?}"),
-    }
-}
-
-#[test]
-fn the_remote_row_offers_each_cli_what_it_has() {
-    let catalog = all_clis();
-    let cases = [
-        ("builder", true, "Drive it from the Claude app"),
-        ("copilot-builder", true, "Drive it from GitHub mobile"),
-        ("codex-builder", false, "Experimental in Codex, not yet"),
-        ("gemini-builder", false, "Not available for Gemini CLI"),
-    ];
-    for (id, available, line) in cases {
-        let mut state = in_agent_form(Group::Repo, &catalog, None);
-        state.select_id(id, &catalog);
-        let (_, agent) = state.selected_entry(&catalog).unwrap();
-        let offer = RemoteOffer::of(agent);
-        assert_eq!((offer.is_available(), offer.line()), (available, line), "{id}");
-    }
-}
-
-#[test]
-fn remote_control_starts_off_and_only_reaches_the_request_for_a_cli_that_has_it() {
-    let catalog = all_clis();
-    let mut state = in_agent_form(Group::Repo, &catalog, None);
-    assert!(!state.remote());
-    assert!(!agent_request_of(&state, &catalog).remote);
-    state.set_remote(true);
-    for (id, want) in [
-        ("builder", true),
-        ("copilot-builder", true),
-        ("codex-builder", false),
-        ("gemini-builder", false),
-        ("reviewer", true),
-    ] {
-        state.select_id(id, &catalog);
-        assert!(state.remote(), "{id}: the form keeps what was switched");
-        assert_eq!(agent_request_of(&state, &catalog).remote, want, "{id}");
-    }
-}
-
-#[test]
-fn a_custom_agent_has_no_remote_row_to_switch() {
-    let catalog = custom_catalog();
-    let mut state = in_agent_form(Group::Repo, &catalog, None);
-    state.select_id("aider", &catalog);
-    state.set_remote(true);
-    let (_, agent) = state.selected_entry(&catalog).unwrap();
-    assert!(!RemoteOffer::of(agent).is_available());
-    assert!(!state.remote_for(agent));
-}
-
 fn defaults(change: impl FnOnce(&mut NewTabPrefs)) -> NewTabPrefs {
     let mut prefs = NewTabPrefs::default();
     change(&mut prefs);
@@ -628,16 +572,6 @@ fn a_default_permission_the_agent_lacks_leaves_the_profiles_level() {
     });
     let state = opened_with(prefs, None, &catalog);
     assert_eq!(state.level(), Level::Ask, "Aider has flags for Ask alone");
-}
-
-#[test]
-fn the_default_remote_setting_opens_the_switch() {
-    let catalog = all_clis();
-    for on in [false, true] {
-        let state = opened_with(defaults(|p| p.remote = on), None, &catalog);
-        assert_eq!(state.remote(), on);
-        assert_eq!(agent_request_of(&state, &catalog).remote, on, "builder is a Claude profile");
-    }
 }
 
 #[test]

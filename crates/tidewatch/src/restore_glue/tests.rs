@@ -166,7 +166,6 @@ fn agent(worktree: &Worktree, session: &str, level: Level) -> SavedTab {
         session_id: Some(session.into()),
         stages: None,
         crashed: false,
-        remote: false,
         folder_repo: None,
         chosen_name: None,
         state_key: None,

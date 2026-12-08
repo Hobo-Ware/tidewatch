@@ -42,9 +42,6 @@ mod checkout;
 mod choice;
 mod cli;
 mod close_dialog;
-mod closed_jobs;
-mod closed_state;
-mod closed_view;
 mod code_block;
 mod coming_up;
 mod commands;
@@ -92,7 +89,6 @@ mod folder_panel;
 mod folder_view;
 mod font_view;
 mod fonts;
-mod from_stdusk;
 mod general_view;
 mod github_view;
 mod guard;
@@ -142,7 +138,6 @@ mod new_tab_form;
 mod new_tab_lane;
 mod new_tab_layout;
 mod new_tab_prefs_view;
-mod new_tab_remote;
 mod note_actions;
 mod note_send;
 mod notes_strip;
@@ -219,8 +214,6 @@ mod reader_sent;
 mod reader_turns;
 mod reader_view;
 mod recall;
-mod remote_pill;
-mod remote_session;
 mod reopen;
 mod reply_reason;
 mod reply_store;
@@ -406,8 +399,7 @@ fn main() -> eframe::Result<()> {
     };
     let mode = single_instance::mode(run, socket.is_some());
     let replacing = incoming.is_some() && mode != single_instance::Mode::Off;
-    let hand_over =
-        args.from_stdusk.clone().map_or_else(|| Command::Open(key.clone()), Command::AdoptStdusk);
+    let hand_over = Command::Open(key.clone());
     let primary = match socket
         .as_deref()
         .filter(|_| !replacing)
@@ -474,7 +466,6 @@ fn main() -> eframe::Result<()> {
                 welcome,
                 setup,
                 incoming,
-                args.from_stdusk,
             )))
         }),
     )

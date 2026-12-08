@@ -378,7 +378,6 @@ impl Host {
                         profile: (**profile).clone(),
                         session_id: session_id.clone(),
                         fresh: false,
-                        remote: saved.remote,
                         yolo_anywhere: false,
                         typed: match how {
                             Resume::Run => None,

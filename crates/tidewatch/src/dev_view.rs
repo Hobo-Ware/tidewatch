@@ -10,7 +10,6 @@
 //!   window), to look at the file view when it is narrow.
 //! - `TIDEWATCH_DEV_WINDOW=<w>x<h>`: open the window that size (in points, 600 to 4000 each), to
 //!   look at a view in a shorter or wider window.
-//! - `TIDEWATCH_DEV_REMOTE_POPOVER=1`: the Remote pill's popover is open on an agent tab that has one.
 //! - `TIDEWATCH_DEV_PARKED_POPOVER=1`: the Parked pill's list is open (with `TIDEWATCH_FAKE_PARKED=1`).
 //! - `TIDEWATCH_DEV_FOLDER_PICKER=1`: the repo list of a folder tab's panel is open (`folder_view`).
 //! - `TIDEWATCH_DEV_HOVER=<x>,<y>`: move the pointer to that point (in points) on the first frame and
@@ -28,7 +27,6 @@
 //!   as egui delivers it, to whatever has the focus: the newest tab's terminal, or a text field.
 
 use crate::layout;
-use crate::remote_pill::Popover;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct DevKeys {
@@ -53,6 +51,14 @@ pub(crate) struct DevScroll {
     pub(crate) after: f64,
 }
 
+/// Whether a popover opens by itself (the dev switch) or only on a click.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Popover {
+    #[default]
+    OnClick,
+    Open,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct DevView {
     pub(crate) overview: bool,
@@ -65,7 +71,6 @@ pub(crate) struct DevView {
     pub(crate) side: Option<f32>,
     pub(crate) hover: Option<egui::Pos2>,
     pub(crate) hover_files: Option<std::path::PathBuf>,
-    pub(crate) remote_popover: Popover,
     pub(crate) parked_popover: Popover,
 }
 
@@ -96,7 +101,6 @@ impl DevView {
             var("TIDEWATCH_DEV_KEYS_AFTER").as_deref(),
         )
         .with_side(var("TIDEWATCH_DEV_SIDE").as_deref())
-        .with_remote_popover(var("TIDEWATCH_DEV_REMOTE_POPOVER").as_deref())
         .with_parked_popover(var("TIDEWATCH_DEV_PARKED_POPOVER").as_deref())
         .with_paste(
             var("TIDEWATCH_DEV_PASTE").as_deref(),
@@ -151,11 +155,6 @@ impl DevView {
         Self { paste, ..self }
     }
 
-    fn with_remote_popover(self, value: Option<&str>) -> Self {
-        let open = value.is_some_and(|v| !v.is_empty() && v != "0");
-        Self { remote_popover: if open { Popover::Open } else { Popover::OnClick }, ..self }
-    }
-
     fn with_parked_popover(self, value: Option<&str>) -> Self {
         let open = value.is_some_and(|v| !v.is_empty() && v != "0");
         Self { parked_popover: if open { Popover::Open } else { Popover::OnClick }, ..self }
@@ -190,7 +189,6 @@ impl DevView {
             side: None,
             hover: None,
             hover_files: None,
-            remote_popover: Popover::OnClick,
             parked_popover: Popover::OnClick,
         }
     }
@@ -254,11 +252,6 @@ mod tests {
     fn a_switch_is_on_for_any_value_but_empty_or_zero() {
         let view = DevView::parse(Some("1"), None, Some("yes"), None, None);
         assert_eq!(view, DevView { overview: true, status_log: true, ..DevView::default() });
-        for (value, want) in
-            [(Some("1"), Popover::Open), (Some("0"), Popover::OnClick), (None, Popover::OnClick)]
-        {
-            assert_eq!(DevView::default().with_remote_popover(value).remote_popover, want);
-        }
         for (value, want) in
             [(Some("1"), Popover::Open), (Some("0"), Popover::OnClick), (None, Popover::OnClick)]
         {

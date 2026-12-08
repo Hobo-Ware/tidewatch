@@ -9,7 +9,7 @@ use tidewatch_core::pr_status::{State, Summary, SummaryChecks};
 use tidewatch_core::trust::TrustCli;
 
 use super::{ANIMATION_FRAME_MS, Tidewatch, wall_ms};
-use crate::agent_frame::{self, Follow, Rows, Wake};
+use crate::agent_frame::{self, Follow, Wake};
 use crate::agent_jobs;
 use crate::agent_run::TermSnapshot;
 use crate::notify;
@@ -217,14 +217,6 @@ impl Tidewatch {
         self.send_dev_paste(ctx, now);
         self.send_dev_copy(ctx, now);
         release_typed_commands(ctx, &mut self.tabs, now);
-        let rows = |term: &PtyTerm| Rows {
-            lines: term.buffer_lines().into_iter().map(|(_, line)| line).collect(),
-            cols: term.cols(),
-        };
-        let output = |term: &PtyTerm| term.output_gen();
-        if let Some(at) = agent_frame::watch_links(&mut self.tabs, output, rows, now) {
-            request_wake(ctx, (at - now).max(0.0));
-        }
         let screen = |term: &PtyTerm| prompt_ghost::screen_of(&term.grid_snapshot());
         if let Some(at) = agent_frame::settle_restarts(&mut self.tabs, screen, now) {
             request_wake(ctx, (at - now).max(0.0));

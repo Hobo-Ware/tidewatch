@@ -31,7 +31,6 @@ use crate::paths::TidewatchPaths;
 use crate::prefs::Prefs;
 use crate::profiles::Profile;
 use crate::progress_prompt::TurnEnd;
-use crate::remote::session_name;
 use crate::restore::{ResumeError, resume_command};
 use crate::trust::TrustCli;
 use crate::trust_apply::{Grant, Outcome};
@@ -63,7 +62,6 @@ pub struct PrepareInput<'a> {
     pub worktree_tab: bool,
     pub task: &'a str,
     pub session_id: Option<String>,
-    pub remote: bool,
     pub path_var: Option<&'a OsStr>,
     pub listener: Option<HookListener>,
     /// With consent (D14): the folder-trust entry to add for this worktree before the agent starts.
@@ -80,7 +78,6 @@ pub struct Prepared {
     pub setup: String,
     /// Things that did not work and were skipped, for the UI to mention.
     pub notes: Vec<String>,
-    pub remote: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -307,8 +304,7 @@ fn prepare_with(
             }
         }
     }
-    let remote = ctx.remote.filter(|name| !input.agent.remote_args(name).is_empty());
-    Ok(Prepared { launch, env, setup: profile.setup.clone(), notes, remote })
+    Ok(Prepared { launch, env, setup: profile.setup.clone(), notes })
 }
 
 /// The variable and folder of the profile's account, with the folder made and the shared items
@@ -344,7 +340,6 @@ fn context(
         worktree_tab: input.worktree_tab,
         yolo_in_folder: false,
         session_id: input.session_id.clone(),
-        remote: input.remote.then(|| remote_name(input)),
         hooks: input.listener.clone(),
         mcp_config,
         settings_file: None,
@@ -399,12 +394,6 @@ fn guard_ctx(paths: &TidewatchPaths, repo: &Path, tab: &str) -> Option<GuardCtx>
         cache_dir: paths.guard_cache_dir(),
         tab_dir: paths.tab_state_dir(repo, tab),
     })
-}
-
-fn remote_name(input: &PrepareInput) -> String {
-    let repo = input.repo.file_name().map(|name| name.to_string_lossy());
-    let repo = repo.as_deref().unwrap_or_default();
-    session_name(repo, input.worktree_tab.then_some(input.tab))
 }
 
 /// The house style this agent reads: the user's file with the launch text, the repo's workflow and
@@ -662,7 +651,6 @@ mod tests {
                 worktree_tab,
                 task,
                 session_id: None,
-                remote: false,
                 path_var: Some(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
                 listener,
                 trust: None,
@@ -923,7 +911,6 @@ mod tests {
             worktree_tab: true,
             task: "",
             session_id: None,
-            remote: false,
             path_var: None,
             listener: None,
             trust: None,
@@ -1014,7 +1001,6 @@ mod tests {
                 worktree_tab: true,
                 task: "do it",
                 session_id: None,
-                remote: false,
                 path_var: None,
                 listener: None,
                 trust: None,
@@ -1325,7 +1311,6 @@ mod tests {
             worktree_tab: true,
             task: "ignored task",
             session_id: Some("99999999-8888-7777-6666-555555555555".into()),
-            remote: false,
             path_var: Some(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
             listener,
             trust: None,
@@ -1578,7 +1563,6 @@ mod tests {
             env: Vec::new(),
             setup: String::new(),
             notes: Vec::new(),
-            remote: None,
         };
         let short = prepared(vec!["--resume".into(), SESSION.into()]);
         assert_eq!(short.typed_line(), Some(format!("claude --resume {SESSION}")));
@@ -1611,54 +1595,6 @@ mod tests {
             "{:?}",
             resumed.launch.args
         );
-    }
-
-    #[test]
-    fn remote_control_names_the_session_after_the_repo_and_the_worktree_fresh_and_resumed() {
-        let fx = Fixture::new();
-        let table = AgentTable::builtin();
-        let name = "web \u{b7} brave-otter";
-        let cases: [(&str, bool, &[&str]); 5] = [
-            ("claude", true, &["--remote-control", name]),
-            ("claude", false, &[]),
-            ("copilot", true, &["--remote"]),
-            ("codex", true, &[]),
-            ("gemini", true, &[]),
-        ];
-        for (agent, remote, want) in cases {
-            let p = profile(agent, Level::Edits);
-            let input =
-                PrepareInput { remote, ..resume_input(&fx, &table, agent, &p, Some(listener())) };
-            for prepared in [prepare(&input).unwrap(), prepare_resume(&input, SESSION).unwrap()] {
-                let args = &prepared.launch.args;
-                assert_eq!(prepared.remote.is_some(), !want.is_empty(), "{agent} {remote}");
-                if let Some(named) = &prepared.remote {
-                    assert_eq!(named, name);
-                }
-                let found =
-                    want.is_empty() || args.windows(want.len()).any(|window| window == want);
-                assert!(found, "{agent} {remote}: {args:?}");
-                let flagged = args.iter().any(|a| a.starts_with("--remote"));
-                assert_eq!(flagged, !want.is_empty(), "{agent} {remote}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_tab_in_a_plain_folder_is_named_by_the_folder_alone() {
-        let fx = Fixture::new();
-        let table = AgentTable::builtin();
-        let p = profile("claude", Level::Edits);
-        let input = PrepareInput {
-            remote: true,
-            worktree_tab: false,
-            repo: Path::new("/work/notes"),
-            tab: "tab-4",
-            ..resume_input(&fx, &table, "claude", &p, None)
-        };
-        let prepared = prepare(&input).unwrap();
-        let at = prepared.launch.args.iter().position(|a| a == "--remote-control").unwrap();
-        assert_eq!(prepared.launch.args[at + 1], "notes");
     }
 
     #[test]
@@ -1859,7 +1795,6 @@ mod tests {
                 worktree_tab,
                 task: "",
                 session_id: None,
-                remote: false,
                 path_var: None,
                 listener: None,
                 trust: None,

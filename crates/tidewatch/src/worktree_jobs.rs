@@ -94,7 +94,6 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
         worktree_tab: worktree.is_some(),
         task: &request.task,
         session_id: session_id.clone(),
-        remote: request.remote,
         path_var: Some(&spec.path_var),
         listener: hooks,
         trust: spec.trust.as_ref(),
@@ -290,7 +289,6 @@ mod tests {
             agent,
             task: task.into(),
             placement: Placement::default(),
-            remote: false,
         })
     }
 

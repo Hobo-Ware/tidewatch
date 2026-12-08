@@ -14,7 +14,6 @@ struct Harness {
     state: NewTab,
     catalog: Catalog,
     facts: Option<RepoFacts>,
-    resumable: Vec<ClosedRow>,
     keys_free: bool,
     area: Rect,
     clock: f64,
@@ -52,7 +51,6 @@ impl Harness {
             state,
             catalog,
             facts: None,
-            resumable: Vec::new(),
             keys_free: true,
             area,
             clock: 0.0,
@@ -106,7 +104,6 @@ impl Harness {
                 &mut self.state,
                 &self.catalog,
                 self.facts.as_ref(),
-                &self.resumable,
                 self.keys_free,
             );
         });
@@ -186,7 +183,6 @@ impl Harness {
 fn started(out: Option<Out>) -> Request {
     match out {
         Some(Out::Start(request)) => request,
-        Some(Out::Resume(id)) => panic!("resumed {id}"),
         Some(Out::Close) => panic!("closed"),
         None => panic!("nothing started"),
     }
@@ -196,77 +192,6 @@ fn started(out: Option<Out>) -> Request {
 fn the_form_opens_with_no_text_field_focused() {
     let harness = Harness::new(Group::Repo);
     assert!(!harness.typing());
-}
-
-fn closed_row(id: &str, title: &str, busy: bool) -> ClosedRow {
-    ClosedRow {
-        session_id: id.to_owned(),
-        cli_id: "claude".to_owned(),
-        title: title.to_owned(),
-        summary: Some(format!("What {title} was for")),
-        branch: format!("agent/{title}"),
-        closed: "closed 2h ago".to_owned(),
-        busy,
-        avatar: None,
-    }
-}
-
-fn painted(harness: &Harness) -> Vec<String> {
-    let mut out = Vec::new();
-    for clipped in &harness.shapes {
-        crate::test_support::painted_strings(&clipped.shape, &mut out);
-    }
-    out
-}
-
-#[test]
-fn r_opens_the_resume_list_in_a_repo_and_does_nothing_in_a_folder() {
-    let mut harness = Harness::new(Group::Repo);
-    assert_eq!(harness.press(Key::R), None);
-    assert_eq!(harness.state.kind(), Kind::Resume);
-    assert!(painted(&harness).iter().any(|text| text == closed_view::EMPTY));
-    let mut folder = Harness::new(Group::Other);
-    assert_eq!(folder.press(Key::R), None);
-    assert_eq!(folder.state.kind(), Kind::Agent);
-}
-
-#[test]
-fn the_list_shows_each_label_and_summary_and_the_choice_counts_them() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.resumable =
-        vec![closed_row("a", "fix-login", false), closed_row("b", "retry-sync", false)];
-    harness.press(Key::R);
-    harness.frame(Vec::new());
-    let texts = painted(&harness);
-    for want in ["Resume 2", "fix-login", "What fix-login was for", "retry-sync"] {
-        assert!(texts.iter().any(|text| text == want), "{want} in {texts:?}");
-    }
-}
-
-#[test]
-fn up_down_pick_a_session_and_enter_resumes_it_unless_it_is_already_opening() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.resumable =
-        vec![closed_row("a", "fix-login", false), closed_row("b", "retry-sync", false)];
-    harness.press(Key::R);
-    assert_eq!(harness.press(Key::ArrowDown), None);
-    assert_eq!(harness.press(Key::ArrowDown), None, "the pick stops at the last row");
-    assert_eq!(harness.press(Key::Enter), Some(Out::Resume("b".into())));
-    assert_eq!(harness.press(Key::ArrowUp), None);
-    assert_eq!(harness.press(Key::Enter), Some(Out::Resume("a".into())));
-    harness.resumable[0].busy = true;
-    assert_eq!(harness.press(Key::Enter), None);
-    assert_eq!(harness.press(Key::Escape), Some(Out::Close));
-}
-
-#[test]
-fn a_and_s_leave_the_resume_list() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.press(Key::R);
-    assert_eq!(harness.press(Key::A), None);
-    assert_eq!(harness.state.kind(), Kind::Agent);
-    harness.press(Key::R);
-    assert_eq!(harness.press(Key::S), Some(Out::Start(Request::Shell)));
 }
 
 #[test]
@@ -623,122 +548,12 @@ fn the_picked_row_stays_in_view_when_the_keys_move_it() {
     assert!(row.top() >= lane.top() && row.bottom() <= lane.bottom() + 0.5, "{row:?} in {lane:?}");
 }
 
-fn pick_profile(harness: &mut Harness, id: &str) {
-    harness.state.select_id(id, &harness.catalog);
-    harness.frame(Vec::new());
-    harness.frame(Vec::new());
-}
-
-fn click_remote_switch(harness: &mut Harness) -> Option<Out> {
-    let at = harness.placed().remote_switch.expect("the Remote control row").center();
-    harness.click(at)
-}
-
-fn started_remote(harness: &mut Harness) -> bool {
-    match started(harness.click_start()) {
-        Request::Agent(request) => request.remote,
-        other => panic!("not an agent: {other:?}"),
-    }
-}
-
-#[test]
-fn the_remote_row_sits_under_permission_and_its_switch_turns_remote_control_on_and_off() {
-    for id in ["builder", "copilot-builder"] {
-        let mut harness = Harness::new(Group::Repo);
-        pick_profile(&mut harness, id);
-        let placed = harness.placed();
-        let (permission, remote, name) =
-            (placed.permission.unwrap(), placed.remote.unwrap(), placed.name.unwrap());
-        assert!(permission.bottom() < remote.top() && remote.bottom() < name.top(), "{id}");
-        assert!(remote.contains_rect(placed.remote_switch.unwrap()), "{id}");
-        assert!(!harness.state.remote());
-        assert_eq!(click_remote_switch(&mut harness), None);
-        assert!(harness.state.remote(), "{id}: on");
-        assert!(started_remote(&mut harness), "{id}: the request asks for it");
-        click_remote_switch(&mut harness);
-        assert!(!harness.state.remote(), "{id}: off again");
-        assert!(!started_remote(&mut harness), "{id}");
-    }
-}
-
-#[test]
-fn for_a_cli_without_it_the_row_is_there_but_its_switch_does_nothing() {
-    for id in ["gemini-builder", "codex-builder"] {
-        let mut harness = Harness::new(Group::Repo);
-        pick_profile(&mut harness, id);
-        assert!(harness.placed().remote.is_some(), "{id}: the row stays so the reason shows");
-        click_remote_switch(&mut harness);
-        assert!(!harness.state.remote(), "{id}: a click changes nothing");
-        assert!(!started_remote(&mut harness), "{id}");
-    }
-}
-
-#[test]
-fn a_remote_default_that_a_cli_cannot_honour_is_not_sent_to_it() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.state.set_remote(true);
-    pick_profile(&mut harness, "gemini-builder");
-    assert!(harness.state.remote(), "the form remembers the wish");
-    assert!(!started_remote(&mut harness));
-    pick_profile(&mut harness, "builder");
-    assert!(started_remote(&mut harness));
-}
-
-#[test]
-fn in_a_plain_folder_the_row_is_there_too() {
-    let mut harness = Harness::new(Group::Other);
-    assert!(harness.placed().remote.is_some());
-    click_remote_switch(&mut harness);
-    assert!(started_remote(&mut harness));
-}
-
-fn tab_stops(harness: &mut Harness) -> Vec<egui::Id> {
-    let mut stops = Vec::new();
-    for _ in 0..80 {
-        harness.frame(vec![key(Key::Tab)]);
-        match harness.ctx.memory(egui::Memory::focused) {
-            Some(id) if !stops.contains(&id) => stops.push(id),
-            _ => {}
-        }
-    }
-    stops
-}
-
-#[test]
-fn the_switch_takes_tab_focus_when_it_works_and_space_flips_it() {
-    let stops_of = |id: &str| {
-        let mut harness = Harness::unfocused(Group::Repo);
-        pick_profile(&mut harness, id);
-        tab_stops(&mut harness)
-    };
-    let (claude, gemini) = (stops_of("builder"), stops_of("gemini-builder"));
-    let only_claude: Vec<_> = claude.iter().filter(|id| !gemini.contains(id)).collect();
-    assert_eq!(only_claude.len(), 1, "an enabled switch is one more stop than a disabled one");
-    let switch = *only_claude[0];
-    let mut harness = Harness::unfocused(Group::Repo);
-    for _ in 0..80 {
-        harness.frame(vec![key(Key::Tab)]);
-        if harness.ctx.memory(egui::Memory::focused) == Some(switch) {
-            break;
-        }
-    }
-    assert!(!harness.state.remote());
-    harness.frame(vec![key(Key::Space)]);
-    assert!(harness.state.remote(), "Space on the focused switch turns remote control on");
-}
-
 #[test]
 fn a_picks_the_agent_kind_and_the_control_lists_a_segment_for_each_kind() {
     let mut harness = Harness::unfocused(Group::Repo);
     assert_eq!(harness.press(Key::A), None);
     assert_eq!(harness.state.kind(), Kind::Agent);
     assert!(harness.placed().kinds.iter().all(Option::is_some));
-}
-
-#[test]
-fn in_other_there_is_no_resume_segment() {
-    let harness = Harness::unfocused(Group::Other);
-    assert_eq!(harness.placed().kinds.iter().flatten().count(), 2);
 }
 
 fn level_center(harness: &Harness, level: Level) -> egui::Pos2 {
@@ -800,14 +615,9 @@ fn a_yolo_default_in_other_opens_at_auto_with_the_reason_already_showing() {
 }
 
 #[test]
-fn a_repo_form_has_nothing_refused_so_no_note_and_no_room_for_one() {
+fn a_repo_form_has_nothing_refused_so_no_note() {
     let repo = Harness::new(Group::Repo);
     assert_eq!(repo.placed().level_note, None);
-    let other = Harness::new(Group::Other);
-    assert!(
-        other.placed().remote.unwrap().top() > repo.placed().remote.unwrap().top(),
-        "Other keeps one line free for the reason"
-    );
 }
 
 #[test]
@@ -819,10 +629,7 @@ fn the_reason_appearing_moves_nothing_below_it() {
     harness.frame(Vec::new());
     let after = harness.placed();
     assert!(after.level_note.is_some());
-    assert_eq!(
-        (before.remote, before.name, before.message),
-        (after.remote, after.name, after.message)
-    );
+    assert_eq!((before.name, before.message), (after.name, after.message));
 }
 
 fn tooltip_shows(harness: &mut Harness, over: Level) -> bool {
