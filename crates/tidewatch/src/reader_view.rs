@@ -617,8 +617,6 @@ pub(crate) fn show(
     let card_open = state.live.as_ref().is_some_and(|live| !live.is_folded());
     let input_h = if composing.is_some() {
         agent_ready::height(ui, &state.reply, rect)
-    } else if card_open {
-        0.0
     } else {
         composer::height_beside(ui, reply_id(), &state.reply, rect, (facts.working, facts.account))
     };
@@ -729,9 +727,7 @@ pub(crate) fn show(
         None,
         &mut actions,
     );
-    let mut reply_enabled = facts.prompt.is_none() && facts.reply_blocked.is_none();
     if let Some(live) = state.live.as_mut() {
-        reply_enabled = live.route != Route::ClaudeMenu && facts.reply_blocked.is_none();
         let grab = card_open || state.reply.trim().is_empty();
         live.picks = match live.route {
             Route::Chat => usize::from(live.card.question().pick_given().is_some()),
@@ -750,9 +746,6 @@ pub(crate) fn show(
             (facts.root, &state.zone),
         ));
     }
-    if card_open {
-        return actions;
-    }
     let mut input_ui =
         ui.new_child(UiBuilder::new().max_rect(input.shrink2(vec2(INSET, composer::GAP_Y))));
     let draft = Draft {
@@ -765,12 +758,14 @@ pub(crate) fn show(
     let outcome = reply_box(
         &mut input_ui,
         draft,
-        (reply_enabled, facts.reply_blocked),
+        facts.reply_blocked,
         (&state.commands, state.ghost.text(), files),
         (facts.working, state.line.len(), facts.account),
     );
     if let Some(text) = outcome.sent {
-        actions.push(Action::Reply(text));
+        let answer =
+            state.live.as_ref().and_then(|live| action_for(live, Effect::Chat(text.clone())));
+        actions.push(answer.unwrap_or(Action::Reply(text)));
         state.jump_to_latest();
     }
     if outcome.stop {
@@ -1459,8 +1454,8 @@ fn prompt_strip(
     actions
 }
 
-/// What the strip above the reply box says. A reply typed into a menu would pick its default
-/// option on Enter, so sending waits while a prompt does; typing never does.
+/// What the strip above the reply box says. A reply sent while it shows waits in the line until the
+/// prompt is answered.
 pub(crate) fn prompt_text(prompt: Prompt, has_buttons: bool) -> &'static str {
     match (prompt, has_buttons) {
         (Prompt::Permission, true) => "The agent is asking for permission",
@@ -1485,23 +1480,18 @@ pub(crate) const REPLY_BLOCKED: &str = "Answer the prompt above first";
 pub(crate) fn reply_box(
     ui: &mut Ui,
     draft: Draft<'_>,
-    (enabled, blocked): (bool, Option<Blocked>),
+    blocked: Option<Blocked>,
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
     (working, held, account): (bool, usize, Option<&str>),
 ) -> Outcome {
-    let hint = match (enabled, blocked) {
-        (_, Some(blocked)) => blocked.hint(),
-        (true, None) => "Reply to the agent",
-        (false, None) => REPLY_BLOCKED,
-    };
-    let mode = if enabled { composer::Mode::Reply } else { composer::Mode::Waiting };
+    let hint = blocked.map_or("Reply to the agent", Blocked::hint);
     let spec = Spec {
         id: reply_id(),
         hint,
         enabled: true,
         commands,
         ghost,
-        mode,
+        mode: composer::Mode::Reply,
         stop: working,
         held,
         account,
@@ -1525,12 +1515,11 @@ mod tests {
         ui: &mut Ui,
         text: &mut String,
         focus: &mut bool,
-        enabled: bool,
         commands: &[SlashEntry],
         ghost: Option<&str>,
     ) -> Option<String> {
         let draft = Draft { text, focus, recall: None };
-        super::reply_box(ui, draft, (enabled, None), (commands, ghost, None), (false, 0, None)).sent
+        super::reply_box(ui, draft, None, (commands, ghost, None), (false, 0, None)).sent
     }
 
     fn frame(
@@ -1557,7 +1546,7 @@ mod tests {
         };
         let mut sent = None;
         let _ = ctx.run_ui(raw, |ui| {
-            sent = reply_box(ui, text, focus, true, commands, None);
+            sent = reply_box(ui, text, focus, commands, None);
         });
         sent
     }
@@ -1588,11 +1577,11 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_holds_the_send_but_never_takes_the_reply_box_or_the_typing() {
+    fn the_reply_box_types_and_sends_whatever_the_agent_shows() {
         let ctx = egui::Context::default();
         let mut text = String::new();
         let mut focus = true;
-        let step = |events: Vec<Event>, enabled: bool, text: &mut String, focus: &mut bool| {
+        let step = |events: Vec<Event>, text: &mut String, focus: &mut bool| {
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 200.0))),
                 events,
@@ -1600,18 +1589,13 @@ mod tests {
                 ..RawInput::default()
             };
             let mut sent = None;
-            let _ = ctx.run_ui(raw, |ui| sent = reply_box(ui, text, focus, enabled, &[], None));
+            let _ = ctx.run_ui(raw, |ui| sent = reply_box(ui, text, focus, &[], None));
             sent
         };
-        step(vec![], true, &mut text, &mut focus);
-        step(vec![Event::Text("hel".into())], true, &mut text, &mut focus);
-        step(vec![Event::Text("lo".into())], false, &mut text, &mut focus);
-        assert_eq!(text, "hello");
-        assert!(reply_has_focus(&ctx), "a prompt showing up keeps the keyboard in the box");
-        assert_eq!(step(vec![enter()], false, &mut text, &mut focus), None);
-        assert_eq!(text, "hello", "Enter while a prompt waits keeps the draft");
+        step(vec![], &mut text, &mut focus);
+        step(vec![Event::Text("hello".into())], &mut text, &mut focus);
         assert!(reply_has_focus(&ctx));
-        assert_eq!(step(vec![enter()], true, &mut text, &mut focus).as_deref(), Some("hello"));
+        assert_eq!(step(vec![enter()], &mut text, &mut focus).as_deref(), Some("hello"));
     }
 
     #[test]
@@ -1653,7 +1637,7 @@ mod tests {
             let out = ctx.run_ui(raw, |ui| {
                 let room = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, height));
                 ui.scope_builder(UiBuilder::new().max_rect(room), |ui| {
-                    reply_box(ui, text, &mut focus, true, &[], None);
+                    reply_box(ui, text, &mut focus, &[], None);
                 });
             });
             shapes.clear();
@@ -1846,7 +1830,7 @@ mod tests {
         };
         let mut sent = None;
         let out = ctx.run_ui(raw, |ui| {
-            sent = reply_box(ui, text, focus, true, &[], ghost);
+            sent = reply_box(ui, text, focus, &[], ghost);
         });
         let mut shapes = Vec::new();
         out.shapes.iter().for_each(|clipped| flat(&clipped.shape, &mut shapes));
@@ -2564,8 +2548,7 @@ mod tests {
     }
 
     #[test]
-    fn an_open_question_card_hides_the_reply_box_and_it_comes_back_with_its_draft() {
-        use crate::reader_rows::Asked;
+    fn the_reply_box_stays_under_an_open_question_card_and_its_text_answers_the_card() {
         let mut rows = Rows::default();
         rows.push(question_entry(tidewatch_core::transcript::ToolPhase::Call));
         let mut frames = Frames::new();
@@ -2574,20 +2557,18 @@ mod tests {
         assert!(frames.at("my draft").is_some(), "a folded card leaves the reply box");
         frames.state.live.as_mut().expect("the card").open();
         settle(&mut frames, &rows);
-        assert!(frames.at("my draft").is_none(), "an open card hides the reply box");
-        assert!(frames.at("Send").is_none());
-        assert_eq!(frames.state.reply, "my draft");
-        frames.state.live.as_mut().expect("the card").fold();
+        assert!(frames.at("my draft").is_some(), "an open card keeps the reply box");
+        assert!(frames.at("Send").is_some());
+        let seq = frames.state.live.as_ref().expect("the card").seq;
+        frames.state.focus_reply = true;
         settle(&mut frames, &rows);
-        assert!(frames.at("my draft").is_some(), "folding brings the reply box back");
-        frames.state.live.as_mut().expect("the card").open();
-        settle(&mut frames, &rows);
-        assert!(frames.at("my draft").is_none());
-        rows.set_asked(0, Asked::Declined);
-        settle(&mut frames, &rows);
-        assert!(frames.state.live.is_none());
-        assert!(frames.at("my draft").is_some(), "an answered card brings the reply box back");
-        assert_eq!(frames.state.reply, "my draft");
+        frames.actions.clear();
+        frames.run(&rows, Turn::Running, vec![enter()]);
+        assert!(
+            frames.actions.contains(&Action::Ask(seq, Reply::Chat("my draft".into()))),
+            "{:?}",
+            frames.actions
+        );
     }
 
     #[test]

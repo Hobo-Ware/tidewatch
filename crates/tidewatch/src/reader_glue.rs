@@ -634,7 +634,8 @@ fn type_reply(
 /// Asks the one send line whether the owner's reply may be typed now. Claude Code takes typed text
 /// while it works and shows it to the model at its next step, so a Claude reply goes mid-turn,
 /// once its input box is free (a pasted message whose Enter has not gone yet counts as not free).
-/// Every other CLI gets a reply only when its turn is over.
+/// Every other CLI gets a reply only when its turn is over. While a menu or permission prompt is on
+/// screen the reply waits: typed into it, its Enter would pick an option.
 fn offer_reply(
     tabs: &Tabs<Pane<PtyTerm>>,
     flow: &mut Flow,
@@ -643,6 +644,9 @@ fn offer_reply(
     status: &AgentStatus,
     now: f64,
 ) -> Offer {
+    if prompt_of(status).is_some() {
+        return Offer::Wait;
+    }
     let claude = tabs
         .get(tab)
         .and_then(|found| found.pane.agent.as_ref())
@@ -680,7 +684,8 @@ fn reply(
     }
     agent.reader.view.jump_to_latest();
     flow.outbox.user_spoke(tab);
-    let offer = if first || (is_command(text) && blocked.is_none()) {
+    let offer = if first || (is_command(text) && blocked.is_none() && prompt_of(&status).is_none())
+    {
         Offer::Go
     } else {
         offer_reply(tabs, flow, tab, text, &status, now)
@@ -1977,6 +1982,23 @@ mod tests {
         assert_eq!(flow.due_enters(3.0 + ENTER_DELAY_SECS, busy), Vec::<u64>::new());
         let settled = 3.0 + ENTER_DELAY_SECS + crate::note_send::ENTER_QUIET_SECS + 0.01;
         assert_eq!(flow.due_enters(settled, busy), [id]);
+    }
+
+    #[test]
+    fn a_reply_or_command_sent_while_a_prompt_shows_is_held_and_typed_once_the_prompt_is_gone() {
+        for reason in [Reason::Permission, Reason::Question] {
+            for text in ["also check the Android build", "/compact"] {
+                let (mut tabs, id, mut flow) = agent_in(AgentStatus::NeedsYou(reason));
+                tabs.agent_mut(id).unwrap().first_prompt = FirstPrompt::Sent;
+                say(&mut tabs, &mut flow, id, text, 1.0);
+                assert_eq!(held(&mut tabs, id), [text], "{reason:?}");
+                release(&mut tabs, &mut flow, 2.0);
+                assert_eq!(held(&mut tabs, id), [text], "{reason:?}: still up");
+                set_status(&mut tabs, id, AgentStatus::Done);
+                release(&mut tabs, &mut flow, 3.0);
+                assert_eq!(held(&mut tabs, id), Vec::<String>::new(), "{reason:?}");
+            }
+        }
     }
 
     #[test]

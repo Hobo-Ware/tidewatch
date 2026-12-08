@@ -86,9 +86,6 @@ pub(crate) fn fit(row_h: f32, text_h: f32, cap: f32) -> Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mode {
     Reply,
-    /// A reply box whose sending waits, such as while the agent shows a menu: typing works, Send
-    /// stays off and Enter keeps the text.
-    Waiting,
     /// A reply box inside a card whose own button sends: Enter sends, no Send button of its own.
     Answer,
     Field {
@@ -98,11 +95,11 @@ pub(crate) enum Mode {
 
 impl Mode {
     fn sends(self) -> bool {
-        matches!(self, Self::Reply | Self::Waiting | Self::Answer)
+        matches!(self, Self::Reply | Self::Answer)
     }
 
     fn has_button(self) -> bool {
-        matches!(self, Self::Reply | Self::Waiting)
+        matches!(self, Self::Reply)
     }
 }
 
@@ -144,7 +141,7 @@ fn measure(
     let look = Look { font: &font, ink: brand::text(), tint: &None, shown };
     let typed = bullets::layout(ui, text, wrap, &look);
     let cap = match mode {
-        Mode::Reply | Mode::Waiting | Mode::Answer => cap,
+        Mode::Reply | Mode::Answer => cap,
         Mode::Field { height } => height,
     };
     let mut fit = fit(row_height(ui), typed.size().y, cap);
@@ -610,7 +607,7 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
                     output = Some(edit);
                 });
         });
-        let can_send = mode.sends() && mode != Mode::Waiting && !text.trim().is_empty();
+        let can_send = mode.sends() && !text.trim().is_empty();
         let mut clicked = false;
         if mode.has_button() {
             ui.scope_builder(UiBuilder::new().max_rect(send), |ui| {
