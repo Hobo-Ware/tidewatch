@@ -67,7 +67,6 @@ mod dev_reader;
 mod dev_screenshot;
 mod dev_see;
 mod dev_session;
-mod dev_takeover;
 mod dev_view;
 mod dev_worktree;
 mod diff_pane;
@@ -278,10 +277,6 @@ mod sync_view;
 mod tab_title;
 mod tab_view;
 mod tabs;
-mod takeover;
-mod takeover_group;
-mod takeover_jobs;
-mod takeover_view;
 mod terminal_font;
 #[cfg(all(test, unix))]
 mod test_exec;

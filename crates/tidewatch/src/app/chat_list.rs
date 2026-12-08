@@ -138,7 +138,7 @@ impl Tidewatch {
         let parked = self.parked_rows();
         let today = Today { on: self.overview, line: self.today_line(), needs: &needs };
         let now_ms = wall_ms() as i64;
-        let table = self.agent_table();
+        let table = self.catalog.table();
         let extras = |id| self.row_extras(id, now_ms, table);
         let mut out = ListOut::default();
         egui::Panel::left("chat-list")

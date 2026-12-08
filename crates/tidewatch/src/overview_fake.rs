@@ -1,12 +1,11 @@
 //! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Today screen: twelve agents of three
 //! made-up repos (n of them working, 5 by default; the first, fourth and sixth with a job line, a
-//! waiting one with its next check), a Coming up rail and four sessions
-//! running elsewhere. `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one
+//! waiting one with its next check), a Coming up rail.
+//! `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one
 //! ask for the owner, two open questions and steps ticked today. `TIDEWATCH_FAKE_OVERVIEW_REPO=<name>`
 //! starts with that repo chip picked.
 
 use tidewatch_core::civil_date::Date;
-use tidewatch_core::elsewhere::{Cli, Key};
 use tidewatch_core::progress::{Entry, Ledger, State as Reported};
 use tidewatch_core::progress_report::ProgressReport;
 use tidewatch_core::status::{AgentStatus, Reason};
@@ -15,14 +14,11 @@ use crate::agenda::{Day, Item, Mark};
 use crate::overview::{self, AgentKind, Next, Overview, PlaceInput, Row, Stamp};
 use crate::overview_view::State;
 use crate::progress_model::{look, look_as};
-use crate::takeover::{Offer, Status};
-use crate::takeover_view::Card;
 use tidewatch_core::panel_view::Tone;
 
 pub(crate) struct Fake {
     pub(crate) overview: Overview,
     pub(crate) agenda: Vec<Day>,
-    pub(crate) takeover: Card,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -392,7 +388,7 @@ fn build_busy(working: usize) -> Fake {
             rows,
         })
         .collect();
-    Fake { overview: overview::build(places), agenda: agenda(), takeover: takeover() }
+    Fake { overview: overview::build(places), agenda: agenda() }
 }
 
 fn item(row: usize, what: &str, place: &str, tab: &str, note: Option<&str>, mark: Mark) -> Item {
@@ -511,56 +507,6 @@ fn agenda() -> Vec<Day> {
             ],
         },
     ]
-}
-
-fn takeover() -> Card {
-    let session =
-        |id: &str, name: &str, folder: &str, status: Status, offer: Offer| crate::takeover::Row {
-            key: Key::Stored { cli: Cli::Claude, id: id.to_owned() },
-            cli_id: "claude".to_owned(),
-            name: name.to_owned(),
-            folder: folder.to_owned(),
-            host: "another terminal".to_owned(),
-            level: "YOLO".to_owned(),
-            yolo: true,
-            status,
-            offer,
-        };
-    let ended = |n: usize| crate::takeover::Row {
-        level: "Auto edit".to_owned(),
-        yolo: false,
-        ..session(
-            &format!("e{n}"),
-            "retry-stage-gates",
-            "~/code/acme-web",
-            Status::NotRunning,
-            Offer::ResumeHere,
-        )
-    };
-    Card {
-        summary: "1 idle \u{b7} 3 working".to_owned(),
-        can_move_all: true,
-        rows: vec![
-            session("a", "upbeat-puffin", "~/code/acme-api", Status::Idle, Offer::MoveHere),
-            session(
-                "b",
-                "bright-otter",
-                "~/code/acme-web-wt",
-                Status::Working,
-                Offer::MoveWhenIdle,
-            ),
-            session(
-                "c",
-                "swift-harbor",
-                "~/code/acme-workers",
-                Status::Working,
-                Offer::MoveWhenIdle,
-            ),
-            session("d", "acme-app", "~/code/acme-app", Status::Working, Offer::MoveWhenIdle),
-        ],
-        ended: (0..5).map(ended).collect(),
-        ended_open: false,
-    }
 }
 
 const SHARED_ASK: &str = "Plug the laptop in: on battery";
@@ -727,5 +673,5 @@ fn build_triage() -> Fake {
             ],
         ),
     ];
-    Fake { overview: overview::build(places), agenda, takeover: takeover() }
+    Fake { overview: overview::build(places), agenda }
 }

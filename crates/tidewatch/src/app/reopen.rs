@@ -4,16 +4,44 @@
 use std::path::Path;
 
 use tidewatch_core::prefs::ResumeAgents;
+use tidewatch_core::prepare::Prepared;
 use tidewatch_core::restore::{RealDisk, RestoreEnv, WindowPlan, plan_window};
 
 use super::Tidewatch;
 use crate::coming_up::{Row, coming_up};
 use crate::progress_glue::today;
+use crate::pty::{spawn_agent, spawn_shell_noted, spawn_typed};
 use crate::reopen::{Target, saved_window};
+use crate::restore_glue::{Env as RunEnv, Spawn};
 use crate::tab_view::TabView;
 use crate::tabs::Action;
 
 impl Tidewatch {
+    pub(super) fn apply_taken_plan(
+        &mut self,
+        plan: &tidewatch_core::restore::WindowPlan,
+        group: usize,
+        ctx: &egui::Context,
+        now: f64,
+    ) {
+        let Some(paths) = &self.paths else { return };
+        let env = RunEnv {
+            paths,
+            catalog: &self.catalog,
+            listener: self.hooks.listener(),
+            trust: self.trust.grant(),
+        };
+        let agent = |dir: &Path, prepared: &Prepared| spawn_agent(ctx, dir, prepared);
+        let typed = |dir: &Path, prepared: &Prepared| spawn_typed(ctx, dir, prepared);
+        let shell = |dir: &Path, note: Option<&str>| spawn_shell_noted(ctx, dir, note);
+        let spawn = Spawn { agent: &agent, typed: &typed, shell: &shell };
+        let report = self.restore.apply(plan, group, ctx, &mut self.tabs, &env, &spawn, now);
+        for text in report.toasts {
+            self.show_toast(text, ctx);
+        }
+        self.notice = report.notice.or(self.notice.take());
+    }
+
     pub(super) fn open_tab_of(&self, repo: &Path, name: &str) -> Option<u64> {
         self.tabs
             .items()

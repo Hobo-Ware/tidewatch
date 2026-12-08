@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(hits.0, plural(shown, "result"));
         let field = harness.text("move");
         assert!(hits.1.left() > field.right(), "the count sits at the right of the query");
-        let last_row = harness.text("Move sessions to Tidewatch");
+        let last_row = harness.text("Move tab right");
         for hint in ["Up", "Down", "pick", "Enter", "run", "Esc", "close"] {
             assert!(harness.text(hint).top() > last_row.bottom(), "{hint} is in the footer");
         }

@@ -11,7 +11,6 @@ use kelp_ui::theme::semibold;
 use crate::screen_kit::TEXT_BODY;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{self, Size, danger_button, primary_button, quiet_button};
-use crate::screen_kit::{TagFill, paint_tag, tag_width};
 use crate::segmented;
 
 pub(crate) mod editor;
@@ -331,19 +330,6 @@ pub(crate) fn pick(ui: &mut Ui, id: &str, labels: &[&str], active: Option<usize>
     } else {
         segmented::wrap_chips(ui, id, labels, active)
     }
-}
-
-/// A small rounded label in `ink`, for a state such as clean or dirty.
-pub(crate) fn pill(ui: &mut Ui, text: &str, ink: Color32) {
-    let width = tag_width(ui.painter(), text);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, Size::Tag.height()), Sense::hover());
-    paint_tag(
-        ui.painter(),
-        (rect.left(), rect.center().y),
-        text,
-        ink,
-        TagFill::Tint(ink.gamma_multiply(0.14)),
-    );
 }
 
 const FADE_H: f32 = 28.0;

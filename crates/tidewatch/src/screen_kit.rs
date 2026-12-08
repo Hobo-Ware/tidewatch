@@ -743,12 +743,11 @@ pub(crate) fn confirm_key() -> &'static str {
     }
 }
 
-/// The three widths a dialog takes: a short question, a form or a list, a command or a long path.
+/// The two widths a dialog takes: a short question, a form or a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DialogWidth {
     Narrow,
     Medium,
-    Wide,
 }
 
 impl DialogWidth {
@@ -756,7 +755,6 @@ impl DialogWidth {
         match self {
             Self::Narrow => 480.0,
             Self::Medium => 640.0,
-            Self::Wide => 820.0,
         }
     }
 }
@@ -1483,9 +1481,9 @@ mod tests {
     }
 
     #[test]
-    fn a_dialog_takes_one_of_three_widths() {
+    fn a_dialog_takes_one_of_two_widths() {
         let ctx = crate::fonts::test_context();
-        for width in [DialogWidth::Narrow, DialogWidth::Medium, DialogWidth::Wide] {
+        for width in [DialogWidth::Narrow, DialogWidth::Medium] {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0))),
                 ..egui::RawInput::default()
@@ -1497,9 +1495,8 @@ mod tests {
             });
             assert_eq!(seen, width.px(), "{width:?}");
         }
-        let all =
-            [DialogWidth::Narrow, DialogWidth::Medium, DialogWidth::Wide].map(DialogWidth::px);
-        assert_eq!(all, [480.0, 640.0, 820.0]);
+        let all = [DialogWidth::Narrow, DialogWidth::Medium].map(DialogWidth::px);
+        assert_eq!(all, [480.0, 640.0]);
     }
 
     #[test]

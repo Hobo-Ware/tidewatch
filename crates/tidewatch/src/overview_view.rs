@@ -1,7 +1,7 @@
 //! The Today screen (Cmd+0, the Overview): it replaces the terminal area with a header (the title,
 //! with the agent counts as its tooltip, and the repo chips with two repos or more), a main column
 //! (Needs you now, Moving, then To-dos and Idle folded) and a right rail (Coming up, then Waiting
-//! on events, Parked, and Finished today folded, then Running elsewhere). When the
+//! on events, Parked, and Finished today folded). When the
 //! rail stacks under the column, Coming up moves up under Moving, so the screen reads in the order
 //! of the plan. A count is drawn once: in its section's head. A click on a row jumps to its
 //! tab. Also the face and the count of the Today row in the chat list.
@@ -139,14 +139,13 @@ pub(crate) struct Out {
     pub(crate) todo: Option<TodoClick>,
 }
 
-/// Draws the Overview in `area` and returns what the user clicked. `below` draws last in the rail.
+/// Draws the Overview in `area` and returns what the user clicked.
 pub(crate) fn show(
     ui: &mut Ui,
     area: Rect,
     overview: &Overview,
     state: &mut State,
     sections: &Sections<'_>,
-    below: impl FnOnce(&mut Ui),
 ) -> Out {
     ui.painter().rect_filled(area, 0.0, brand::ground());
     let board = overview.board(state.repo.as_deref());
@@ -194,11 +193,6 @@ pub(crate) fn show(
         let dated: &[Day] = if stacked { &[] } else { &rail.dated };
         let lists = overview_rail::Lists { dated, rail: &rail, finished: &done };
         overview_rail::show(&mut rail_ui, rail_w, &lists, (state, &zone), &mut out);
-        let empty_rail =
-            done.is_empty() && dated.is_empty() && rail.events.len() + rail.parked.len() == 0;
-        let gap = if empty_rail { 0.0 } else { SECTION_GAP };
-        rail_ui.add_space(gap);
-        below(&mut rail_ui);
         let used = main.min_rect().union(rail_ui.min_rect());
         ui.allocate_rect(used, Sense::hover());
     });

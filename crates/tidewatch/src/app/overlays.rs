@@ -105,7 +105,6 @@ impl Tidewatch {
         self.show_open_link(ctx);
         self.show_service_dialog(ctx);
         self.show_paste_confirm(ctx);
-        self.show_takeover_dialog(ctx);
         self.leftovers.show(ctx, self.paths.as_ref(), self.trust.grant().as_ref());
         flow_glue::dialogs(ctx, &mut self.flow);
         if self.trust.dialog_open()
