@@ -11,6 +11,9 @@ use tidewatch_core::stages::{self, Group};
 
 use crate::job_model::{self, BarCard, Card};
 
+const MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tone {
     Working,
@@ -445,11 +448,7 @@ pub(crate) fn day_text(date: Date, today: Date) -> String {
     match today.days_until(date) {
         0 => "today".to_owned(),
         -6..=6 => format!("{} {}", date.weekday().short(), date.day()),
-        _ => format!(
-            "{} {}",
-            crate::park::MONTHS[usize::from(date.month().clamp(1, 12)) - 1],
-            date.day()
-        ),
+        _ => format!("{} {}", MONTHS[usize::from(date.month().clamp(1, 12)) - 1], date.day()),
     }
 }
 

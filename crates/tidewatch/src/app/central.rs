@@ -9,18 +9,15 @@ use super::Tidewatch;
 use super::frame::FrameIntent;
 use super::repos::RepoCommand;
 use super::terminal::TerminalGrid;
-use crate::coming_up::{Row as Scheduled, coming_up, with_extra};
 use crate::commands::Command;
 use crate::pane::FirstPrompt;
-use crate::progress_glue::today;
 use crate::question_compact::Click;
 use crate::reader::Shown;
-use crate::repo::Workspace;
 use crate::tab_view::TabView;
 use crate::tabs::Action;
 use crate::{
-    agenda, agent_status_line, brand, delivery_view, layout, overview, overview_fake,
-    overview_inbox, overview_view, reader_glue, welcome_view,
+    agent_status_line, brand, delivery_view, layout, overview, overview_fake, overview_view,
+    reader_glue, welcome_view,
 };
 use tidewatch_core::question::{Given, Reply};
 
@@ -40,22 +37,6 @@ impl Tidewatch {
         self.add_pr_pills(&mut overview);
         self.add_looks(&mut overview);
         overview
-    }
-
-    pub(super) fn place_label(&self, repo: &std::path::Path) -> String {
-        self.workspaces.iter().find(|workspace| workspace.dir() == repo).map_or_else(
-            || repo.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            Workspace::chip_label,
-        )
-    }
-
-    fn add_next(&self, overview: &mut overview::Overview, rows: &[Scheduled]) {
-        for row in overview.places.iter_mut().flat_map(|place| place.rows.iter_mut()) {
-            let id = row.tab_id;
-            row.next = overview::next_of(
-                rows.iter().filter(|due| self.open_tab_of(&due.repo, &due.tab) == Some(id)),
-            );
-        }
     }
 
     pub(super) fn toggle_overview(&mut self) {
@@ -158,36 +139,14 @@ impl Tidewatch {
         frame: &mut FrameIntent,
     ) {
         let fake = overview_fake::requested().map(overview_fake::build);
-        let rows = if fake.is_some() {
-            Vec::new()
-        } else {
-            with_extra(coming_up(today(), self.progress.index()), self.progress.next_rows())
-        };
-        let mut data =
-            fake.as_ref().map_or_else(|| self.overview_data(now), |f| f.overview.clone());
-        if fake.is_none() {
-            self.add_next(&mut data, &rows);
-        }
+        let data = fake.as_ref().map_or_else(|| self.overview_data(now), |f| f.overview.clone());
         if overview::is_ticking(&data) {
             ctx.request_repaint_after(Duration::from_secs(1));
         } else {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
-        let days = if let Some(fake) = &fake {
-            fake.agenda.clone()
-        } else {
-            let mut days = agenda::days(&rows, today(), |repo| self.place_label(repo));
-            for item in days.iter_mut().flat_map(|day| day.items.iter_mut()) {
-                item.tab_id =
-                    rows.get(item.row).and_then(|due| self.open_tab_of(&due.repo, &due.tab));
-            }
-            days
-        };
-        self.todo_answers.keep_open(&overview_inbox::build(&data.board(None), &days));
         let sections = overview_view::Sections {
-            agenda: &days,
             now_secs: i64::try_from(tidewatch_core::clock::now_secs()).unwrap_or(0),
-            answers: Some((&self.todo_answers, today())),
         };
         let repo = self.workspace().dir().to_path_buf();
         let mut state = std::mem::take(&mut self.overview_state);
@@ -198,12 +157,6 @@ impl Tidewatch {
             self.today_folds.set(&repo, state.opened.clone());
         }
         self.overview_state = state;
-        if let Some(row) = out.agenda.and_then(|index| rows.get(index)) {
-            self.open_scheduled(row, ctx);
-        }
-        if let Some(click) = &out.todo {
-            self.answer_todo(click, &rows, ctx, now);
-        }
         let mut jump = out.jump;
         match out.answer {
             Some((tab, Click::Option(index))) => {

@@ -127,7 +127,6 @@ impl Tidewatch {
         self.restore.reload(prefs.restore_session, prefs.resume_agents);
         self.updates.reload(prefs.updates);
         self.new_tab_prefs = prefs.new_tab;
-        self.parking.set_after(prefs.tabs.park_after);
         self.close_enter = prefs.tabs.close_enter;
         self.chat_prefs = prefs.chat;
         self.keep_awake.set_enabled(prefs.keep_awake.enabled);
@@ -168,7 +167,6 @@ impl Tidewatch {
     }
 
     fn set_tabs_prefs(&mut self, prefs: TabsPrefs) {
-        self.parking.set_after(prefs.park_after);
         self.close_enter = prefs.close_enter;
         if let Some(paths) = self.paths.clone() {
             update_in_background(paths, move |p| p.tabs = prefs);
@@ -241,7 +239,7 @@ impl Tidewatch {
             },
             github: self.pr.default_prefs(),
             new_tab: self.new_tab_prefs.clone(),
-            tabs: TabsPrefs { park_after: self.parking.after(), close_enter: self.close_enter },
+            tabs: TabsPrefs { close_enter: self.close_enter },
             git: self.autofetch.prefs(),
             chat: self.chat_prefs,
             keep_awake: KeepAwakePrefs {

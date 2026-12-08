@@ -21,12 +21,10 @@ pub(crate) struct Candidate {
     pub(crate) name: String,
     pub(crate) kind: Kind,
     pub(crate) status: AgentStatus,
-    pub(crate) parked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Live {
-    Parked,
     Starting,
     Working,
     Idle,
@@ -37,9 +35,6 @@ pub(crate) enum Live {
 
 impl Live {
     fn of(candidate: &Candidate) -> Self {
-        if candidate.parked {
-            return Self::Parked;
-        }
         match Tone::of(&candidate.status) {
             Tone::Setup => Self::Starting,
             Tone::Working => Self::Working,
@@ -52,7 +47,6 @@ impl Live {
 
     pub(crate) fn word(self) -> &'static str {
         match self {
-            Self::Parked => "parked",
             Self::Starting => "starting",
             Self::Working => "working",
             Self::Idle => "idle",
@@ -72,7 +66,7 @@ pub(crate) struct Row {
 }
 
 /// The sheet while it is open: the draft, and the tabs whose tick the owner flipped from its
-/// default (every listed tab ticked, a parked one not).
+/// default (every listed tab ticked).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sheet {
     pub(crate) draft: String,
@@ -89,15 +83,11 @@ impl Sheet {
         candidates
             .iter()
             .filter(|candidate| candidate.kind == Kind::Agent)
-            .map(|candidate| {
-                let live = Live::of(candidate);
-                let by_default = live != Live::Parked;
-                Row {
-                    id: candidate.id,
-                    name: candidate.name.clone(),
-                    live,
-                    ticked: by_default != self.flipped.contains(&candidate.id),
-                }
+            .map(|candidate| Row {
+                id: candidate.id,
+                name: candidate.name.clone(),
+                live: Live::of(candidate),
+                ticked: !self.flipped.contains(&candidate.id),
             })
             .collect()
     }
@@ -135,50 +125,43 @@ pub(crate) fn sent_toast(went: usize, asked: usize) -> String {
 mod tests {
     use super::*;
 
-    fn tab(id: u64, kind: Kind, status: AgentStatus, parked: bool) -> Candidate {
-        Candidate { id, name: format!("tab-{id}"), kind, status, parked }
+    fn tab(id: u64, kind: Kind, status: AgentStatus) -> Candidate {
+        Candidate { id, name: format!("tab-{id}"), kind, status }
     }
 
     fn mixed() -> Vec<Candidate> {
         vec![
-            tab(1, Kind::Agent, AgentStatus::Working, false),
-            tab(2, Kind::Agent, AgentStatus::Done, true),
-            tab(3, Kind::Other, AgentStatus::Shell, false),
-            tab(
-                5,
-                Kind::Agent,
-                AgentStatus::NeedsYou(tidewatch_core::status::Reason::Input),
-                false,
-            ),
+            tab(1, Kind::Agent, AgentStatus::Working),
+            tab(2, Kind::Agent, AgentStatus::Done),
+            tab(3, Kind::Other, AgentStatus::Shell),
+            tab(5, Kind::Agent, AgentStatus::NeedsYou(tidewatch_core::status::Reason::Input)),
         ]
     }
 
     #[test]
-    fn only_agent_tabs_are_listed_and_only_a_parked_one_starts_unticked() {
+    fn only_agent_tabs_are_listed_and_every_one_starts_ticked() {
         let rows = Sheet::open(String::new()).rows(&mixed());
         let seen: Vec<_> = rows.iter().map(|row| (row.id, row.live, row.ticked)).collect();
         assert_eq!(
             seen,
-            [(1, Live::Working, true), (2, Live::Parked, false), (5, Live::NeedsYou, true)]
+            [(1, Live::Working, true), (2, Live::Idle, true), (5, Live::NeedsYou, true)]
         );
     }
 
     #[test]
     fn each_state_has_its_word() {
         let cases = [
-            (AgentStatus::Working, false, "working"),
-            (AgentStatus::Done, false, "idle"),
-            (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Quiet), false, "idle"),
-            (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Permission), false, "needs you"),
-            (AgentStatus::SettingUp, false, "starting"),
-            (AgentStatus::Failed("x".into()), false, "failed"),
-            (AgentStatus::Stopped, false, "stopped"),
-            (AgentStatus::Working, true, "parked"),
+            (AgentStatus::Working, "working"),
+            (AgentStatus::Done, "idle"),
+            (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Quiet), "idle"),
+            (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Permission), "needs you"),
+            (AgentStatus::SettingUp, "starting"),
+            (AgentStatus::Failed("x".into()), "failed"),
+            (AgentStatus::Stopped, "stopped"),
         ];
-        for (status, parked, word) in cases {
-            let rows =
-                Sheet::open(String::new()).rows(&[tab(1, Kind::Agent, status.clone(), parked)]);
-            assert_eq!(rows[0].live.word(), word, "{status:?} parked {parked}");
+        for (status, word) in cases {
+            let rows = Sheet::open(String::new()).rows(&[tab(1, Kind::Agent, status.clone())]);
+            assert_eq!(rows[0].live.word(), word, "{status:?}");
         }
     }
 
@@ -188,10 +171,10 @@ mod tests {
         sheet.toggle(1);
         sheet.toggle(2);
         let ticks: Vec<_> = sheet.rows(&mixed()).iter().map(|row| row.ticked).collect();
-        assert_eq!(ticks, [false, true, true]);
+        assert_eq!(ticks, [false, false, true]);
         sheet.toggle(1);
         let ticks: Vec<_> = sheet.rows(&mixed()).iter().map(|row| row.ticked).collect();
-        assert_eq!(ticks, [true, true, true]);
+        assert_eq!(ticks, [true, false, true]);
     }
 
     #[test]
@@ -209,10 +192,11 @@ mod tests {
     #[test]
     fn the_button_and_the_toast_count_the_ticked_agents() {
         let rows = Sheet::open(String::new()).rows(&mixed());
-        assert_eq!(send_label(&rows), "Send to 2 agents");
-        assert_eq!(ticked(&rows), [1, 5]);
+        assert_eq!(send_label(&rows), "Send to 3 agents");
+        assert_eq!(ticked(&rows), [1, 2, 5]);
         assert_eq!(send_label(&rows[..1]), "Send to 1 agent");
-        assert_eq!(send_label(&rows[1..2]), "Send to 0 agents");
+        let off = Row { ticked: false, ..rows[1].clone() };
+        assert_eq!(send_label(&[off]), "Send to 0 agents");
         assert_eq!(sent_toast(3, 3), "Sent to 3 agents");
         assert_eq!(sent_toast(1, 1), "Sent to 1 agent");
         assert_eq!(sent_toast(2, 3), "Sent to 2 of 3 agents");

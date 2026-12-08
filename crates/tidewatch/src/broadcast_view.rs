@@ -12,7 +12,7 @@ use stdusk_egui::ui::icons;
 
 use crate::agent_avatar::{self, Face};
 use crate::brand;
-use crate::broadcast::{Live, Row, Sheet, send_label};
+use crate::broadcast::{Row, Sheet, send_label};
 use crate::code_block::paint_check;
 use crate::commands::Platform;
 use crate::composer::{self, Draft, Mode, Spec};
@@ -214,7 +214,7 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Row, face: Option<&Face>, response: &egu
             brand::soft(),
         );
     }
-    let ink = if row.live == Live::Parked { brand::muted() } else { brand::text() };
+    let ink = brand::text();
     let word = painter.layout_no_wrap(row.live.word().to_owned(), body(TEXT_TAG), brand::muted());
     let word_w = word.size().x;
     let right = rect.right() - ROW_PAD;
@@ -268,8 +268,8 @@ mod tests {
     use egui::{Event, PointerButton, RawInput};
     use tidewatch_core::status::AgentStatus;
 
-    fn candidate(id: u64, status: AgentStatus, parked: bool) -> Candidate {
-        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status, parked }
+    fn candidate(id: u64, status: AgentStatus) -> Candidate {
+        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status }
     }
 
     struct Harness {
@@ -295,9 +295,9 @@ mod tests {
                 ctx: crate::fonts::test_context(),
                 sheet: Sheet::open(draft.to_owned()),
                 candidates: vec![
-                    candidate(1, AgentStatus::Working, false),
-                    candidate(2, AgentStatus::Done, true),
-                    candidate(3, AgentStatus::Done, false),
+                    candidate(1, AgentStatus::Working),
+                    candidate(2, AgentStatus::Done),
+                    candidate(3, AgentStatus::Done),
                 ],
                 texts: Vec::new(),
             };
@@ -362,11 +362,10 @@ mod tests {
             "tab-1",
             "working",
             "tab-2",
-            "parked",
             "tab-3",
             "idle",
-            "2 of 3 agents",
-            "Send to 2 agents",
+            "3 of 3 agents",
+            "Send to 3 agents",
         ] {
             harness.text(wanted);
         }
@@ -375,12 +374,12 @@ mod tests {
     #[test]
     fn a_click_on_a_row_flips_its_tick_and_the_button_follows() {
         let mut harness = Harness::new("rebase");
-        let parked = harness.text("tab-2").center();
-        harness.click(parked);
+        let second = harness.text("tab-2").center();
+        harness.click(second);
         let ticked: Vec<bool> = harness.rows().iter().map(|row| row.ticked).collect();
-        assert_eq!(ticked, [true, true, true]);
+        assert_eq!(ticked, [true, false, true]);
         harness.frame(Vec::new());
-        harness.text("Send to 3 agents");
+        harness.text("Send to 2 agents");
     }
 
     #[test]
@@ -413,7 +412,7 @@ mod tests {
         let mut harness = Harness::new("");
         assert_eq!(harness.frame(vec![chord(Key::Enter, Modifiers::NONE)]), None);
         harness.typed("go");
-        for id in [1, 3] {
+        for id in [1, 2, 3] {
             harness.sheet.toggle(id);
         }
         assert_eq!(harness.frame(vec![chord(Key::Enter, Modifiers::NONE)]), None);

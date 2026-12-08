@@ -93,7 +93,6 @@ impl Tidewatch {
         self.drive_report_reminder(ctx, now);
         self.drive_away(ctx, now);
         self.drive_progress(ctx);
-        self.drive_parking(ctx);
         self.drive_group_merge(ctx);
         self.drive_avatar_choice(ctx);
         self.drive_jobs(ctx);
@@ -108,9 +107,6 @@ impl Tidewatch {
         self.drive_amphetamine(ctx, now);
         self.drive_checklist(ctx, now);
         self.drive_settings_sync(ctx, now);
-        self.drive_due(ctx);
-        self.drive_due_start(ctx, now);
-        self.drive_dev_scheduled(ctx);
         self.drive_dev_draft(ctx, now);
         self.drive_dev_see();
         self.drive_dev_form_start(ctx);
@@ -145,7 +141,6 @@ impl Tidewatch {
                 | Command::SelectTab(_)
                 | Command::MoveTabLeft
                 | Command::MoveTabRight
-                | Command::ParkTab
                 | Command::NextRepo
                 | Command::PrevRepo => actions.extend(command.action()),
                 _ => self.run_command(command, ctx),
@@ -236,7 +231,6 @@ impl Tidewatch {
             | Command::SelectTab(_)
             | Command::MoveTabLeft
             | Command::MoveTabRight
-            | Command::ParkTab
             | Command::NextRepo
             | Command::PrevRepo => {
                 if let Some(action) = command.action() {
@@ -303,7 +297,7 @@ impl Tidewatch {
             self.restore.settled(),
             super::workspaces::window_views(
                 &self.workspaces,
-                (self.focus, &self.today_folds, &self.todo_answers),
+                (self.focus, &self.today_folds),
                 &self.tabs,
                 &self.main_splits,
             ),

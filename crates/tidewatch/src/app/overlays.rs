@@ -62,17 +62,6 @@ impl Tidewatch {
         ctx.request_repaint();
     }
 
-    pub(super) fn show_toast_about(
-        &mut self,
-        tab: u64,
-        text: impl Into<String>,
-        ctx: &egui::Context,
-    ) {
-        let now = ctx.input(|i| i.time);
-        self.toast = Some(Toast::about(self.tab_face(tab), text, now));
-        ctx.request_repaint();
-    }
-
     pub(super) fn show_toast_pill(&mut self, ui: &egui::Ui) {
         let Some(toast) = &self.toast else { return };
         let now = ui.ctx().input(|i| i.time);

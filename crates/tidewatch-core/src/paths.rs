@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 const HASH_HEX_LEN: usize = 6;
 const NOTES_FILE: &str = "notes.json";
 const PR_CARDS_FILE: &str = "pr_cards.json";
-const DUE_ASKED_FILE: &str = "due-asked.json";
 const PROGRESS_FILE: &str = "progress.json";
 const HOUSE_STYLE_FILE: &str = "house-style.md";
 const JOBS_FILE: &str = "jobs.json";
@@ -313,12 +312,6 @@ impl TidewatchPaths {
         self.state_dir().join("panel-ontime.json")
     }
 
-    /// The scheduled items of every tab's ledger, for the Coming up list across tabs.
-    #[must_use]
-    pub fn schedule_file(&self) -> PathBuf {
-        self.state_dir().join("schedule.toml")
-    }
-
     /// The tabs open at the last quit, restored at the next launch.
     #[must_use]
     pub fn session_file(&self) -> PathBuf {
@@ -381,12 +374,6 @@ impl TidewatchPaths {
     #[must_use]
     pub fn pr_cards_file(&self, repo: &Path, tab: &str) -> PathBuf {
         self.tab_state_dir(repo, tab).join(PR_CARDS_FILE)
-    }
-
-    /// The due items a tab that runs on its own was already asked to start today.
-    #[must_use]
-    pub fn due_asked_file(&self, repo: &Path, tab: &str) -> PathBuf {
-        self.tab_state_dir(repo, tab).join(DUE_ASKED_FILE)
     }
 
     /// A tab's progress ledger, as the agent last sent it.
@@ -595,10 +582,9 @@ mod tests {
     }
 
     #[test]
-    fn the_checklist_template_is_a_setting_and_the_schedule_index_is_state() {
+    fn the_checklist_template_is_a_setting() {
         let paths = paths();
         assert_eq!(paths.checklist_file(), paths.config_dir().join("checklist.md"));
-        assert_eq!(paths.schedule_file(), paths.state_dir().join("schedule.toml"));
     }
 
     #[test]

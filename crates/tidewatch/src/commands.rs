@@ -63,7 +63,6 @@ pub(crate) enum Command {
     SelectTab(usize),
     MoveTabLeft,
     MoveTabRight,
-    ParkTab,
     SplitRight,
     SplitDown,
     FocusPane(Dir),
@@ -99,7 +98,6 @@ impl Command {
             Self::SelectTab(index) => Some(Action::SelectNth(index)),
             Self::MoveTabLeft => Some(Action::MoveActive(Step::Left)),
             Self::MoveTabRight => Some(Action::MoveActive(Step::Right)),
-            Self::ParkTab => Some(Action::ParkActive),
             Self::NextRepo => Some(Action::NextGroup),
             Self::PrevRepo => Some(Action::PrevGroup),
             Self::SplitRight
@@ -356,7 +354,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 43] = [
+pub(crate) const TABLE: [Entry; 42] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -387,13 +385,6 @@ pub(crate) const TABLE: [Entry; 43] = [
         Group::Tabs,
         Command::MoveTabRight,
         (cmd(Key::ArrowRight).shift(), ctrl(Key::PageDown).shift()),
-    ),
-    entry(
-        "park-tab",
-        "Park tab",
-        Group::Tabs,
-        Command::ParkTab,
-        (cmd(Key::K).shift(), ctrl(Key::K).shift()),
     ),
     entry(
         "split-right",
@@ -719,9 +710,7 @@ impl Gate {
             | Command::ZoomIn
             | Command::ZoomOut
             | Command::ZoomReset => self.dialog != Dialog::TabChoice,
-            Command::Reader | Command::CloseTab | Command::FileView | Command::ParkTab => {
-                !modal && !self.overview
-            }
+            Command::Reader | Command::CloseTab | Command::FileView => !modal && !self.overview,
             Command::BackToTerminal
             | Command::PrevFile
             | Command::NextFile

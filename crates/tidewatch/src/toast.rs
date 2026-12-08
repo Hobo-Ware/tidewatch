@@ -23,11 +23,6 @@ impl Toast {
         Self { text: text.into(), lines: Vec::new(), face: None, expires: now + LIFETIME_S }
     }
 
-    /// A message that names an agent tab, with that tab's face beside the text.
-    pub(crate) fn about(face: Option<Face>, text: impl Into<String>, now: f64) -> Self {
-        Self { face, ..Self::new(text, now) }
-    }
-
     /// A toast of lines that each open with an omen tag.
     pub(crate) fn voice(lines: Vec<(Omen, String)>, now: f64) -> Self {
         let text = lines.iter().map(|(_, line)| line.as_str()).collect::<Vec<_>>().join(" ");
@@ -69,14 +64,6 @@ impl Toast {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_message_about_a_tab_carries_its_face_and_a_plain_one_has_none() {
-        let face = Face::of("Zed", "claude", None);
-        assert_eq!(Toast::about(Some(face.clone()), "stuck", 0.0).face(), Some(&face));
-        assert_eq!(Toast::about(None, "stuck", 0.0).face(), None);
-        assert_eq!(Toast::new("stuck", 0.0).face(), None);
-    }
 
     #[test]
     fn lives_for_its_lifetime_then_expires() {

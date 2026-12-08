@@ -52,9 +52,6 @@ impl Tidewatch {
         for (repo, open) in &report.today {
             self.today_folds.restore(repo, open);
         }
-        for (repo, saved) in &report.snoozed {
-            self.todo_answers.restore(repo, saved, crate::progress_glue::today());
-        }
         for MainSplit { tab, shape, dir } in report.splits {
             self.restore_main_splits(tab, &shape, &dir, ctx);
         }

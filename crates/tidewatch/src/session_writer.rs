@@ -134,10 +134,8 @@ mod tests {
             active,
             focus_mode: false,
             tabs: vec![SavedTab::Main],
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         }
     }
 

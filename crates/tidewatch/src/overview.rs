@@ -11,7 +11,6 @@ use tidewatch_core::panel_view::{Tone, Why};
 use tidewatch_core::progress_report::StageKind;
 use tidewatch_core::status::{AgentStatus, Reason};
 
-use crate::coming_up::{Group, Row as Scheduled, Source};
 use crate::pane::{AgentTab, Pane};
 use crate::progress_model::{CardTag, Look, Tone as ProgressTone};
 use crate::progress_ring::tone_color;
@@ -50,14 +49,6 @@ impl AgentKind {
     }
 }
 
-/// The next scheduled item of an agent's tab.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Next {
-    pub(crate) date: Option<Date>,
-    pub(crate) days: Option<i64>,
-    pub(crate) what: String,
-}
-
 /// How old what a card shows is, and whether the facts contradict its report.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Stamp {
@@ -93,7 +84,6 @@ pub(crate) struct Row {
     pub(crate) kind: AgentKind,
     /// Seconds since the status last changed.
     pub(crate) idle_secs: f64,
-    pub(crate) next: Option<Next>,
     pub(crate) stamp: Stamp,
     /// The goal of the agent's report: what the session is for.
     pub(crate) summary: Option<String>,
@@ -221,7 +211,6 @@ pub(crate) fn collect<T>(
                 avatar: None,
                 kind: AgentKind::of(agent),
                 idle_secs: agent.run.since_change(now),
-                next: None,
                 stamp: Stamp::default(),
                 summary: agent.run.goal().and_then(crate::tab_title::task_line),
             })
@@ -453,22 +442,13 @@ fn day_text(date: Date) -> String {
     format!("{} {}", date.weekday().short(), date.day())
 }
 
-/// The second line of an idle card: how long it has been idle and what it does next. Waiting is
-/// the word of the Waiting section, so an idle card never says it.
+/// The second line of an idle card: how long it has been idle. Waiting is the word of the Waiting
+/// section, so an idle card never says it.
 pub(crate) fn idle_line(row: &Row) -> String {
-    let lead = match &row.status {
-        AgentStatus::Failed(why) => return format!("Failed \u{b7} {}", first_line(why)),
+    match &row.status {
+        AgentStatus::Failed(why) => format!("Failed \u{b7} {}", first_line(why)),
         AgentStatus::Stopped => "Stopped".to_owned(),
         _ => format!("Idle {}", idle_text(row.idle_secs)),
-    };
-    let Some(next) = &row.next else { return format!("{lead} \u{b7} nothing scheduled") };
-    match (next.days, next.date) {
-        (Some(days), Some(date)) if days >= 2 => {
-            format!("{lead} \u{b7} Next: {}, {}", day_text(date), next.what)
-        }
-        (Some(1), _) => format!("{lead} \u{b7} Next: tomorrow, {}", next.what),
-        (Some(_), _) => format!("{lead} \u{b7} Next: today, {}", next.what),
-        (None, _) => format!("{lead} \u{b7} Next: {}", next.what),
     }
 }
 
@@ -481,14 +461,6 @@ pub(crate) fn waiting_line(row: &Row, note: &str) -> String {
         Some(date) => format!("Waiting until {}", day_text(date)),
         None => format!("Waiting on {}", waiting.label),
     }
-}
-
-/// The next item of one tab: the first open one that is not parked and is not the owner's to decide.
-pub(crate) fn next_of<'a>(mut rows: impl Iterator<Item = &'a Scheduled>) -> Option<Next> {
-    rows.find(|row| {
-        row.source == Source::Scheduled && !matches!(row.group, Group::Parked | Group::You)
-    })
-    .map(|row| Next { date: row.when.date(), days: row.days, what: row.what.clone() })
 }
 
 /// The reason of a prompt a card waits on, when the terminal says it asks the owner something.
@@ -556,7 +528,6 @@ pub(crate) fn test_row(id: u64, title: &str, place: &str, status: AgentStatus) -
         kind: AgentKind::Cli("claude".into()),
         idle_secs: 0.0,
         stamp: Stamp::default(),
-        next: None,
         summary: None,
     }
 }
@@ -590,7 +561,6 @@ mod tests {
             kind: AgentKind::Cli("claude".into()),
             idle_secs: 0.0,
             stamp: Stamp::default(),
-            next: None,
             summary: None,
         }
     }
@@ -1071,42 +1041,28 @@ mod tests {
     }
 
     #[test]
-    fn an_idle_line_says_how_long_and_what_comes_next() {
-        let date = |d| Date::new(2026, 10, d).unwrap();
-        let next = |days: Option<i64>, day: Option<u8>, what: &str| {
-            Some(Next { date: day.map(date), days, what: what.into() })
-        };
+    fn an_idle_line_says_how_long() {
         let mut idle = row(1, "a", AgentStatus::NeedsYou(Reason::Quiet));
         idle.idle_secs = 3.0 * 3600.0 + 120.0;
-        assert_eq!(idle_line(&idle), "Idle 3h \u{b7} nothing scheduled");
-        idle.next = next(Some(0), Some(26), "rerun the check");
-        assert_eq!(idle_line(&idle), "Idle 3h \u{b7} Next: today, rerun the check");
-        idle.next = next(Some(1), Some(27), "rerun the check");
-        assert_eq!(idle_line(&idle), "Idle 3h \u{b7} Next: tomorrow, rerun the check");
-        idle.next = next(Some(5), Some(31), "read back");
-        assert_eq!(idle_line(&idle), "Idle 3h \u{b7} Next: Sat 31, read back");
-        idle.next = next(None, None, "after the deploy");
-        assert_eq!(idle_line(&idle), "Idle 3h \u{b7} Next: after the deploy");
+        assert_eq!(idle_line(&idle), "Idle 3h");
         idle.status = AgentStatus::Done;
         idle.idle_secs = 12.0 * 60.0;
-        idle.next = None;
-        assert_eq!(idle_line(&idle), "Idle 12m \u{b7} nothing scheduled");
+        assert_eq!(idle_line(&idle), "Idle 12m");
         idle.status = AgentStatus::Failed("exited with code 2\nmore".into());
         assert_eq!(idle_line(&idle), "Failed \u{b7} exited with code 2");
         idle.status = AgentStatus::Stopped;
-        assert_eq!(idle_line(&idle), "Stopped \u{b7} nothing scheduled");
+        assert_eq!(idle_line(&idle), "Stopped");
     }
 
     const WAITS_ON_NOTHING: &str = "# Goal\nRoll out the strict rule\n\n## Status\nphase: 4\nstate: waiting\nnote: 8h after deploy, 0 refusals seen\n\n## Checklist\n### 1. Plan\n- [x] Write it\n### 4. Done\n- [x] Deploy\n\n## Needs you\n- nothing\n\n## Scheduled\n- [ ] 2026-11-01 -- Count the refusals -- confirm the rule held\n";
 
-    fn from_markdown(title: &str, status: AgentStatus, markdown: &str, next: Option<Next>) -> Row {
+    fn from_markdown(title: &str, status: AgentStatus, markdown: &str) -> Row {
         use tidewatch_core::panel_rules::{Live, standing};
         let ledger = tidewatch_core::progress::Ledger::parse(markdown);
         let reported = standing(&ledger, None, Live::default(), (false, false));
         let mut row = row(1, title, status);
         row.tone = Tone::shown(&row.status, Some(reported));
         row.look = Some(crate::progress_model::look_as(&ledger, false, reported));
-        row.next = next;
         row
     }
 
@@ -1128,8 +1084,6 @@ mod tests {
 
     #[test]
     fn a_card_sits_where_its_state_says_and_its_line_agrees_with_the_section() {
-        let sun = Date::new(2026, 11, 1).unwrap();
-        let dated = || Some(Next { date: Some(sun), days: Some(5), what: "count".into() });
         let quiet = || AgentStatus::NeedsYou(Reason::Quiet);
         let asks = WAITS_ON_NOTHING.replace("- nothing", "- Keep the rule on?");
         let no_note = WAITS_ON_NOTHING.replace("note: 8h after deploy, 0 refusals seen\n", "");
@@ -1143,82 +1097,61 @@ mod tests {
                 "waiting, names nothing, dated item",
                 quiet(),
                 WAITS_ON_NOTHING,
-                dated(),
                 ("waiting", "Waiting until Sun 1"),
             ),
             (
                 "waiting, names nothing, no item",
                 quiet(),
                 &undated,
-                None,
                 ("waiting", "Done \u{b7} 8h after deploy, 0 refusals seen"),
             ),
             (
                 "waiting on an event item",
                 quiet(),
                 &event,
-                None,
                 ("waiting", "Waiting on the partner replies"),
             ),
             (
                 "waiting while the agent works",
                 AgentStatus::Working,
                 WAITS_ON_NOTHING,
-                dated(),
                 ("waiting", "Waiting until Sun 1"),
             ),
             (
                 "waiting with a question",
                 quiet(),
                 &asks,
-                dated(),
                 ("needs", "Done \u{b7} 8h after deploy, 0 refusals seen"),
             ),
-            (
-                "done with a dated item",
-                quiet(),
-                &done,
-                dated(),
-                ("idle", "Idle 1m \u{b7} Next: Sun 1, count"),
-            ),
+            ("done with a dated item", quiet(), &done, ("idle", "Idle 1m")),
             (
                 "stopped agent, report waits",
                 AgentStatus::Stopped,
                 WAITS_ON_NOTHING,
-                dated(),
-                ("idle", "Stopped \u{b7} Next: Sun 1, count"),
+                ("idle", "Stopped"),
             ),
             (
                 "needs_you without a question says its note",
                 quiet(),
                 &needs,
-                None,
                 ("needs", "Done \u{b7} 8h after deploy, 0 refusals seen"),
             ),
-            (
-                "needs_you without a note still asks",
-                quiet(),
-                &needs_no_note,
-                None,
-                ("needs", "Done"),
-            ),
+            ("needs_you without a note still asks", quiet(), &needs_no_note, ("needs", "Done")),
             (
                 "a permission prompt beats a done report",
                 AgentStatus::NeedsYou(Reason::Permission),
                 &done,
-                None,
                 ("needs", "Wants permission"),
             ),
             (
                 "a bell beats a waiting report",
                 AgentStatus::NeedsYou(Reason::Attention),
                 WAITS_ON_NOTHING,
-                None,
                 ("needs", "Rang the bell"),
             ),
         ];
-        for (name, status, markdown, next, (lane, line)) in cases {
-            let got = lane_of(from_markdown("card", status, markdown, next));
+        for (name, status, markdown, (lane, line)) in cases {
+            let got = lane_of(from_markdown("card", status, markdown));
             assert_eq!((got.0, got.1.as_str()), (lane, line), "{name}");
         }
     }
@@ -1238,7 +1171,7 @@ mod tests {
             ),
         ];
         for (status, markdown, want) in cases {
-            let row = from_markdown("card", status, markdown, None);
+            let row = from_markdown("card", status, markdown);
             assert_eq!(needs_line(&row, &card_view(&row).line), want);
         }
     }
@@ -1255,29 +1188,6 @@ mod tests {
         for (secs, want) in cases {
             assert_eq!(idle_text(secs), want, "{secs}");
         }
-    }
-
-    #[test]
-    fn the_next_item_skips_parked_and_owner_items() {
-        use crate::coming_up::coming_up;
-        use tidewatch_core::progress::Ledger;
-        use tidewatch_core::schedule::{Entry, Index, Owner, Presence};
-        let mut index = Index::default();
-        let owner = Owner {
-            repo: "/work/web".into(),
-            tab: "otter".into(),
-            session_id: None,
-            profile_id: None,
-        };
-        let ledger = Ledger::parse(
-            "# Goal\nG\n\n## Scheduled\n- [ ] you -- decide\n- [ ] parked: later -- parked one\n- [ ] 2026-10-30 -- dated\n",
-        );
-        index.set(Entry::of(owner, &ledger, Presence::Open));
-        let today = Date::new(2026, 10, 26).unwrap();
-        let rows = coming_up(today, &index);
-        let next = next_of(rows.iter()).unwrap();
-        assert_eq!((next.what.as_str(), next.days), ("dated", Some(4)));
-        assert_eq!(next_of(rows.iter().filter(|r| r.what != "dated")), None);
     }
 
     #[test]

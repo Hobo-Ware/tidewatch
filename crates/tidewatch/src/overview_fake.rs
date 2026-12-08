@@ -1,24 +1,21 @@
 //! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Today screen: twelve agents of three
 //! made-up repos (n of them working, 5 by default; the first, fourth and sixth with a job line, a
-//! waiting one with its next check), a Coming up rail.
+//! waiting one with its next check).
 //! `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one
 //! ask for the owner, two open questions and steps ticked today. `TIDEWATCH_FAKE_OVERVIEW_REPO=<name>`
 //! starts with that repo chip picked.
 
-use tidewatch_core::civil_date::Date;
 use tidewatch_core::progress::{Entry, Ledger, State as Reported};
 use tidewatch_core::progress_report::ProgressReport;
 use tidewatch_core::status::{AgentStatus, Reason};
 
-use crate::agenda::{Day, Item, Mark};
-use crate::overview::{self, AgentKind, Next, Overview, PlaceInput, Row, Stamp};
+use crate::overview::{self, AgentKind, Overview, PlaceInput, Row, Stamp};
 use crate::overview_view::State;
 use crate::progress_model::{look, look_as};
 use tidewatch_core::panel_view::Tone;
 
 pub(crate) struct Fake {
     pub(crate) overview: Overview,
-    pub(crate) agenda: Vec<Day>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,7 +143,7 @@ fn row(id: u64, spec: &Spec) -> Row {
         profile: spec.title.to_owned(),
         agent_id: match &spec.kind {
             AgentKind::Cli(id) => id.clone(),
-            _ => "claude".to_owned(),
+            AgentKind::Yolo => "claude".to_owned(),
         },
         branch: String::new(),
         status: spec.status.clone(),
@@ -163,7 +160,6 @@ fn row(id: u64, spec: &Spec) -> Row {
             .flatten(),
         kind: spec.kind.clone(),
         idle_secs: spec.mins * 60.0,
-        next: None,
         stamp: Stamp::default(),
         summary: None,
     }
@@ -309,11 +305,6 @@ fn build_busy(working: usize) -> Fake {
     ];
     let mut idle_rows: Vec<Row> =
         idle.drain(..).enumerate().map(|(n, s)| row(200 + n as u64, &s)).collect();
-    let date = |day| Date::new(2026, 10, day);
-    idle_rows[0].next =
-        Some(Next { date: date(26), days: Some(0), what: "rerun no-secret check".into() });
-    idle_rows[1].next =
-        Some(Next { date: date(31), days: Some(5), what: "read back the 33 people".into() });
     let mut needs_rows: Vec<Row> =
         needs.iter().enumerate().map(|(n, s)| row(10 + n as u64, s)).collect();
     needs_rows[0].look = Some(ask_look(
@@ -387,125 +378,7 @@ fn build_busy(working: usize) -> Fake {
             rows,
         })
         .collect();
-    Fake { overview: overview::build(places), agenda: agenda() }
-}
-
-fn item(row: usize, what: &str, place: &str, tab: &str, note: Option<&str>, mark: Mark) -> Item {
-    Item {
-        row,
-        what: what.to_owned(),
-        place: place.to_owned(),
-        tab: tab.to_owned(),
-        tab_id: None,
-        note: note.map(str::to_owned),
-        mark,
-        about: false,
-        tip: what.to_owned(),
-    }
-}
-
-fn agenda() -> Vec<Day> {
-    vec![
-        Day {
-            label: "TODAY \u{b7} MON 26".to_owned(),
-            today: true,
-            month: None,
-            starts_month: false,
-            items: vec![
-                item(
-                    0,
-                    "Rerun the no-secret check, mark #1999 ready",
-                    "acme-api",
-                    "pkce-auth-security",
-                    None,
-                    Mark::Plain,
-                ),
-                item(
-                    1,
-                    "Watch the auth worker deploy",
-                    "acme-api",
-                    "pkce-auth-security",
-                    None,
-                    Mark::Plain,
-                ),
-            ],
-        },
-        Day {
-            label: "TUE 27".to_owned(),
-            today: false,
-            month: Some("October".to_owned()),
-            starts_month: true,
-            items: vec![item(
-                2,
-                "Compare the new ranking with last week",
-                "acme-web",
-                "search-rank-tune",
-                None,
-                Mark::Plain,
-            )],
-        },
-        Day {
-            label: "SAT 31".to_owned(),
-            today: false,
-            month: Some("October".to_owned()),
-            starts_month: false,
-            items: vec![
-                item(
-                    3,
-                    "Ship the token refresh to the workers",
-                    "acme-workers",
-                    "figure-out-precisely-triggered",
-                    None,
-                    Mark::Plain,
-                ),
-                Item {
-                    about: true,
-                    ..item(
-                        6,
-                        "Read back the 33 people",
-                        "acme-workers",
-                        "figure-out-precisely-triggered",
-                        None,
-                        Mark::Plain,
-                    )
-                },
-            ],
-        },
-        Day {
-            label: "TUE 10".to_owned(),
-            today: false,
-            month: Some("November".to_owned()),
-            starts_month: true,
-            items: vec![Item {
-                about: true,
-                ..item(
-                    7,
-                    "Check the retry budget again",
-                    "acme-api",
-                    "pkce-auth-security",
-                    None,
-                    Mark::Plain,
-                )
-            }],
-        },
-        Day {
-            label: "NO DATE".to_owned(),
-            today: false,
-            month: None,
-            starts_month: false,
-            items: vec![
-                item(4, "Install the bot on the new repo", "acme-web", "heron", None, Mark::Decide),
-                item(
-                    5,
-                    "Move the backfill to nightly",
-                    "acme-workers",
-                    "backfill-orders",
-                    Some("parked"),
-                    Mark::Parked,
-                ),
-            ],
-        },
-    ]
+    Fake { overview: overview::build(places) }
 }
 
 const SHARED_ASK: &str = "Plug the laptop in: on battery";
@@ -614,63 +487,5 @@ fn build_triage() -> Fake {
             rows,
         })
         .collect();
-    let day = |label: &str, today, month: Option<&str>, starts_month, items| Day {
-        label: label.to_owned(),
-        today,
-        month: month.map(str::to_owned),
-        starts_month,
-        items,
-    };
-    let agenda = vec![
-        day(
-            "TODAY \u{b7} WED 18",
-            true,
-            None,
-            false,
-            vec![item(
-                0,
-                "Rerun the login redirect checks",
-                "acme-api",
-                "fix-login-redirect",
-                None,
-                Mark::Plain,
-            )],
-        ),
-        day(
-            "THU 19",
-            false,
-            Some("November"),
-            true,
-            vec![item(1, "Check the album art cache", "garden", "album-covers", None, Mark::Plain)],
-        ),
-        day(
-            "NO DATE",
-            false,
-            None,
-            false,
-            vec![
-                Item {
-                    tab_id: Some(2),
-                    ..item(2, SHARED_ASK, "garden", "album-covers", None, Mark::Decide)
-                },
-                item(
-                    3,
-                    "Watch the backfill deploy",
-                    "garden",
-                    "import-backfill",
-                    Some("on: deploy"),
-                    Mark::Plain,
-                ),
-                item(
-                    4,
-                    "Revisit the cache plan",
-                    "acme-api",
-                    "fix-login-redirect",
-                    Some("parked"),
-                    Mark::Parked,
-                ),
-            ],
-        ),
-    ];
-    Fake { overview: overview::build(places), agenda }
+    Fake { overview: overview::build(places) }
 }

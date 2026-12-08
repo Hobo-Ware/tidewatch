@@ -83,10 +83,8 @@ fn window(dir: &Path, tabs: Vec<SavedTab>) -> SavedWindow {
         active: 1,
         focus_mode: true,
         tabs,
-        parked: Vec::new(),
         main_splits: None,
         today_open: Vec::new(),
-        todo_snoozed: Vec::new(),
     }
 }
 
@@ -171,7 +169,7 @@ fn the_resume_setting_and_a_crashed_last_run_decide_how_a_saved_agent_comes_back
         let got = match &plan.tabs[1].action {
             TabAction::ResumeAgent { how, .. } => Ok(*how),
             TabAction::ShellInstead(reason) => Err(reason.clone()),
-            other => panic!("{other:?}"),
+            other @ TabAction::Shell => panic!("{other:?}"),
         };
         assert_eq!(got, want, "{mode:?} {crash_loop}");
     }

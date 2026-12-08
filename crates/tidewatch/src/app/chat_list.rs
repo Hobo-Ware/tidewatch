@@ -1,7 +1,6 @@
 //! The chat list, the window's left column: Today, then a folding section per repo with its
 //! pinned main row and its tabs as chat rows (a head's `···` menu acts on its repo), the Open
-//! repo... row after the last section, the Parked row pinned above it, and the New agent
-//! button.
+//! repo... row after the last section, and the New agent button.
 
 use std::sync::Arc;
 
@@ -10,7 +9,7 @@ use egui::{
 };
 use stdusk_core::progress::Progress;
 use stdusk_core::terminal::{CmdState, PtyTerm};
-use stdusk_egui::widgets::{menu_item, style_menu};
+use stdusk_egui::widgets::style_menu;
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
 
@@ -20,10 +19,8 @@ use super::{Tidewatch, wall_ms};
 use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::commands::Command;
-use crate::dev_view::Popover;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::pane::{Body, Pane};
-use crate::park::Fits;
 use crate::progress_model::{TabRing, tab_ring};
 use crate::screen_kit::{Size, body, heading, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
@@ -31,7 +28,6 @@ use crate::today_folds::Fold;
 use crate::{overview_view, status_view};
 
 mod main_row;
-pub(crate) mod pill;
 mod repo_menu;
 
 pub(crate) const LIST_W: f32 = 248.0;
@@ -55,8 +51,6 @@ const HEAD_PX: f32 = 12.0;
 const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
 const FOOTER_H: f32 = 64.0;
-/// The band above New agent the Parked row takes while it shows or a row is dragged.
-const PILL_SLOT: f32 = pill::PILL_H + 8.0;
 const DOCK_GAP: f32 = 4.0;
 const NEW_AGENT: &str = "New agent";
 
@@ -112,15 +106,12 @@ pub(crate) struct ListOut {
     /// What a section head's menu asked for, and for which repo.
     pub(crate) repo: Option<(usize, repo_menu::Pick)>,
     pub(crate) open_repo: bool,
-    /// How many rows the list has room for, before and after the Parked pill takes one.
-    pub(crate) fits: Option<Fits>,
 }
 
 /// What the rows of one frame are drawn from, so the headless tests can build it with plain data.
 pub(crate) struct Inputs<'a, 'b, T, S, E> {
     pub(crate) tabs: &'a Tabs<Pane<T>>,
     pub(crate) sections: &'a [Section],
-    pub(crate) parked: Option<(&'a [pill::Row], Popover)>,
     pub(crate) today: Today<'a>,
     pub(crate) now: f64,
     pub(crate) signals: S,
@@ -135,7 +126,6 @@ impl Tidewatch {
         }
         let needs = self.waiting_by_repo();
         let sections = self.sections();
-        let parked = self.parked_rows();
         let today = Today { on: self.overview, line: self.today_line(), needs: &needs };
         let now_ms = wall_ms() as i64;
         let table = self.catalog.table();
@@ -154,8 +144,6 @@ impl Tidewatch {
                 let inputs = Inputs {
                     tabs: &self.tabs,
                     sections: &sections,
-                    parked: (!parked.is_empty())
-                        .then_some((parked.as_slice(), self.dev_parked_popover)),
                     today,
                     now,
                     signals: tab_signals,
@@ -164,9 +152,6 @@ impl Tidewatch {
                 };
                 out = chat_list(ui, &inputs, &mut frame.actions);
             });
-        if let Some(fits) = out.fits {
-            self.parking.set_fits(fits);
-        }
         let picked_a_row = frame.actions.iter().any(|action| matches!(action, Action::Select(_)));
         let on = today_after(self.overview, out.today, picked_a_row);
         if on != self.overview {
@@ -262,38 +247,6 @@ impl Tidewatch {
             ring: job.map(|job| (job.fraction, job.stalled)),
         }
     }
-
-    /// The parked tabs of every repo of the window, in list order: the pill does not follow the
-    /// selection, so picking a row never moves another.
-    pub(super) fn parked_rows(&self) -> Vec<pill::Row> {
-        let now_ms = wall_ms() as u64;
-        let today = crate::progress_glue::today();
-        (0..self.workspaces.len())
-            .flat_map(|group| self.tabs.parked_in(group))
-            .filter_map(|(index, tab)| {
-                let park = tab.park?;
-                let face = match &tab.pane.agent {
-                    Some(agent) => Face::of(
-                        &agent.profile_name,
-                        &agent.run.agent_id,
-                        self.avatar_live.get(tab.id).cloned(),
-                    ),
-                    None => Face::of(&tab.title, "", None),
-                };
-                let line = self.parking.fake_line(tab.id).unwrap_or_else(|| {
-                    let board = self.job_live.board(tab.id);
-                    let job = crate::park::job_line(board, now_ms as i64);
-                    let schedule =
-                        self.progress.ledger(tab.id).map_or(crate::park::Schedule::None, |known| {
-                            crate::park::schedule_of(&known.ledger, today)
-                        });
-                    crate::park::reason_line(park, now_ms, job, schedule)
-                });
-                let name = crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title);
-                Some(pill::Row { index, name, face, line })
-            })
-            .collect()
-    }
 }
 
 /// The Today row's second line: who needs you and who works, or that nothing waits.
@@ -333,13 +286,6 @@ pub(crate) fn row_line(job: Option<String>, status: String) -> String {
     job.unwrap_or(status)
 }
 
-/// How many tab rows fit under one section head and its main row in a list `height` tall: the
-/// cap that parks the quietest tabs of the repo on show, as the strip's width did.
-pub(crate) fn fits(height: f32) -> Fits {
-    let alone = ((height - HEAD_H - ROW_H) / ROW_H).floor().max(1.0) as usize;
-    Fits { alone, with_pill: alone.saturating_sub(1).max(1) }
-}
-
 /// A drawn row: its place in the whole list and where it sits on screen.
 struct Slot {
     index: usize,
@@ -361,16 +307,10 @@ where
         out.today = true;
     }
     ui.add_space(4.0);
-    let body_h = (full.height() - ROW_H - FOOTER_H).max(ROW_H);
-    out.fits = Some(fits(body_h));
     repo_menu::forget_placed(ui.ctx());
-    let pill_at = pill::rect(ui.ctx());
-    let pill_shows = inputs.parked.is_some() || pill::dragging(ui.ctx());
-    let dock_top = full.bottom() - FOOTER_H - if pill_shows { PILL_SLOT } else { 0.0 };
+    let dock_top = full.bottom() - FOOTER_H;
     let rows_h = (dock_top - DOCK_GAP - ui.next_widget_position().y).max(ROW_H);
     let mut drag = None;
-    let mut any_drag = false;
-    let mut over_pill = false;
     egui::ScrollArea::vertical()
         .id_salt("chat-list-scroll")
         .auto_shrink([false, false])
@@ -378,10 +318,8 @@ where
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             for section in inputs.sections {
-                let needs = inputs
-                    .tabs
-                    .in_group(section.group)
-                    .any(|(_, tab)| tab.park.is_none() && needs_you(&tab.pane));
+                let needs =
+                    inputs.tabs.in_group(section.group).any(|(_, tab)| needs_you(&tab.pane));
                 let several = inputs.sections.len() > 1;
                 let head = section_head(ui, section, inputs.tabs, (needs, several));
                 if head.fold {
@@ -394,7 +332,7 @@ where
                     continue;
                 }
                 let mut slots = Vec::new();
-                for (index, tab) in inputs.tabs.shown_in(section.group) {
+                for (index, tab) in inputs.tabs.in_group(section.group) {
                     let selected = index == inputs.tabs.active() && !inputs.today.on;
                     if tab.pinned {
                         let (rect, clicked) =
@@ -409,13 +347,7 @@ where
                     if shown.dragging
                         && let Some(pointer) = shown.pointer
                     {
-                        any_drag = true;
                         drag = Some((section.group, slots.len(), pointer.y));
-                        over_pill = pill_at
-                            .is_some_and(|pill| pill.expand(PILL_DROP_SLACK).contains(pointer));
-                    }
-                    if shown.dropped_on_pill {
-                        actions.push(Action::Park(index));
                     }
                     slots.push(Slot { index, rect: shown.rect });
                     out.rows.push((index, shown.rect));
@@ -423,34 +355,18 @@ where
                 if let Some((group, from, y)) = drag
                     && group == section.group
                 {
-                    drag_feedback(ui, &slots, from, y, over_pill, actions);
+                    drag_feedback(ui, &slots, from, y, actions);
                     drag = None;
                 }
             }
             ui.add_space(6.0);
             out.open_repo = repo_menu::open_row(ui).clicked();
         });
-    let band = Rect::from_min_size(
-        pos2(full.left() + ROW_INSET, dock_top),
-        vec2(full.width() - 2.0 * ROW_INSET, pill::PILL_H),
-    );
-    pill_place(ui, band, inputs.parked, actions);
-    pill::set_hot(ui.ctx(), over_pill);
-    pill::set_dragging(ui.ctx(), any_drag);
     out.new_tab = footer(ui, full);
     out
 }
 
-const PILL_DROP_SLACK: f32 = 6.0;
-
-fn drag_feedback(
-    ui: &egui::Ui,
-    slots: &[Slot],
-    from: usize,
-    y: f32,
-    over_pill: bool,
-    actions: &mut Vec<Action>,
-) {
+fn drag_feedback(ui: &egui::Ui, slots: &[Slot], from: usize, y: f32, actions: &mut Vec<Action>) {
     ui.output_mut(|output| output.cursor_icon = egui::CursorIcon::Grabbing);
     let overlay = ui
         .ctx()
@@ -461,33 +377,15 @@ fn drag_feedback(
         Stroke::new(2.0, brand::teal()),
         StrokeKind::Inside,
     );
-    if let Some(step) = drag_step(slots, from, y).filter(|_| !over_pill) {
+    if let Some(step) = drag_step(slots, from, y) {
         actions.push(Action::Move(slots[from].index, step));
     }
-}
-
-fn pill_place(
-    ui: &mut egui::Ui,
-    band: Rect,
-    parked: Option<(&[pill::Row], Popover)>,
-    actions: &mut Vec<Action>,
-) {
-    let Some((rows, popover)) = parked else {
-        pill::drop_place(ui, band);
-        return;
-    };
-    ui.scope_builder(egui::UiBuilder::new().max_rect(band), |ui| {
-        if let Some(row) = pill::show(ui, rows, popover).picked {
-            actions.push(Action::Select(rows[row].index));
-        }
-    });
 }
 
 struct Shown {
     rect: Rect,
     dragging: bool,
     pointer: Option<egui::Pos2>,
-    dropped_on_pill: bool,
 }
 
 fn chat_row<'a, 'b, T, S, E>(
@@ -558,19 +456,11 @@ where
     {
         painter.circle_filled(side.center(), DOT / 2.0, brand::teal());
     }
-    let menu = MenuView {
-        parking: if draft {
-            ParkMenu::Hidden
-        } else {
-            ParkMenu::Offered { parkable: !needs_you(&tab.pane), keep: tab.keep }
-        },
-        active: index == inputs.tabs.active(),
-        face: avatar_menu(face.as_ref().is_some_and(|face| face.avatar().is_some()), can_draw),
-    };
-    tab_menu(&resp, index, tab.id, &menu, actions);
+    let menu = avatar_menu(face.as_ref().is_some_and(|face| face.avatar().is_some()), can_draw);
+    tab_menu(&resp, tab.id, menu);
     let number = inputs
         .tabs
-        .shown_in(tab.group)
+        .in_group(tab.group)
         .position(|(i, _)| i == index)
         .map_or(0, |position| position + 1);
     let resp = if agent.is_some() {
@@ -593,12 +483,7 @@ where
         actions.push(Action::Select(index));
     }
     let dragging = resp.dragged() && ui.input(|input| input.pointer.is_decidedly_dragging());
-    let dropped_on_pill = resp.drag_stopped()
-        && pill::rect(ui.ctx()).is_some_and(|pill| {
-            ui.input(|input| input.pointer.latest_pos())
-                .is_some_and(|at| pill.expand(PILL_DROP_SLACK).contains(at))
-        });
-    Shown { rect, dragging, pointer: resp.interact_pointer_pos(), dropped_on_pill }
+    Shown { rect, dragging, pointer: resp.interact_pointer_pos() }
 }
 
 fn face_rect(row: Rect) -> Rect {
@@ -781,12 +666,6 @@ fn footer(ui: &mut egui::Ui, full: Rect) -> bool {
     pressed
 }
 
-struct MenuView {
-    parking: ParkMenu,
-    active: bool,
-    face: AvatarMenu,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AvatarMenu {
     None,
@@ -800,12 +679,6 @@ fn avatar_menu(has_picture: bool, can_draw: bool) -> AvatarMenu {
         (true, _) => AvatarMenu::Picture,
         (false, true) => AvatarMenu::Letter,
     }
-}
-
-#[derive(Clone, Copy)]
-enum ParkMenu {
-    Hidden,
-    Offered { parkable: bool, keep: bool },
 }
 
 /// `tip` followed by each of `lines` that is there, one to a line.
@@ -827,35 +700,13 @@ fn tab_tip(label: &str, name: &str, number: usize, job: Option<&TabJob>) -> Stri
     }
 }
 
-fn tab_menu(
-    resp: &egui::Response,
-    index: usize,
-    tab: u64,
-    menu: &MenuView,
-    actions: &mut Vec<Action>,
-) {
-    let offered = matches!(menu.parking, ParkMenu::Offered { .. });
+fn tab_menu(resp: &egui::Response, tab: u64, menu: AvatarMenu) {
+    if menu == AvatarMenu::None {
+        return;
+    }
     resp.context_menu(|ui| {
         style_menu(ui);
-        if let ParkMenu::Offered { parkable, keep } = menu.parking {
-            let keys = if menu.active { Command::ParkTab.keys() } else { String::new() };
-            let park = ui.add_enabled_ui(parkable, |ui| menu_item(ui, "Park", &keys)).inner;
-            if park.clicked() {
-                actions.push(Action::Park(index));
-                ui.close();
-            }
-            let keep = if keep { "Allow parking this tab" } else { "Never park this tab" };
-            if menu_item(ui, keep, "").clicked() {
-                actions.push(Action::ToggleKeep(index));
-                ui.close();
-            }
-        }
-        if menu.face != AvatarMenu::None {
-            if offered {
-                ui.separator();
-            }
-            agent_avatar::menu_items(ui, tab, menu.face == AvatarMenu::Picture);
-        }
+        agent_avatar::menu_items(ui, tab, menu == AvatarMenu::Picture);
     });
 }
 

@@ -88,10 +88,8 @@ impl Fixture {
             active,
             focus_mode: focus,
             tabs,
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         };
         Session { windows: vec![window] }.save(&self.paths).unwrap();
     }
@@ -121,7 +119,6 @@ impl Fixture {
         self.report.focus = report.focus.or(self.report.focus);
         self.report.splits.extend(report.splits);
         self.report.today.extend(report.today);
-        self.report.snoozed.extend(report.snoozed);
     }
 
     fn begin(&mut self) {
@@ -193,50 +190,14 @@ fn the_split_of_the_main_tab_is_handed_to_the_app_with_the_tab_and_the_folder() 
         active: 0,
         focus_mode: false,
         tabs: vec![SavedTab::Main],
-        parked: Vec::new(),
         main_splits: Some(shape.clone()),
         today_open: Vec::new(),
-        todo_snoozed: Vec::new(),
     };
     Session { windows: vec![window] }.save(&f.paths).unwrap();
     f.begin();
     f.until_settled();
     let main = f.tabs.main_id(0).unwrap();
     assert_eq!(f.report.splits, [MainSplit { tab: main, shape, dir: f.repo.clone() }]);
-}
-
-#[test]
-fn parked_and_never_park_marks_come_back_on_the_tabs_they_were_saved_with() {
-    use tidewatch_core::session::SavedPark;
-    let mut f = Fixture::new(false);
-    let calm = worktree::add(&f.paths, &f.repo).unwrap();
-    let brave = worktree::add(&f.paths, &f.repo).unwrap();
-    let window = SavedWindow {
-        dir: f.repo.clone(),
-        other: false,
-        active: 0,
-        focus_mode: false,
-        tabs: vec![SavedTab::Main, shell(&calm), shell(&brave)],
-        parked: vec![
-            SavedPark { tab: 1, why: Some(crate::park::Why::Idle), since_ms: 9, keep: false },
-            SavedPark { tab: 2, why: None, since_ms: 0, keep: true },
-        ],
-        main_splits: None,
-        today_open: Vec::new(),
-        todo_snoozed: Vec::new(),
-    };
-    Session { windows: vec![window] }.save(&f.paths).unwrap();
-    f.begin();
-    f.until_settled();
-    let marks: Vec<_> = f.tabs.items().iter().map(|tab| (tab.park, tab.keep)).collect();
-    assert_eq!(
-        marks,
-        [
-            (None, false),
-            (Some(Park { why: crate::park::Why::Idle, since_ms: 9 }), false),
-            (None, true)
-        ]
-    );
 }
 
 #[test]
@@ -577,10 +538,8 @@ fn saved_window(dir: &Path, focus_mode: bool, tabs: Vec<SavedTab>) -> SavedWindo
         active: 1,
         focus_mode,
         tabs,
-        parked: Vec::new(),
         main_splits: None,
         today_open: Vec::new(),
-        todo_snoozed: Vec::new(),
     }
 }
 
@@ -620,19 +579,14 @@ fn a_second_repo_comes_back_in_its_own_group_and_never_takes_the_window_from_the
 }
 
 #[test]
-fn each_repo_brings_back_the_today_sections_it_had_open_and_its_snoozed_to_dos() {
+fn each_repo_brings_back_the_today_sections_it_had_open() {
     let mut f = Fixture::new(false);
     let api_repo = second_repo(&f);
     let open = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
-    let snoozed = vec![tidewatch_core::session::SavedSnooze {
-        text: "Plug the laptop in".into(),
-        on: tidewatch_core::civil_date::Date::new(2026, 12, 5).unwrap(),
-    }];
     Session {
         windows: vec![
             SavedWindow {
-                today_open: open(&["todos"]),
-                todo_snoozed: snoozed.clone(),
+                today_open: open(&["working"]),
                 ..saved_window(&f.repo, false, vec![SavedTab::Main])
             },
             SavedWindow {
@@ -650,10 +604,9 @@ fn each_repo_brings_back_the_today_sections_it_had_open_and_its_snoozed_to_dos()
     let mut today = f.report.today.clone();
     today.sort();
     let mut want =
-        vec![(f.repo.clone(), open(&["todos"])), (api_repo.clone(), open(&["idle", "finished"]))];
+        vec![(f.repo.clone(), open(&["working"])), (api_repo.clone(), open(&["idle", "finished"]))];
     want.sort();
     assert_eq!(today, want);
-    assert_eq!(f.report.snoozed, [(f.repo.clone(), snoozed)]);
 }
 
 #[test]

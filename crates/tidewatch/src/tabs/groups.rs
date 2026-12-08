@@ -222,19 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn marks_survive_the_fold() {
-        let mut tabs = three_groups();
-        let parked = tabs.push_in(1, "b work".into(), 11);
-        let kept = tabs.push_in(1, "keep".into(), 12);
-        tabs.get_mut(parked).unwrap().park =
-            Some(crate::park::Park { why: crate::park::Why::Manual, since_ms: 5 });
-        tabs.get_mut(kept).unwrap().keep = true;
-        tabs.merge_group(1, 0, None);
-        assert!(tabs.get_mut(parked).unwrap().park.is_some());
-        assert!(tabs.get_mut(kept).unwrap().keep);
-    }
-
-    #[test]
     fn a_missing_group_or_the_same_group_changes_nothing() {
         let mut tabs = three_groups();
         assert_eq!(tabs.merge_group(1, 1, None), Vec::<u64>::new());

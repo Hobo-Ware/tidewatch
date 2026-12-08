@@ -3,8 +3,8 @@
 
 use egui::Ui;
 use tidewatch_core::prefs::{
-    ChatPrefs, CloseEnter, FETCH_MINUTES, GitPrefs, GithubPrefs, KeepAwakePrefs,
-    NewTabPrefs, ParkAfter, ResumeAgents, TabsPrefs,
+    ChatPrefs, CloseEnter, FETCH_MINUTES, GitPrefs, GithubPrefs, KeepAwakePrefs, NewTabPrefs,
+    ResumeAgents, TabsPrefs,
 };
 
 use crate::font_view;
@@ -213,20 +213,10 @@ fn fetch_every_row(ui: &mut Ui, current: GitPrefs) -> Option<u32> {
 }
 
 fn tabs_card(ui: &mut Ui, current: TabsPrefs) -> Option<TabsPrefs> {
-    let labels = ParkAfter::ALL.map(ParkAfter::label);
-    let active = ParkAfter::ALL.iter().position(|after| *after == current.park_after);
     let enter_labels = CloseEnter::ALL.map(CloseEnter::label);
     let enter_active = CloseEnter::ALL.iter().position(|enter| *enter == current.close_enter);
-    let mut picked = None;
     let mut enter = None;
     section(ui, "Tabs", |ui| {
-        picked = settings_ui::row(
-            ui,
-            "Park quiet tabs after",
-            "A tab nobody touched for this long leaves the strip and waits under Parked. It keeps running.",
-            Control::new(settings_ui::inline_width(ui, &labels), 28.0),
-            |ui| settings_ui::pick(ui, "park-after", &labels, active),
-        );
         enter = settings_ui::row(
             ui,
             "When closing a tab, Enter",
@@ -235,9 +225,7 @@ fn tabs_card(ui: &mut Ui, current: TabsPrefs) -> Option<TabsPrefs> {
             |ui| settings_ui::pick(ui, "close-enter", &enter_labels, enter_active),
         );
     });
-    let park_after = picked.map_or(current.park_after, |index| ParkAfter::ALL[index]);
-    let close_enter = enter.map_or(current.close_enter, |index| CloseEnter::ALL[index]);
-    (picked.is_some() || enter.is_some()).then_some(TabsPrefs { park_after, close_enter })
+    enter.map(|index| TabsPrefs { close_enter: CloseEnter::ALL[index] })
 }
 
 fn checklist_card(ui: &mut Ui, list: Option<&Checklist>) -> Option<Action> {
@@ -422,9 +410,8 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_card_picks_what_enter_does_on_close_and_keeps_the_park_time() {
-        let current =
-            TabsPrefs { park_after: ParkAfter::Day, close_enter: CloseEnter::DeleteBranch };
+    fn the_tabs_card_picks_what_enter_does_on_close() {
+        let current = TabsPrefs { close_enter: CloseEnter::DeleteBranch };
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::fonts::definitions());
         let frame = |events: Vec<Event>| {
@@ -448,7 +435,7 @@ mod tests {
                 found.extend(frame(vec![press(at, false)]));
             }
         }
-        let keep = TabsPrefs { close_enter: CloseEnter::KeepBranch, ..current };
+        let keep = TabsPrefs { close_enter: CloseEnter::KeepBranch };
         assert!(found.contains(&keep), "{found:?}");
     }
 }

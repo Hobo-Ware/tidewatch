@@ -43,7 +43,6 @@ impl Tidewatch {
                     .map_or(tidewatch_core::status::AgentStatus::Shell, |agent| {
                         agent.run.status().clone()
                     }),
-                parked: tab.park.is_some(),
             })
             .collect()
     }

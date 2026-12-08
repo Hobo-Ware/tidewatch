@@ -356,7 +356,6 @@ mod tests {
                     root: None,
                     review: None,
                     pr: None,
-                    due: None,
                     ask: None,
                     profile: "Builder",
                     face: None,

@@ -2,13 +2,11 @@
 //! ledger an agent sends is stored and logged.
 
 use tidewatch_core::background;
-use tidewatch_core::civil_date::Date;
 use tidewatch_core::job::{Agent, JobBoard};
 use tidewatch_core::progress::Ledger;
 use tidewatch_core::question::{Given, Question, Reply};
 
 use jiff::tz::TimeZone;
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::settings::open_in_editor;
@@ -16,27 +14,22 @@ use super::{Tidewatch, wall_ms};
 use crate::agent_avatar;
 use crate::ask_model::{self, Ask};
 use crate::choice;
-use crate::coming_up::coming_up;
-use crate::due::{
-    Due, Key, ask_blocked, ask_text, due_items, next_to_start, secs_to_midnight, tell_all,
-};
 use crate::job_glue;
 use crate::job_model::{agent_of, today_line};
 use crate::link_model;
-use crate::notify;
+use crate::note_send::{ReviewGate, review_gate};
 use crate::outbox::{Offer, Origin, Send};
 use crate::overview::{Overview, Stamp};
 use crate::overview_checklist::Source;
-use crate::pane::{AgentTab, Body};
+use crate::pane::Body;
 use crate::panel_blocks::{Blocks, Kept, contradicted};
-use crate::progress_glue::today;
 use crate::progress_model::{ItemRow, look, look_as, questions, stage_rows};
 use crate::progress_state::Facts;
 use crate::reader_glue::Opened;
 use crate::status_view::state_of;
 use crate::step_tick;
 use crate::wake::WAKE_SLACK_S;
-use crate::{due_view, flow_glue, reader_glue, reader_view};
+use crate::{flow_glue, reader_glue, reader_view};
 use tidewatch_core::panel_event::{AskKind, Fact, Source as Logged, StepBy};
 use tidewatch_core::panel_rules::ReportDigest;
 use tidewatch_core::panel_view::PanelView;
@@ -54,28 +47,7 @@ impl Tidewatch {
             .filter(|tab| !matches!(tab.pane.body, Body::Draft(_)))
             .filter_map(|tab| {
                 let agent = tab.pane.agent.as_ref()?;
-                Some(Facts {
-                    id: tab.id,
-                    notes_file: agent.run.notes_file.as_deref()?,
-                    worktree: tab
-                        .pane
-                        .worktree
-                        .as_ref()
-                        .map(|worktree| (worktree.repo.as_path(), worktree.name())),
-                    profile_id: agent
-                        .launched
-                        .as_ref()
-                        .map(|launched| launched.profile_id.as_str()),
-                    session_id: agent
-                        .launched
-                        .as_ref()
-                        .and_then(|launched| launched.session_id.as_deref()),
-                    fallback: agent
-                        .launched
-                        .as_ref()
-                        .and_then(|launched| launched.dir.as_deref())
-                        .map(|dir| (dir, tab.title.as_str())),
-                })
+                Some(Facts { id: tab.id, notes_file: agent.run.notes_file.as_deref()? })
             })
             .collect();
         self.progress.tick(&facts, ctx);
@@ -177,7 +149,6 @@ impl Tidewatch {
         let ended =
             running.iter().any(|id| !self.job_live.board(*id).is_some_and(JobBoard::has_running));
         if ended {
-            self.parking.look_again();
             ctx.request_repaint();
         }
         if let Some(at) = wake {
@@ -245,56 +216,6 @@ impl Tidewatch {
         }
     }
 
-    /// The items due in tab `id` that the Reader offers: open, dated today or before, not snoozed. A
-    /// tab that runs on its own offers none: it is asked to start them (`drive_due_start`).
-    pub(super) fn due_of(&self, id: u64) -> Vec<Due> {
-        if self.is_autonomous(id) { Vec::new() } else { self.due_items_of(id) }
-    }
-
-    pub(super) fn is_autonomous(&self, tab: u64) -> bool {
-        self.tabs.agent(tab).is_some_and(AgentTab::autonomous)
-    }
-
-    fn due_items_of(&self, id: u64) -> Vec<Due> {
-        let tab = self.tabs.get(id);
-        let (Some(worktree), Some(known)) =
-            (tab.and_then(|tab| tab.pane.worktree.as_ref()), self.progress.ledger(id))
-        else {
-            return Vec::new();
-        };
-        let place = (worktree.repo.as_path(), worktree.name());
-        due_items(today(), &known.ledger, place, &self.snoozes)
-    }
-
-    pub(super) fn apply_due_clicks(
-        &mut self,
-        tab: u64,
-        clicks: Vec<due_view::Action>,
-        ctx: &egui::Context,
-        now: f64,
-    ) {
-        for click in clicks {
-            match click {
-                due_view::Action::Ask(text) => {
-                    let send = Send::by_hand(&text, Said::DueToday, because::DUE_CLICK);
-                    self.ask_agent(tab, &send, ctx, now);
-                }
-                due_view::Action::Snooze(what) => {
-                    let key = self.due_key(tab, &what);
-                    if let Some(key) = key {
-                        self.snoozes.snooze(key, today());
-                        self.show_toast("Snoozed until tomorrow", ctx);
-                    }
-                }
-            }
-        }
-    }
-
-    fn due_key(&self, tab: u64, what: &str) -> Option<Key> {
-        let worktree = self.tabs.get(tab)?.pane.worktree.as_ref()?;
-        Some(Key::new(&worktree.repo, worktree.name(), what))
-    }
-
     /// Types the message and presses Enter, only while the agent is idle and no other message
     /// just went in. False when it did not go.
     pub(super) fn ask_agent(
@@ -323,89 +244,6 @@ impl Tidewatch {
                 false
             }
         }
-    }
-
-    /// Asks each tab that runs on its own to start its due items, one at a time, only while the agent
-    /// is idle and once per item per day.
-    pub(super) fn drive_due_start(&mut self, ctx: &egui::Context, now: f64) {
-        if self.screenshot.is_some() {
-            return;
-        }
-        let today = today();
-        let ids: Vec<u64> = self
-            .tabs
-            .items()
-            .iter()
-            .filter(|tab| matches!(tab.pane.body, Body::Shell(_)))
-            .filter(|tab| tab.pane.agent.as_ref().is_some_and(AgentTab::autonomous))
-            .map(|tab| tab.id)
-            .collect();
-        for id in ids {
-            let status = self.tabs.agent(id).map(|agent| agent.run.status().clone());
-            if ask_blocked(status.as_ref()).is_some() {
-                continue;
-            }
-            self.load_asked(id, today);
-            let dues = self.due_items_of(id);
-            let Some((key, text)) =
-                next_to_start(today, &dues, |due| self.key_of(id, due), &self.started)
-                    .map(|(key, due)| (key, ask_text(due)))
-            else {
-                continue;
-            };
-            let send = Send::auto(&text, Said::DueToday, because::DUE_OWN);
-            if self.ask_agent(id, &send, ctx, now) {
-                self.started.mark(key, today);
-                self.save_asked(id, today);
-            }
-        }
-    }
-
-    fn asked_file(&self, tab: u64) -> Option<(PathBuf, Key)> {
-        let key = self.due_key(tab, "")?;
-        let file = self.paths.as_ref()?.due_asked_file(&key.repo, &key.tab);
-        Some((file, key))
-    }
-
-    fn load_asked(&mut self, tab: u64, today: Date) {
-        if !self.started_loaded.insert(tab) {
-            return;
-        }
-        let Some((file, key)) = self.asked_file(tab) else { return };
-        self.started.restore(&file, (&key.repo, &key.tab), today);
-    }
-
-    fn save_asked(&self, tab: u64, today: Date) {
-        let Some((file, key)) = self.asked_file(tab) else { return };
-        if let Err(e) = self.started.persist(&file, (&key.repo, &key.tab), today) {
-            eprintln!("tidewatch: could not save {}: {e}", file.display());
-        }
-    }
-
-    fn key_of(&self, tab: u64, due: &Due) -> Key {
-        self.due_key(tab, &due.what).unwrap_or_else(|| Key::new(Path::new(""), "", &due.what))
-    }
-
-    /// Tells the desktop about each item that turned due, once a day, while the window is away.
-    pub(super) fn drive_due(&mut self, ctx: &egui::Context) {
-        if self.progress.index().tabs.is_empty() || self.screenshot.is_some() {
-            return;
-        }
-        let today = today();
-        let rows = coming_up(today, self.progress.index());
-        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
-        let away = notify::window_is_away(focused, minimized);
-        let notifier = &mut self.notifier;
-        let sent = tell_all(today, &rows, &self.snoozes, &mut self.told, |note| {
-            notifier.offer_due(note, away)
-        });
-        if sent > 0 && self.status_log {
-            eprintln!("tidewatch: due told {sent} at {}", wall_ms());
-        }
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
-        ctx.request_repaint_after(Duration::from_secs(secs_to_midnight(secs) + 1));
     }
 
     pub(super) fn panel_view_of(&self, tab: u64) -> Option<PanelView> {
@@ -655,17 +493,24 @@ impl Tidewatch {
             let ledger = &known.ledger;
             let counts = ledger.counts();
             eprintln!(
-                "tidewatch: progress tab={tab} state={} phase={:?} done={}/{} scheduled={} coming_up={} at {}",
+                "tidewatch: progress tab={tab} state={} phase={:?} done={}/{} at {}",
                 ledger.status.state.map_or("none", |state| state.word()),
                 ledger.current_phase().map_or_default(|phase| phase.title.as_str()),
                 counts.done,
                 counts.total,
-                ledger.scheduled.len(),
-                coming_up(today(), self.progress.index()).len(),
                 wall_ms()
             );
         }
         ctx.request_repaint();
+    }
+}
+
+/// Why Ask is off, or `None` when the agent is idle and may be given the message.
+fn ask_blocked(status: Option<&AgentStatus>) -> Option<&'static str> {
+    match review_gate(status) {
+        ReviewGate::Now => None,
+        ReviewGate::WhenIdle => Some("The agent is busy. Ask when it is idle"),
+        ReviewGate::Refused(reason) => Some(reason),
     }
 }
 
@@ -677,5 +522,26 @@ fn spoken(reply: &Reply, question: &Question) -> String {
             .map_or_default(|given: &Given| tidewatch_core::question::answer_line(question, given)),
         Reply::Skipped => "Skipped".to_owned(),
         Reply::Chat(_) => choice::CHAT_LABEL.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tidewatch_core::status::Reason;
+
+    #[test]
+    fn ask_is_open_only_for_an_idle_agent() {
+        let cases = [
+            (Some(AgentStatus::Done), false),
+            (Some(AgentStatus::Working), true),
+            (Some(AgentStatus::NeedsYou(Reason::Question)), true),
+            (Some(AgentStatus::SettingUp), true),
+            (Some(AgentStatus::Failed("x".into())), true),
+            (None, true),
+        ];
+        for (status, blocked) in cases {
+            assert_eq!(ask_blocked(status.as_ref()).is_some(), blocked, "{status:?}");
+        }
     }
 }

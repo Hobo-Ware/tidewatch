@@ -46,11 +46,7 @@ impl Tidewatch {
                     None if tab.pinned => main_branch(),
                     None => None,
                 };
-                TabRow::new(
-                    crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title),
-                    tab.park.is_some(),
-                )
-                .placed(
+                TabRow::new(crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title)).placed(
                     tab.group,
                     branch.unwrap_or_default(),
                     tab.pane.agent.as_ref().map(|agent| agent.run.shown_tone()),
@@ -68,14 +64,9 @@ impl Tidewatch {
 
     pub(super) fn tab_face(&self, id: u64) -> Option<Face> {
         let tab = self.tabs.get(id)?;
-        match &tab.pane.agent {
-            Some(agent) => Some(Face::of(
-                &agent.profile_name,
-                &agent.run.agent_id,
-                self.avatar_live.get(id).cloned(),
-            )),
-            None => None,
-        }
+        tab.pane.agent.as_ref().map(|agent| {
+            Face::of(&agent.profile_name, &agent.run.agent_id, self.avatar_live.get(id).cloned())
+        })
     }
 
     fn palette_faces(&self) -> Vec<Option<Face>> {

@@ -13,25 +13,12 @@ pub(crate) enum Fold {
     Working,
     Idle,
     Finished,
-    Events,
-    Parked,
-    Todos,
-    FinishedTodos,
     /// The repo's section of the chat list, kept while folded.
     ChatsFolded,
 }
 
 impl Fold {
-    const ALL: [Self; 8] = [
-        Self::Working,
-        Self::Idle,
-        Self::Finished,
-        Self::Events,
-        Self::Parked,
-        Self::Todos,
-        Self::FinishedTodos,
-        Self::ChatsFolded,
-    ];
+    const ALL: [Self; 4] = [Self::Working, Self::Idle, Self::Finished, Self::ChatsFolded];
 
     /// The name the session file keeps.
     pub(crate) const fn name(self) -> &'static str {
@@ -39,10 +26,6 @@ impl Fold {
             Self::Working => "working",
             Self::Idle => "idle",
             Self::Finished => "finished",
-            Self::Events => "events",
-            Self::Parked => "parked",
-            Self::Todos => "todos",
-            Self::FinishedTodos => "finished_todos",
             Self::ChatsFolded => "chats_folded",
         }
     }
@@ -110,8 +93,8 @@ mod tests {
     fn each_repo_keeps_its_own_open_sections() {
         let (web, api) = (Path::new("/work/web"), Path::new("/work/api"));
         let mut folds = Folds::default();
-        folds.set(web, vec![Fold::Todos]);
-        assert_eq!(folds.of(web), [Fold::Todos]);
+        folds.set(web, vec![Fold::Idle]);
+        assert_eq!(folds.of(web), [Fold::Idle]);
         assert_eq!(folds.of(api), []);
         folds.set(web, Vec::new());
         assert_eq!(folds.of(web), []);
@@ -121,13 +104,13 @@ mod tests {
     fn a_flip_folds_one_repos_chat_section_and_keeps_its_today_sections() {
         let (web, api) = (Path::new("/work/web"), Path::new("/work/api"));
         let mut folds = Folds::default();
-        folds.set(web, vec![Fold::Todos]);
+        folds.set(web, vec![Fold::Idle]);
         folds.flip(web, Fold::ChatsFolded);
         assert!(folds.has(web, Fold::ChatsFolded));
         assert!(!folds.has(api, Fold::ChatsFolded));
-        assert_eq!(folds.of(web), [Fold::Todos, Fold::ChatsFolded]);
+        assert_eq!(folds.of(web), [Fold::Idle, Fold::ChatsFolded]);
         folds.flip(web, Fold::ChatsFolded);
-        assert_eq!(folds.of(web), [Fold::Todos]);
+        assert_eq!(folds.of(web), [Fold::Idle]);
         let mut restored = Folds::default();
         restored.restore(api, &["chats_folded".to_owned()]);
         assert!(restored.has(api, Fold::ChatsFolded));
@@ -137,11 +120,11 @@ mod tests {
     fn a_restore_reads_the_saved_names_and_never_undoes_a_fold_made_since_launch() {
         type Case = (Option<Vec<Fold>>, &'static [&'static str], Vec<Fold>);
         let cases: [Case; 5] = [
-            (None, &["todos", "finished"], vec![Fold::Todos, Fold::Finished]),
-            (None, &["todos", "unknown"], vec![Fold::Todos]),
+            (None, &["idle", "finished"], vec![Fold::Idle, Fold::Finished]),
+            (None, &["idle", "todos"], vec![Fold::Idle]),
             (None, &[], vec![]),
-            (Some(vec![Fold::Idle]), &["todos"], vec![Fold::Idle]),
-            (Some(vec![]), &["todos"], vec![]),
+            (Some(vec![Fold::Finished]), &["idle"], vec![Fold::Finished]),
+            (Some(vec![]), &["idle"], vec![]),
         ];
         let repo = Path::new("/work/web");
         for (before, saved, want) in cases {

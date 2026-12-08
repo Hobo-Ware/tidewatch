@@ -101,7 +101,6 @@ pub(crate) struct Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TabRow {
     pub(crate) title: String,
-    pub(crate) parked: bool,
     /// The index of its repo in `Sources::repos`.
     pub(crate) repo: usize,
     pub(crate) branch: String,
@@ -109,8 +108,8 @@ pub(crate) struct TabRow {
 }
 
 impl TabRow {
-    pub(crate) fn new(title: impl Into<String>, parked: bool) -> Self {
-        Self { title: title.into(), parked, repo: 0, branch: String::new(), status: None }
+    pub(crate) fn new(title: impl Into<String>) -> Self {
+        Self { title: title.into(), repo: 0, branch: String::new(), status: None }
     }
 
     pub(crate) fn placed(self, repo: usize, branch: &str, tone: Option<Tone>) -> Self {
@@ -178,18 +177,12 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
     let mut shown = 0;
     let mut tabs = Vec::new();
     for (i, tab) in sources.tabs.iter().enumerate().filter(|(_, tab)| tab.repo == sources.repo) {
-        shown += usize::from(!tab.parked);
+        shown += 1;
         if i == sources.active {
             continue;
         }
-        let (label, keys) = if tab.parked {
-            (format!("Open parked tab: {}", tab.title), String::new())
-        } else {
-            (
-                format!("Switch to tab {shown}: {}", tab.title),
-                Command::SelectTab(shown - 1).keys_on(platform),
-            )
-        };
+        let label = format!("Switch to tab {shown}: {}", tab.title);
+        let keys = Command::SelectTab(shown - 1).keys_on(platform);
         tabs.push(Item { label, detail: tab.detail(), keys, kind: "tab", target: Target::Tab(i) });
     }
     let mut elsewhere: Vec<(usize, &TabRow)> =
@@ -197,13 +190,8 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
     elsewhere.sort_by_key(|(_, tab)| tab.repo);
     for (i, tab) in elsewhere {
         let repo = sources.repos.get(tab.repo).map_or("", String::as_str);
-        let label = if tab.parked {
-            format!("Open parked tab in {repo}: {}", tab.title)
-        } else {
-            format!("Switch to {repo}: {}", tab.title)
-        };
         tabs.push(Item {
-            label,
+            label: format!("Switch to {repo}: {}", tab.title),
             detail: tab.detail(),
             keys: String::new(),
             kind: "tab",
@@ -372,11 +360,7 @@ mod tests {
 
     fn sources() -> Sources {
         Sources {
-            tabs: vec![
-                TabRow::new("main", false),
-                TabRow::new("calm-comet", false),
-                TabRow::new("brave-otter", false),
-            ],
+            tabs: vec![TabRow::new("main"), TabRow::new("calm-comet"), TabRow::new("brave-otter")],
             active: 0,
             repos: vec!["web".into()],
             repo: 0,
@@ -403,9 +387,9 @@ mod tests {
     fn a_query_found_whole_marks_that_run_not_scattered_letters() {
         let cases = [
             ("trakt", "Switch to repo: trakt-web", vec![16, 17, 18, 19, 20]),
-            ("trakt", "Open parked tab: trakt-media-sync", vec![17, 18, 19, 20, 21]),
+            ("trakt", "Switch to tab 2: trakt-media-sync", vec![17, 18, 19, 20, 21]),
             ("web", "Switch to repo: trakt-web", vec![22, 23, 24]),
-            ("rack", "Open parked tab: Soundtrack backfill", vec![23, 24, 25, 26]),
+            ("rack", "Switch to tab 3: Soundtrack backfill", vec![23, 24, 25, 26]),
         ];
         for (query, text, want) in cases {
             assert_eq!(fuzzy(query, text).unwrap().positions, want, "{query} in {text}");
@@ -431,7 +415,6 @@ mod tests {
                 "Close tab",
                 "Move tab left",
                 "Move tab right",
-                "Park tab",
                 "Split pane right",
                 "Split pane down",
                 "Overview",
@@ -503,46 +486,16 @@ mod tests {
         let linux = items(&sources(), Platform::Linux);
         assert_eq!(mac[0].keys, "Cmd+T");
         assert_eq!(linux[0].keys, "Ctrl+Shift+T");
-        assert_eq!(mac[19].keys, "Cmd+2");
-        assert_eq!(linux[19].keys, "Alt+2");
-        assert_eq!((mac[21].label.as_str(), mac[21].keys.as_str()), ("Open repo...", "Cmd+O"));
-        assert_eq!(linux[21].keys, "Ctrl+Shift+O");
-    }
-
-    #[test]
-    fn parked_tabs_are_listed_without_a_number_and_the_chords_count_the_shown_ones() {
-        let tabs = ["main", "a", "b", "c", "d"];
-        let parked = [false, false, true, false, true];
-        let sources = Sources {
-            tabs: tabs
-                .iter()
-                .zip(parked)
-                .map(|(title, parked)| TabRow::new(*title, parked))
-                .collect(),
-            ..sources()
-        };
-        let rows: Vec<_> = items(&sources, Platform::Mac)
-            .into_iter()
-            .filter(|item| item.kind == "tab")
-            .map(|item| (item.label, item.keys, item.target))
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                ("Switch to tab 2: a".to_owned(), "Cmd+2".to_owned(), Target::Tab(1)),
-                ("Open parked tab: b".to_owned(), String::new(), Target::Tab(2)),
-                ("Switch to tab 3: c".to_owned(), "Cmd+3".to_owned(), Target::Tab(3)),
-                ("Open parked tab: d".to_owned(), String::new(), Target::Tab(4)),
-            ]
-        );
+        assert_eq!(mac[18].keys, "Cmd+2");
+        assert_eq!(linux[18].keys, "Alt+2");
+        assert_eq!((mac[20].label.as_str(), mac[20].keys.as_str()), ("Open repo...", "Cmd+O"));
+        assert_eq!(linux[20].keys, "Ctrl+Shift+O");
     }
 
     #[test]
     fn a_tab_past_the_ninth_has_no_chord() {
-        let many = Sources {
-            tabs: (0..12).map(|n| TabRow::new(format!("t{n}"), false)).collect(),
-            ..sources()
-        };
+        let many =
+            Sources { tabs: (0..12).map(|n| TabRow::new(format!("t{n}"))).collect(), ..sources() };
         let all = items(&many, Platform::Mac);
         let twelfth = all.iter().find(|item| item.target == Target::Tab(11)).unwrap();
         assert_eq!(twelfth.keys, "");
@@ -550,20 +503,18 @@ mod tests {
 
     fn window() -> Sources {
         let rows = [
-            ("main", 0, "main", None, false),
-            ("calm-comet", 0, "feat/comet", Some(Tone::Working), false),
-            ("main", 1, "trunk", None, false),
-            ("login-fix", 1, "fix/oauth", Some(Tone::Needs), false),
-            ("old-docs", 1, "docs/old", Some(Tone::Done), true),
-            ("main", 2, "main", None, false),
-            ("brave-otter", 0, "feat/otter", Some(Tone::Failed), true),
+            ("main", 0, "main", None),
+            ("calm-comet", 0, "feat/comet", Some(Tone::Working)),
+            ("main", 1, "trunk", None),
+            ("login-fix", 1, "fix/oauth", Some(Tone::Needs)),
+            ("old-docs", 1, "docs/old", Some(Tone::Done)),
+            ("main", 2, "main", None),
+            ("brave-otter", 0, "feat/otter", Some(Tone::Failed)),
         ];
         Sources {
             tabs: rows
                 .into_iter()
-                .map(|(title, repo, branch, tone, parked)| {
-                    TabRow::new(title, parked).placed(repo, branch, tone)
-                })
+                .map(|(title, repo, branch, tone)| TabRow::new(title).placed(repo, branch, tone))
                 .collect(),
             active: 1,
             repos: vec!["web".into(), "api".into(), "cli".into()],
@@ -585,10 +536,10 @@ mod tests {
         let rows = tab_rows(&window());
         let want = [
             ("Switch to tab 1: main", "", 0),
-            ("Open parked tab: brave-otter", "feat/otter \u{b7} failed", 6),
+            ("Switch to tab 3: brave-otter", "feat/otter \u{b7} failed", 6),
             ("Switch to api: main", "trunk", 2),
             ("Switch to api: login-fix", "fix/oauth \u{b7} needs you", 3),
-            ("Open parked tab in api: old-docs", "docs/old \u{b7} done", 4),
+            ("Switch to api: old-docs", "docs/old \u{b7} done", 4),
             ("Switch to cli: main", "", 5),
         ];
         let want: Vec<_> = want

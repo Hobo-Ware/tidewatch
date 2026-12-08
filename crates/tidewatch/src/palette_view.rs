@@ -321,8 +321,8 @@ mod tests {
         fn new(query: &str) -> Self {
             let sources = Sources {
                 tabs: vec![
-                    crate::palette::TabRow::new("main", false),
-                    crate::palette::TabRow::new("calm-comet", false),
+                    crate::palette::TabRow::new("main"),
+                    crate::palette::TabRow::new("calm-comet"),
                 ],
                 active: 0,
                 repos: vec!["web".into()],
@@ -468,7 +468,7 @@ mod tests {
         ];
         let rows = facts
             .into_iter()
-            .map(|(title, repo, branch, tone)| TabRow::new(title, false).placed(repo, branch, tone))
+            .map(|(title, repo, branch, tone)| TabRow::new(title).placed(repo, branch, tone))
             .collect();
         let sources = Sources {
             tabs: rows,

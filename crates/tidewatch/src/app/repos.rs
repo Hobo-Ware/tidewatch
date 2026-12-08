@@ -98,8 +98,7 @@ impl Tidewatch {
         let workspace = &self.workspaces[group];
         let view = WindowView::of(group, workspace, self.focus)
             .with_splits(layout)
-            .with_today(self.today_folds.of(workspace.dir()))
-            .with_snoozed(self.todo_answers.snoozed_of(workspace.dir()));
+            .with_today(self.today_folds.of(workspace.dir()));
         let window = saved_window(&view, &self.tabs);
         let gone = self.tabs.remove_group(group);
         if gone.is_empty() {

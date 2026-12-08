@@ -350,8 +350,6 @@ impl Tidewatch {
                     wall_ms() as i64,
                 );
                 let ask = self.ask_of(active_id);
-                let due = self.due_of(active_id);
-                let first = due.first().map(|item| (item, due.len() - 1));
                 let avatar = self.avatar_live.get(active_id).cloned();
                 let repo = match self.workspace_of_tab(active_id) {
                     Workspace::Repo(repo) => self.github_events.known_slug(&repo.root),
@@ -368,7 +366,7 @@ impl Tidewatch {
                     &mut self.dev_reader,
                     now,
                     review,
-                    (data, first),
+                    data,
                     ask.as_ref(),
                     avatar,
                     self.subagent_live.agents(active_id),
@@ -377,7 +375,6 @@ impl Tidewatch {
                 crate::reader_chat_view::set_chat_repo(ctx, None);
                 let agent_reads = reader_glue::take_agent_reads(&mut asked);
                 let clicks = reader_glue::take_pr_clicks(&mut asked);
-                let due_clicks = reader_glue::take_due_clicks(&mut asked);
                 let ledger_replies = reader_glue::take_ledger_replies(&mut asked);
                 let rows_clicked = reader_glue::take_tidewatch_clicks(&mut asked);
                 let (reviews, asked): (Vec<_>, Vec<_>) =
@@ -409,7 +406,6 @@ impl Tidewatch {
                 self.apply_review(reviews, active_id, ctx);
                 self.apply_pr_actions(active_id, clicks, ctx, now);
                 self.apply_tidewatch_clicks(active_id, rows_clicked, ctx, now);
-                self.apply_due_clicks(active_id, due_clicks, ctx, now);
                 for reply in ledger_replies {
                     self.answer_ledger(active_id, reply, ctx, now);
                 }

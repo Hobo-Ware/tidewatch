@@ -33,9 +33,7 @@ use crate::permission_mode::last_claude_level;
 use crate::prefs::ResumeAgents;
 use crate::profiles::{Profile, Profiles};
 use crate::resume_mode::{Ended, Resume, decide};
-use crate::session::{
-    SavedAgentTab, SavedPark, SavedSnooze, SavedSplit, SavedTab, SavedWindow, Session,
-};
+use crate::session::{SavedAgentTab, SavedSplit, SavedTab, SavedWindow, Session};
 use crate::tools::Tools;
 use crate::transcript::Source;
 use crate::transcript_locate::Locator;
@@ -189,7 +187,6 @@ pub struct TabPlan {
     /// The tab's worktree, for a tab in one.
     pub worktree: Option<Worktree>,
     pub action: TabAction,
-    pub park: Option<SavedPark>,
 }
 
 impl TabPlan {
@@ -234,8 +231,6 @@ pub struct WindowPlan {
     pub main_splits: Option<SavedSplit>,
     /// The Today sections left open for this repo, as saved.
     pub today_open: Vec<String>,
-    /// The to-dos snoozed in this repo, as saved.
-    pub todo_snoozed: Vec<SavedSnooze>,
 }
 
 impl WindowPlan {
@@ -314,13 +309,10 @@ fn plan_one(
     let mut tabs = Vec::new();
     let mut skipped = Vec::new();
     let mut kept = Vec::new();
-    for (index, tab) in window.tabs.iter().enumerate() {
+    for tab in &window.tabs {
         let planned = match &window_missing {
             Some(reason) => Err(reason.clone()),
-            None => plan_tab(tab, window, env, disk, claims).map(|plan| TabPlan {
-                park: window.parked.iter().find(|park| park.tab == index).copied(),
-                ..plan
-            }),
+            None => plan_tab(tab, window, env, disk, claims),
         };
         kept.push(planned.is_ok());
         match planned {
@@ -339,7 +331,6 @@ fn plan_one(
         skipped,
         main_splits: window.main_splits.clone().filter(|_| window_missing.is_none()),
         today_open: window.today_open.clone(),
-        todo_snoozed: window.todo_snoozed.clone(),
     }
 }
 
@@ -366,7 +357,6 @@ fn plan_tab(
                 dir,
                 worktree,
                 action: TabAction::ShellInstead(Reason::WorktreeBroken),
-                park: None,
             });
         }
     } else if !disk.dir_exists(&dir) {
@@ -376,7 +366,7 @@ fn plan_tab(
         SavedTab::Main | SavedTab::Shell { .. } => TabAction::Shell,
         SavedTab::Agent(agent) => plan_agent(agent, worktree.is_some(), env, disk, claims),
     };
-    Ok(TabPlan { saved: tab.clone(), dir, worktree, action, park: None })
+    Ok(TabPlan { saved: tab.clone(), dir, worktree, action })
 }
 
 fn plan_agent(
@@ -687,10 +677,8 @@ mod tests {
             active: 0,
             focus_mode: false,
             tabs,
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         }
     }
 
@@ -782,25 +770,6 @@ mod tests {
             })
         );
         assert_eq!(plan.tabs[0].dir, PathBuf::from(REPO));
-    }
-
-    #[test]
-    fn a_tab_keeps_its_parking_through_the_plan_even_when_a_tab_before_it_is_skipped() {
-        use crate::session::{SavedPark, Why};
-        let mut saved = window(all_four_tabs());
-        saved.parked = vec![
-            SavedPark { tab: 3, why: Some(Why::Idle), since_ms: 7, keep: false },
-            SavedPark { tab: 4, why: None, since_ms: 0, keep: true },
-        ];
-        let mut disk = disk_for_all();
-        disk.dirs.retain(|dir| dir != &wt("a-claude"));
-        let plan = plan_with(&saved, &everything_installed(), &disk);
-        let parks: Vec<_> = plan.tabs.iter().map(|tab| tab.park).collect();
-        assert_eq!(
-            parks,
-            [None, None, Some(saved.parked[0]), Some(saved.parked[1])],
-            "the indices are the saved ones, not the planned ones"
-        );
     }
 
     #[test]
@@ -1243,7 +1212,7 @@ mod tests {
             .filter_map(|tab| match &tab.action {
                 TabAction::ResumeAgent { how, .. } => Some(Some(*how)),
                 TabAction::ShellInstead(_) => Some(None),
-                _ => None,
+                TabAction::Shell => None,
             })
             .collect()
     }

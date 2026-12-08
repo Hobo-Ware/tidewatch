@@ -32,24 +32,12 @@ pub struct SavedWindow {
     pub focus_mode: bool,
     #[serde(default, rename = "tab")]
     pub tabs: Vec<SavedTab>,
-    #[serde(default, rename = "park", skip_serializing_if = "Vec::is_empty")]
-    pub parked: Vec<SavedPark>,
     /// How the main tab's terminal was split. Absent for one pane, and in a file saved before splits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub main_splits: Option<SavedSplit>,
     /// The sections of the Today screen left open while this repo was on show, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub today_open: Vec<String>,
-    /// The owner's to-dos of this repo snoozed on Today, back the day after.
-    #[serde(default, rename = "todo_snooze", skip_serializing_if = "Vec::is_empty")]
-    pub todo_snoozed: Vec<SavedSnooze>,
-}
-
-/// A to-do the owner snoozed: its text and the day it was snoozed on.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SavedSnooze {
-    pub text: String,
-    pub on: crate::civil_date::Date,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,27 +62,6 @@ pub enum SavedSplit {
         a: Box<SavedSplit>,
         b: Box<SavedSplit>,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Why {
-    Idle,
-    Job,
-    Waiting,
-    Manual,
-    Overflow,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedPark {
-    pub tab: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<Why>,
-    #[serde(default)]
-    pub since_ms: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep: bool,
 }
 
 /// A tab as it was open. `branch` is `Some` for a tab in an agent worktree (`dir` is that
@@ -288,14 +255,11 @@ impl Session {
         }
         for (at, window) in old.iter().enumerate().filter(|(at, _)| absorbs[*at] != *at) {
             let target = &mut merged[slots[absorbs[at]]];
-            for (index, tab) in window.tabs.iter().enumerate() {
+            for tab in &window.tabs {
                 if matches!(tab, SavedTab::Main) {
                     continue;
                 }
-                let moved = target.tabs.len();
                 target.tabs.push(tab.clone());
-                let parks = window.parked.iter().filter(|park| park.tab == index);
-                target.parked.extend(parks.map(|park| SavedPark { tab: moved, ..*park }));
             }
         }
         let changed = merged != old;
@@ -343,10 +307,8 @@ mod tests {
             active: 0,
             focus_mode: false,
             tabs: tabs.collect(),
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         }
     }
 
@@ -424,21 +386,6 @@ mod tests {
         assert_eq!(session.windows[0], other);
     }
 
-    #[test]
-    fn a_merged_tab_keeps_its_park_mark_at_its_new_place() {
-        let mut feature = linked_window("/w/web-feat-a", &["/w/web-feat-a"]);
-        feature.parked =
-            vec![SavedPark { tab: 1, why: Some(Why::Manual), since_ms: 5, keep: false }];
-        let mut session =
-            Session { windows: vec![linked_window("/w/web", &["/w/web/src"]), feature] };
-        assert!(session.merge_linked(main_of));
-        assert_eq!(session.windows.len(), 1);
-        assert_eq!(
-            session.windows[0].parked,
-            vec![SavedPark { tab: 2, why: Some(Why::Manual), since_ms: 5, keep: false }]
-        );
-    }
-
     fn window() -> SavedWindow {
         SavedWindow {
             dir: PathBuf::from("/work/web"),
@@ -467,10 +414,8 @@ mod tests {
                     account: None,
                 })),
             ],
-            parked: Vec::new(),
             main_splits: None,
             today_open: Vec::new(),
-            todo_snoozed: Vec::new(),
         }
     }
 
@@ -519,10 +464,8 @@ mod tests {
                     active: 0,
                     focus_mode: false,
                     tabs: vec![SavedTab::Main],
-                    parked: Vec::new(),
                     main_splits: None,
                     today_open: Vec::new(),
-                    todo_snoozed: Vec::new(),
                 },
             ],
         };
@@ -612,42 +555,15 @@ mod tests {
     }
 
     #[test]
-    fn parking_round_trips_and_an_old_file_loads_unparked() {
-        let home = tempfile::tempdir().unwrap();
-        let paths = TidewatchPaths::new(home.path());
-        let mut parked = window();
-        parked.parked = vec![
-            SavedPark { tab: 1, why: Some(Why::Waiting), since_ms: 42, keep: false },
-            SavedPark { tab: 2, why: None, since_ms: 0, keep: true },
-        ];
-        let session = Session { windows: vec![parked] };
-        session.save(&paths).unwrap();
-        let text = std::fs::read_to_string(paths.session_file()).unwrap();
-        assert!(text.contains("[[window.park]]") && text.contains("why = \"waiting\""), "{text}");
-        assert_eq!(Session::load(&paths), session);
-
-        let plain = toml::to_string(&Session { windows: vec![window()] }).unwrap();
-        assert!(!plain.contains("park"), "{plain}");
-        let old: Session =
-            toml::from_str("[[window]]\ndir = \"/a\"\n[[window.tab]]\nkind = \"main\"\n").unwrap();
-        assert_eq!(old.windows[0].parked, []);
-    }
-
-    #[test]
-    fn every_reason_has_a_snake_case_word() {
-        let cases = [
-            (Why::Idle, "idle"),
-            (Why::Job, "job"),
-            (Why::Waiting, "waiting"),
-            (Why::Manual, "manual"),
-            (Why::Overflow, "overflow"),
-        ];
-        for (why, word) in cases {
-            let text =
-                toml::to_string(&SavedPark { tab: 0, why: Some(why), since_ms: 0, keep: false })
-                    .unwrap();
-            assert!(text.contains(&format!("why = \"{word}\"")), "{text}");
-        }
+    fn an_old_file_with_park_marks_and_snoozed_to_dos_still_loads() {
+        let old: Session = toml::from_str(
+            "[[window]]\ndir = \"/a\"\ntoday_open = [\"moving\"]\n[[window.tab]]\nkind = \"main\"\n[[window.park]]\ntab = 1\nwhy = \"waiting\"\nsince_ms = 42\n[[window.todo_snooze]]\ntext = \"x\"\non = \"2026-11-01\"\n",
+        )
+        .unwrap();
+        assert_eq!(old.windows[0].tabs.len(), 1);
+        assert_eq!(old.windows[0].today_open, ["moving"]);
+        let text = toml::to_string(&old).unwrap();
+        assert!(!text.contains("park") && !text.contains("todo_snooze"), "{text}");
     }
 
     #[test]

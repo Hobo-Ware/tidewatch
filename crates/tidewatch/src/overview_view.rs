@@ -1,10 +1,7 @@
 //! The Today screen (Cmd+0, the Overview): it replaces the terminal area with a header (the title,
 //! with the agent counts as its tooltip, and the repo chips with two repos or more), a main column
-//! (Needs you now, Moving, then To-dos and Idle folded) and a right rail (Coming up, then Waiting
-//! on events, Parked, and Finished today folded). When the
-//! rail stacks under the column, Coming up moves up under Moving, so the screen reads in the order
-//! of the plan. A count is drawn once: in its section's head. A click on a row jumps to its
-//! tab. Also the face and the count of the Today row in the chat list.
+//! (Needs you now, Moving, then Idle folded) and a right rail (Finished today folded). A count is
+//! drawn once: in its section's head. A click on a row jumps to its tab. Also the face and the count of the Today row in the chat list.
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Painter, Pos2, Rect, ScrollArea, Sense,
@@ -13,7 +10,6 @@ use egui::{
 use jiff::tz::TimeZone;
 use stdusk_egui::colors;
 
-use crate::agenda::{self, Day};
 use crate::brand;
 use crate::commands::Command;
 use crate::mascot::{self, Pose};
@@ -30,8 +26,6 @@ use crate::screen_kit::TEXT_TAG;
 use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, TEXT_TITLE, button_width, heading};
 use crate::status_view;
 use crate::today_folds::Fold;
-use crate::todo_answers::{Answers, TodoClick};
-use tidewatch_core::civil_date::Date;
 use tidewatch_core::panel_view::Tone;
 
 const SIDE: f32 = crate::layout::EDGE;
@@ -119,24 +113,17 @@ impl State {
 
 /// What the rail lists.
 #[derive(Default)]
-pub(crate) struct Sections<'a> {
-    pub(crate) agenda: &'a [Day],
+pub(crate) struct Sections {
     /// The wall clock in unix seconds: what Finished today counts as today.
     pub(crate) now_secs: i64,
-    /// The owner's answers to the to-dos and today's date, which hide what was answered or snoozed.
-    pub(crate) answers: Option<(&'a Answers, Date)>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Out {
     /// The tab whose card was clicked.
     pub(crate) jump: Option<u64>,
-    /// The row of Coming up that was clicked, or whose Decide was.
-    pub(crate) agenda: Option<usize>,
     /// The tab whose Needs you card had a ready answer chosen, and the choice.
     pub(crate) answer: Option<(u64, Click)>,
-    /// The to-do whose Done, Not mine or Snooze was clicked.
-    pub(crate) todo: Option<TodoClick>,
 }
 
 /// Draws the Overview in `area` and returns what the user clicked.
@@ -145,19 +132,14 @@ pub(crate) fn show(
     area: Rect,
     overview: &Overview,
     state: &mut State,
-    sections: &Sections<'_>,
+    sections: &Sections,
 ) -> Out {
     ui.painter().rect_filled(area, 0.0, brand::ground());
     let board = overview.board(state.repo.as_deref());
     state.repo = state.repo.take().filter(|repo| board.chips.iter().any(|c| c.label == *repo));
     let head_h = header(ui, area, &board, state);
     let board = overview.board(state.repo.as_deref());
-    let agenda = crate::agenda::narrow(sections.agenda, state.repo.as_deref());
-    let mut inbox = overview_inbox::build(&board, &agenda);
-    if let Some((answers, today)) = sections.answers {
-        answers.hide(&mut inbox, today);
-    }
-    let rail = agenda::rail(&agenda);
+    let inbox = overview_inbox::build(&board);
     let zone = TimeZone::system();
     let rows = board.needs.iter().chain(&board.working).chain(&board.waiting).chain(&board.idle);
     let done = finished_today(rows, sections.now_secs, &zone);
@@ -181,8 +163,7 @@ pub(crate) fn show(
             child
         };
         let mut main = column(top, main_w);
-        let dated: &[Day] = if stacked { &rail.dated } else { &[] };
-        main_column(&mut main, (main_w, body.height()), (&board, &inbox, dated), state, &mut out);
+        main_column(&mut main, (main_w, body.height()), (&board, &inbox), state, &mut out);
         let rail_at = if stacked {
             pos2(top.x, main.min_rect().bottom() + SECTION_GAP)
         } else {
@@ -190,9 +171,7 @@ pub(crate) fn show(
         };
         let rail_w = if stacked { width } else { rail_w };
         let mut rail_ui = column(rail_at, rail_w);
-        let dated: &[Day] = if stacked { &[] } else { &rail.dated };
-        let lists = overview_rail::Lists { dated, rail: &rail, finished: &done };
-        overview_rail::show(&mut rail_ui, rail_w, &lists, (state, &zone), &mut out);
+        overview_rail::show(&mut rail_ui, rail_w, &done, (state, &zone), &mut out);
         let used = main.min_rect().union(rail_ui.min_rect());
         ui.allocate_rect(used, Sense::hover());
     });
@@ -379,12 +358,11 @@ fn empty(ui: &mut Ui) {
 }
 
 /// What the main column draws, top to bottom: Needs you now, Moving (rows show up to four step
-/// lines when everything fits the `viewport` height, else two), Coming up when `dated` holds it
-/// (the stacked layout), then To-dos and Idle folded.
+/// lines when everything fits the `viewport` height, else two), then Idle folded.
 fn main_column(
     ui: &mut Ui,
     (width, viewport): (f32, f32),
-    (board, inbox, dated): (&Board, &Inbox, &[Day]),
+    (board, inbox): (&Board, &Inbox),
     state: &mut State,
     out: &mut Out,
 ) {
@@ -425,21 +403,6 @@ fn main_column(
             state.toggle(Fold::Working);
         }
         ui.add_space(SECTION_GAP);
-    }
-    if !dated.is_empty() {
-        out.agenda = out.agenda.or(overview_rail::coming_up(ui, width, dated));
-        ui.add_space(SECTION_GAP);
-    }
-    if !inbox.todos.is_empty() || !inbox.finished.is_empty() {
-        let open = (state.is_open(Fold::Todos), state.is_open(Fold::FinishedTodos));
-        let drawn = overview_inbox_view::todos(ui, width, inbox, open, board, out);
-        ui.add_space(SECTION_GAP);
-        if drawn.toggled_todos {
-            state.toggle(Fold::Todos);
-        }
-        if drawn.toggled_finished {
-            state.toggle(Fold::FinishedTodos);
-        }
     }
     if !idle.rows.is_empty() {
         let drawn =

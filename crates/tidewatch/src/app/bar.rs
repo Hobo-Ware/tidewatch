@@ -4,6 +4,7 @@
 use super::{Tidewatch, slow};
 use crate::agent_status_line::Fact;
 use crate::top_facts::{self, Facts};
+use tidewatch_core::kind::Kind;
 
 const NOTE_HINT: &str = "Hover a line and press + to leave a note";
 
@@ -18,7 +19,7 @@ impl Tidewatch {
         }
     }
 
-    pub(super) fn apply_title_clicks(&mut self, clicks: top_facts::Clicks) {
+    pub(super) fn apply_title_clicks(clicks: top_facts::Clicks) {
         if let Some(id) = clicks.cancel_slow {
             slow::cancel(id);
         }
@@ -40,7 +41,7 @@ impl Tidewatch {
         let stage = self
             .progress
             .ledger(active_id)
-            .and_then(|known| crate::progress_model::step(&known.ledger, Default::default()));
+            .and_then(|known| crate::progress_model::step(&known.ledger, Kind::default()));
         [
             stage.map(|step| Fact::Stage(stage_text(&step))),
             job.map(Fact::Job),

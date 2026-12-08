@@ -60,7 +60,6 @@ struct List {
     asked: Asked,
     texts: Vec<(String, Rect)>,
     dots: Vec<(egui::Pos2, f32, egui::Color32)>,
-    tone: crate::park::Tone,
 }
 
 impl List {
@@ -77,22 +76,9 @@ impl List {
             asked: Asked::default(),
             texts: Vec::new(),
             dots: Vec::new(),
-            tone: crate::park::Tone::Muted,
         };
         list.frame(Vec::new());
         list
-    }
-
-    fn rows(&self) -> Vec<pill::Row> {
-        (0..self.sections.len())
-            .flat_map(|group| self.tabs.parked_in(group))
-            .map(|(index, tab)| pill::Row {
-                index,
-                name: tab.title.clone(),
-                face: Face::of("Builder", "claude", None),
-                line: crate::park::Line { text: "Idle 6h".into(), tone: self.tone },
-            })
-            .collect()
     }
 
     fn frame(&mut self, events: Vec<Event>) {
@@ -105,7 +91,6 @@ impl List {
             ..Default::default()
         };
         let mut actions = Vec::new();
-        let rows = self.rows();
         let needs = [("web".to_owned(), 0)];
         let mut out = ListOut::default();
         let output = self.ctx.run_ui(raw, |ui| {
@@ -113,8 +98,6 @@ impl List {
                 let inputs = Inputs {
                     tabs: &self.tabs,
                     sections: &self.sections,
-                    parked: (!rows.is_empty())
-                        .then_some((rows.as_slice(), crate::dev_view::Popover::OnClick)),
                     today: Today { on: self.today_on, line: today_line(0, 0), needs: &needs },
                     now: self.time,
                     signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
@@ -145,28 +128,11 @@ impl List {
         }
     }
 
-    fn park(&mut self, pane: u32) {
-        let id = self.tabs.items().iter().find(|tab| order_of(tab) == pane).unwrap().id;
-        self.tabs.set_park(id, crate::park::Park { why: crate::park::Why::Idle, since_ms: 0 });
-    }
-
-    fn placed(&self) -> pill::Placed {
-        self.ctx.data(|data| data.get_temp(pill::placed_id())).unwrap_or_default()
-    }
-
-    fn pill_center(&self) -> egui::Pos2 {
-        self.placed().pill.expect("the pill is drawn").center()
-    }
-
     fn click(&mut self, at: egui::Pos2) {
         self.pointer(at);
         self.button(at, true);
         self.button(at, false);
         self.frame(Vec::new());
-    }
-
-    fn parked(&self) -> Vec<u32> {
-        self.tabs.parked_in(0).map(|(_, tab)| order_of(tab)).collect()
     }
 
     fn center(&self, position: usize) -> egui::Pos2 {
@@ -323,15 +289,6 @@ fn the_today_line_says_who_needs_you_and_who_works() {
 fn a_rows_second_line_is_the_lead_job_else_the_status() {
     assert_eq!(row_line(Some("21% \u{b7} 1h".into()), "Working".into()), "21% \u{b7} 1h");
     assert_eq!(row_line(None, "Needs you".into()), "Needs you");
-}
-
-#[test]
-fn the_list_parks_by_the_rows_that_fit_and_one_less_while_the_pill_shows() {
-    let fit = fits(ROW_H * 8.0 + HEAD_H + ROW_H);
-    assert_eq!(fit, Fits { alone: 8, with_pill: 7 });
-    assert_eq!(fits(10.0), Fits { alone: 1, with_pill: 1 }, "never below one");
-    let list = List::new();
-    assert!(list.out.fits.is_some_and(|fits| fits.alone >= 1));
 }
 
 #[test]
@@ -583,7 +540,6 @@ fn the_selected_row_has_the_teal_nav_fill_and_no_other_row_does() {
         let inputs = Inputs {
             tabs: &list.tabs,
             sections: &list.sections,
-            parked: None,
             today: Today { on: false, line: String::new(), needs: &needs },
             now: 0.0,
             signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
@@ -706,27 +662,6 @@ fn the_tooltip_names_the_worktree_under_the_work() {
     assert_eq!(got, "Fix login\nbrave-otter\nTab 12");
 }
 
-fn parked_list() -> List {
-    let mut list = List::new();
-    list.tabs.apply(Action::Select(1), || unreachable!());
-    list.park(2);
-    list.park(3);
-    list.frame(Vec::new());
-    list.frame(Vec::new());
-    list
-}
-
-#[test]
-fn the_list_draws_the_tabs_that_are_not_parked_and_a_pill_under_them_that_counts_the_rest() {
-    let list = parked_list();
-    assert_eq!(list.rects.len(), 2);
-    let placed = list.placed();
-    let pill = placed.pill.expect("a pill");
-    assert!(pill.top() >= list.rects[1].bottom());
-    assert!(list.text("Parked 2").is_some(), "{:?}", list.texts);
-    assert_eq!(placed.rows, Vec::<Rect>::new(), "the list is closed until it is clicked");
-}
-
 #[test]
 fn today_is_a_row_like_the_tabs_a_click_shows_it_and_a_click_on_a_tab_leaves_it() {
     let cases = [
@@ -746,41 +681,6 @@ fn today_is_a_row_like_the_tabs_a_click_shows_it_and_a_click_on_a_tab_leaves_it(
     }
 }
 
-#[test]
-fn the_parked_row_spans_the_list_and_keeps_clear_of_new_agent_and_the_rows() {
-    let list = parked_list();
-    let pill = list.placed().pill.expect("a pill");
-    let button = list.text(NEW_AGENT).expect("the New agent button");
-    let button_top = HEIGHT - 8.0 - FOOTER_H + 8.0;
-    assert!(button.top() >= button_top, "{button:?}");
-    assert!(button_top - pill.bottom() >= 12.0, "a clear gap above New agent: {pill:?}");
-    assert!(pill.top() >= list.rects.last().unwrap().bottom(), "{pill:?}");
-    assert!((pill.width() - (WIDTH - 16.0 - 2.0 * ROW_INSET)).abs() < 1.0, "full width: {pill:?}");
-}
-
-#[test]
-fn nothing_parked_and_nothing_dragged_draws_no_pill() {
-    let list = List::new();
-    assert_eq!(list.placed().pill, None);
-    assert!(list.texts.iter().all(|(text, _)| !text.starts_with("Parked")));
-}
-
-#[test]
-fn the_pill_sits_under_every_section_whichever_repo_is_on_show() {
-    let mut list = two_repos();
-    list.tabs.apply(Action::Select(1), || unreachable!());
-    list.park(3);
-    list.frame(Vec::new());
-    list.frame(Vec::new());
-    let pill = list.placed().pill.expect("web's pill");
-    let last = list.rects.last().unwrap();
-    assert!(pill.top() >= last.bottom(), "under api's rows too: {pill:?} {last:?}");
-    list.tabs.apply(Action::Select(5), || unreachable!());
-    list.frame(Vec::new());
-    assert_eq!(list.placed().pill, Some(pill), "api on show keeps web's parked tab in the pill");
-    assert!(list.text("Parked 1").is_some(), "{:?}", list.texts);
-}
-
 fn row_rects(list: &List) -> Vec<(usize, Rect)> {
     let mut rows = list.out.rows.clone();
     rows.sort_by_key(|(index, _)| *index);
@@ -791,191 +691,16 @@ fn row_rects(list: &List) -> Vec<(usize, Rect)> {
 fn selecting_a_row_in_another_repo_moves_no_row_and_no_head() {
     let mut list = two_repos();
     list.tabs.apply(Action::Select(1), || unreachable!());
-    list.park(3);
     list.frame(Vec::new());
     list.frame(Vec::new());
     let before = row_rects(&list);
     let heads = (list.text("web"), list.text("api"));
-    let pill = list.placed().pill.expect("the pill shows a parked tab");
     let api_tab = before.iter().find(|(index, _)| *index == 5).expect("api's tab row").1;
     list.click(api_tab.center());
     assert_eq!(list.tabs.active(), 5, "the api tab is selected");
     list.frame(Vec::new());
     assert_eq!(row_rects(&list), before, "every row keeps its place");
     assert_eq!((list.text("web"), list.text("api")), heads, "both heads keep their place");
-    assert_eq!(list.placed().pill, Some(pill), "the pill keeps its place");
-}
-
-fn open_parked_list() -> List {
-    let mut list = parked_list();
-    let at = list.pill_center();
-    list.click(at);
-    list.frame(Vec::new());
-    list
-}
-
-#[test]
-fn the_parked_list_has_a_section_label_and_48_px_rows_that_never_overlap() {
-    let list = open_parked_list();
-    let placed = list.placed();
-    let label = list.text("PARKED \u{b7} 2").unwrap_or_else(|| panic!("{:?}", list.texts));
-    assert!(list.text("Click to bring back").is_some());
-    assert_eq!(placed.rows.len(), 2);
-    assert!(placed.rows[0].top() >= label.bottom(), "room under the label: {label:?}");
-    for rect in &placed.rows {
-        assert_eq!(rect.height(), 48.0);
-    }
-    assert!(placed.rows[0].bottom() <= placed.rows[1].top());
-}
-
-#[test]
-fn a_parked_row_has_a_dot_in_its_reasons_colour_before_a_muted_line() {
-    use crate::park::Tone;
-    let cases =
-        [(Tone::Teal, brand::teal()), (Tone::Blue, brand::blue()), (Tone::Muted, brand::faint())];
-    for (tone, want) in cases {
-        let mut list = parked_list();
-        list.tone = tone;
-        let at = list.pill_center();
-        list.click(at);
-        for _ in 0..8 {
-            list.frame(Vec::new());
-        }
-        let rows = list.placed().rows;
-        let line = list
-            .texts
-            .iter()
-            .find(|(text, rect)| text == "Idle 6h" && rows[0].contains_rect(*rect))
-            .map(|(_, rect)| *rect)
-            .expect("the first row's reason line");
-        let dot = list
-            .dots
-            .iter()
-            .find(|(center, radius, fill)| {
-                *radius == 3.0 && *fill == want && rows[0].contains(*center)
-            })
-            .unwrap_or_else(|| panic!("no {want:?} dot in {:?}", list.dots));
-        assert!(dot.0.x < line.left(), "{dot:?} {line:?}");
-        assert!((dot.0.y - line.center().y).abs() <= 1.5, "{dot:?} {line:?}");
-    }
-}
-
-#[test]
-fn a_click_on_the_pill_opens_the_list_and_a_click_on_a_row_brings_that_tab_back_selected() {
-    let mut list = parked_list();
-    let at = list.pill_center();
-    list.click(at);
-    list.frame(Vec::new());
-    let rows = list.placed().rows;
-    assert_eq!(rows.len(), 2, "one row per parked tab, in the order of the tabs");
-    let pill = list.placed().pill.unwrap();
-    assert!(
-        rows[1].bottom() < pill.top(),
-        "the list opens over the pinned pill: {rows:?} {pill:?}"
-    );
-    assert!(list.text("Idle 6h").is_some());
-    let second = rows[1].center();
-    list.seen.clear();
-    list.click(second);
-    assert_eq!(list.seen, [Action::Select(3)]);
-    assert_eq!(list.parked(), [2], "the other one is still parked");
-    assert_eq!(order_of(&list.tabs.items()[list.tabs.active()]), 3);
-    list.frame(Vec::new());
-    assert_eq!(list.rects.len(), 3, "the tab is back in the list");
-}
-
-#[test]
-fn the_pill_list_names_each_tab_and_says_why_it_left() {
-    let list = open_parked_list();
-    let names: Vec<_> = list.texts.iter().map(|(text, _)| text.as_str()).collect();
-    assert!(names.contains(&"shell 2") && names.contains(&"shell 3"), "{names:?}");
-}
-
-#[test]
-fn a_row_dragged_onto_the_pill_is_parked_and_the_rows_it_passed_stay_in_order() {
-    let mut list = List::new();
-    list.tabs.apply(Action::Select(2), || unreachable!());
-    list.park(3);
-    list.frame(Vec::new());
-    list.frame(Vec::new());
-    let (from, onto) = (list.center(2), list.pill_center());
-    list.seen.clear();
-    list.drag(from, onto);
-    assert_eq!(list.seen.iter().filter(|a| matches!(a, Action::Park(_))).count(), 1);
-    assert_eq!(list.moves(), Vec::<Action>::new(), "nothing swapped on the way");
-    assert_eq!(list.parked(), [2, 3]);
-    assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
-}
-
-#[test]
-fn with_nothing_parked_a_drag_shows_a_place_to_drop_and_dropping_there_parks_the_tab() {
-    let mut list = List::new();
-    list.tabs.apply(Action::Select(1), || unreachable!());
-    list.frame(Vec::new());
-    let from = list.center(3);
-    list.pointer(from);
-    list.button(from, true);
-    for step in 1..=4 {
-        list.pointer(from + vec2(step as f32 * 3.0, 1.0));
-    }
-    list.frame(Vec::new());
-    assert!(list.text("Drop to park").is_some(), "{:?}", list.texts);
-    let onto = list.pill_center();
-    list.pointer(onto);
-    list.frame(Vec::new());
-    list.button(onto, false);
-    list.frame(Vec::new());
-    list.frame(Vec::new());
-    assert_eq!(list.parked(), [3]);
-    assert!(list.text("Parked 1").is_some(), "{:?}", list.texts);
-}
-
-#[test]
-fn a_row_let_go_beside_the_pill_is_not_parked() {
-    let mut list = parked_list();
-    let (from, beside) = (list.center(1), list.pill_center() + vec2(0.0, 80.0));
-    list.drag(from, beside);
-    assert_eq!(list.parked(), [2, 3]);
-}
-
-#[test]
-fn the_main_row_cannot_be_dropped_on_the_pill() {
-    let mut list = parked_list();
-    let (main, onto) = (list.center(0), list.pill_center());
-    list.drag(main, onto);
-    assert_eq!(list.seen.iter().filter(|action| matches!(action, Action::Park(_))).count(), 0);
-    assert_eq!(list.parked(), [2, 3]);
-}
-
-fn open_menu(list: &mut List, at: egui::Pos2) {
-    list.pointer(at);
-    for pressed in [true, false] {
-        list.frame(vec![Event::PointerButton {
-            pos: at,
-            button: PointerButton::Secondary,
-            pressed,
-            modifiers: egui::Modifiers::default(),
-        }]);
-    }
-    list.frame(Vec::new());
-}
-
-#[test]
-fn a_right_click_on_a_row_offers_park_and_never_park_and_the_main_row_offers_neither() {
-    let mut list = List::new();
-    let at = list.center(1);
-    open_menu(&mut list, at);
-    assert!(list.text("Park").is_some(), "{:?}", list.texts);
-    let keep = list.text("Never park this tab").expect("never park").center();
-    list.seen.clear();
-    list.click(keep);
-    assert_eq!(list.seen, [Action::ToggleKeep(1)]);
-    assert!(list.tabs.items()[1].keep);
-
-    let mut main = List::new();
-    let at = main.center(0);
-    open_menu(&mut main, at);
-    assert!(main.texts.iter().all(|(text, _)| text != "Park"), "{:?}", main.texts);
 }
 
 #[test]
@@ -1012,7 +737,6 @@ fn agent_shapes<'b>(
             let inputs = Inputs {
                 tabs,
                 sections: &sections,
-                parked: None,
                 today: Today { on: false, line: String::new(), needs: &needs },
                 now: 0.0,
                 signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
@@ -1154,7 +878,6 @@ fn redraw_in_an_agent_rows_right_click_menu_hands_the_choice_to_the_frame() {
             let inputs = Inputs {
                 tabs: &tabs,
                 sections: &sections,
-                parked: None,
                 today: Today { on: false, line: String::new(), needs: &needs },
                 now: 0.0,
                 signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
