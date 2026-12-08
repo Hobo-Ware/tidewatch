@@ -1,7 +1,6 @@
 //! A chat message cut into the pieces the Reader draws itself: fenced code blocks (with their own
-//! copy button), top-level blockquotes (a quiet panel with a quote mark) and, in an agent's
-//! message, the `Done` / `Needs you` / `Next` heading lines as captions. Everything between them
-//! stays markdown for the renderer. Pure.
+//! copy button) and top-level blockquotes (a quiet panel with a quote mark). Everything between
+//! them stays markdown for the renderer. Pure.
 
 use egui::epaint::CubicBezierShape;
 use egui::epaint::text::{LayoutJob, TextWrapping};
@@ -9,19 +8,16 @@ use egui::{
     Color32, CornerRadius, Frame, Margin, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
-use tidewatch_core::{end_block, github_html};
+use tidewatch_core::github_html;
 
 use crate::brand;
 use crate::code_block::{self, Look};
 use crate::links::{closes_fence, fence_of};
 use crate::md_blocks;
 use crate::md_view;
-use crate::screen_kit::{body, heading};
+use crate::screen_kit::body;
 
 const PIECE_GAP: f32 = 8.0;
-const CAPTION_PX: f32 = 13.0;
-const CAPTION_ABOVE: f32 = 10.0;
-const CAPTION_BELOW: f32 = 2.0;
 const QUOTE_RADIUS: u8 = 10;
 const THUMB_W: f32 = 44.0;
 const THUMB_H: f32 = 32.0;
@@ -38,22 +34,19 @@ pub(crate) enum Piece<'a> {
     Code { lang: Option<&'a str>, text: String },
     Quote(String),
     Image(String),
-    Caption(&'static str),
 }
 
 /// Cuts `md` at its top-level fences and quotes (up to 3 spaces of indent; a fence inside a quote
-/// stays with the renderer, and so do a fence or a quote inside a list item, wherever they sit) and, with
-/// `captions`, at the end block's heading-only lines. A fence the message never closes runs to its
-/// end, as in CommonMark.
-pub(crate) fn pieces(md: &str, captions: bool) -> Vec<Piece<'_>> {
-    let heads = if captions { end_block::caption_lines(&outside_fences(md)) } else { Vec::new() };
+/// stays with the renderer, and so do a fence or a quote inside a list item, wherever they sit). A
+/// fence the message never closes runs to its end, as in CommonMark.
+pub(crate) fn pieces(md: &str) -> Vec<Piece<'_>> {
     let mut out = Vec::new();
     let mut prose = 0..0;
     let mut open: Option<Open<'_>> = None;
     let mut quote: Vec<&str> = Vec::new();
     let lists = md_blocks::list_spans(md);
     let mut at = 0;
-    for (index, line) in md.split_inclusive('\n').enumerate() {
+    for line in md.split_inclusive('\n') {
         let end = at + line.len();
         let inside = open.is_none() && lists.iter().any(|span| span.contains(&at));
         let lazy = open.is_none() && !inside && continues_quote(&quote, line);
@@ -87,10 +80,6 @@ pub(crate) fn pieces(md: &str, captions: bool) -> Vec<Piece<'_>> {
         } else if let Some(fence) = opens(line) {
             push_prose(&mut out, &md[prose.clone()]);
             open = Some(fence);
-        } else if let Some((_, caption)) = heads.iter().find(|(i, _)| *i == index) {
-            push_prose(&mut out, &md[prose.clone()]);
-            out.push(Piece::Caption(caption));
-            prose = end..end;
         } else {
             prose.end = end;
         }
@@ -158,26 +147,6 @@ fn fence_open(quote: &[&str]) -> bool {
     open.is_some()
 }
 
-/// `md` with the lines of its fenced blocks blanked, so a heading inside code is not a heading.
-fn outside_fences(md: &str) -> String {
-    let mut open: Option<(char, usize)> = None;
-    md.split_inclusive('\n')
-        .map(|line| match (open, opens(line)) {
-            (Some(fence), _) => {
-                if closes_fence(line, fence) {
-                    open = None;
-                }
-                "\n"
-            }
-            (None, Some(fence)) => {
-                open = Some((fence.mark, fence.run));
-                "\n"
-            }
-            (None, None) => line,
-        })
-        .collect()
-}
-
 fn push_prose<'a>(out: &mut Vec<Piece<'a>>, chunk: &'a str) {
     if !chunk.trim().is_empty() {
         out.push(Piece::Markdown(chunk));
@@ -224,16 +193,13 @@ fn opens(line: &str) -> Option<Open<'_>> {
 
 /// Draws `md` as a chat message: markdown where the renderer is good, and the pieces above where
 /// the Reader draws its own. `look` is what the code blocks sit on.
-pub(crate) fn show(ui: &mut Ui, md: &str, captions: bool, look: Look) {
+pub(crate) fn show(ui: &mut Ui, md: &str, look: Look) {
     let md = github_html::scrub(md);
-    let parts = pieces(&md, captions);
+    let parts = pieces(&md);
     let column = ui.max_rect().x_range();
     ui.shrink_clip_rect(Rect::from_x_y_ranges(column, ui.clip_rect().y_range()));
     for (index, piece) in parts.iter().enumerate() {
-        if index > 0
-            && !matches!(piece, Piece::Caption(_))
-            && !matches!(parts[index - 1], Piece::Caption(_))
-        {
+        if index > 0 {
             ui.add_space(PIECE_GAP);
         }
         ui.push_id(index, |ui| match piece {
@@ -243,7 +209,6 @@ pub(crate) fn show(ui: &mut Ui, md: &str, captions: bool, look: Look) {
             }
             Piece::Quote(text) => quote(ui, text, look),
             Piece::Image(label) => image_chip(ui, label),
-            Piece::Caption(text) => caption(ui, text),
         });
     }
 }
@@ -400,12 +365,6 @@ fn paint_quote_mark(ui: &Ui, rect: Rect) {
     }
 }
 
-fn caption(ui: &mut Ui, text: &str) {
-    ui.add_space(CAPTION_ABOVE);
-    ui.label(egui::RichText::new(text).font(heading(CAPTION_PX)).color(brand::muted()));
-    ui.add_space(CAPTION_BELOW);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -444,7 +403,7 @@ mod tests {
             ),
         ];
         for (input, want) in cases {
-            assert_eq!(pieces(input, false), want, "input {input:?}");
+            assert_eq!(pieces(input), want, "input {input:?}");
         }
     }
 
@@ -456,49 +415,15 @@ mod tests {
             "1. step\n\n   ```\n   code\n   ```",
         ];
         for input in cases {
-            assert_eq!(pieces(input, false), [Piece::Markdown(input)], "input {input:?}");
+            assert_eq!(pieces(input), [Piece::Markdown(input)], "input {input:?}");
         }
         assert_eq!(
-            pieces("- a\n\n```\nafter\n```", false),
+            pieces("- a\n\n```\nafter\n```"),
             [Piece::Markdown("- a\n\n"), code(None, "after")]
         );
     }
 
-    #[test]
-    fn the_end_block_headings_become_captions_only_for_the_agent() {
-        let text = "Shipped it.\n\n**Done**\n- a\n\n**Needs you**\n- nothing\n\n**Next**\n- b\n";
-        let with = pieces(text, true);
-        assert_eq!(
-            with,
-            [
-                Piece::Markdown("Shipped it.\n\n"),
-                Piece::Caption("Done"),
-                Piece::Markdown("- a\n\n"),
-                Piece::Caption("Needs you"),
-                Piece::Markdown("- nothing\n\n"),
-                Piece::Caption("Next"),
-                Piece::Markdown("- b\n"),
-            ]
-        );
-        assert_eq!(pieces(text, false), [Piece::Markdown(text)]);
-    }
-
-    #[test]
-    fn a_sentence_or_a_fenced_line_that_looks_like_a_heading_is_no_caption() {
-        let cases = [
-            "Done with the refactor.\n\nNext time I will test more.",
-            "**Done:** x\n**Needs you:** y\n**Next:** z",
-            "**Done**\n```\n**Needs you**\n```\n**Next**\n- z",
-        ];
-        for input in cases {
-            assert!(
-                pieces(input, true).iter().all(|piece| !matches!(piece, Piece::Caption(_))),
-                "input {input:?}"
-            );
-        }
-    }
-
-    fn draw(md: &str, captions: bool) -> FullOutput {
+    fn draw(md: &str) -> FullOutput {
         let ctx = crate::fonts::test_context();
         let mut out = None;
         for _ in 0..2 {
@@ -508,7 +433,7 @@ mod tests {
             };
             out = Some(ctx.run_ui(raw, |ui| {
                 ui.set_width(500.0);
-                crate::reader_chat_view::chat_text(ui, |ui| show(ui, md, captions, Look::agent()));
+                crate::reader_chat_view::chat_text(ui, |ui| show(ui, md, Look::agent()));
             }));
         }
         out.expect("two frames ran")
@@ -525,43 +450,8 @@ mod tests {
     }
 
     #[test]
-    fn captions_are_13_px_semibold_muted_and_the_body_stays_plain() {
-        let md = "Shipped.\n\n**Done**\n- one\n\n**Needs you**\n- nothing\n\n**Next**\n- two\n";
-        let seen = galleys(&draw(md, true));
-        for name in ["Done", "Needs you", "Next"] {
-            let galley = seen.iter().find(|g| g.text() == name).unwrap_or_else(|| panic!("{name}"));
-            let format = &galley.job.sections[0].format;
-            assert_eq!(format.font_id, heading(13.0), "{name}");
-            assert_eq!(format.color, brand::muted(), "{name}");
-        }
-        let plain = galleys(&draw(md, false));
-        assert!(plain.iter().all(|g| g.job.sections[0].format.font_id != heading(13.0)));
-    }
-
-    #[test]
-    fn a_caption_has_space_above_it() {
-        let tight =
-            galleys(&draw("a\n\n**Done**\n- x\n\n**Needs you**\n- y\n\n**Next**\n- z", true));
-        let top = |text: &str| {
-            tight.iter().position(|g| g.text() == text).unwrap_or_else(|| panic!("{text}"))
-        };
-        assert!(top("Done") > top("a"));
-        let out = draw("a\n\n**Done**\n- x\n\n**Needs you**\n- y\n\n**Next**\n- z", true);
-        let ys: Vec<f32> = out
-            .shapes
-            .iter()
-            .filter_map(|clipped| match &clipped.shape {
-                Shape::Text(text) if matches!(text.galley.text(), "a" | "Done") => Some(text.pos.y),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(ys.len(), 2);
-        assert!(ys[1] - ys[0] > 16.0 + CAPTION_ABOVE - 1.0, "{ys:?}");
-    }
-
-    #[test]
     fn a_fence_in_a_message_is_drawn_by_the_code_block_with_a_copy_button() {
-        let seen: Vec<String> = galleys(&draw("Run it:\n\n```sh\ncargo test\n```\n", true))
+        let seen: Vec<String> = galleys(&draw("Run it:\n\n```sh\ncargo test\n```\n"))
             .iter()
             .map(|g| g.text().to_owned())
             .collect();
@@ -587,24 +477,21 @@ mod tests {
             ("```\n> in code\n```", vec![code(None, "> in code")]),
         ];
         for (input, want) in cases {
-            assert_eq!(pieces(input, false), want, "input {input:?}");
+            assert_eq!(pieces(input), want, "input {input:?}");
         }
     }
 
     #[test]
     fn a_line_that_ends_in_an_image_chip_gives_the_chip_its_own_piece() {
         assert_eq!(
-            pieces("See:\n\n`Image 1`\n", false),
+            pieces("See:\n\n`Image 1`\n"),
             vec![Piece::Markdown("See:\n\n"), Piece::Image("Image 1".to_owned())],
         );
         assert_eq!(
-            pieces("See the run: `Image 2`", false),
+            pieces("See the run: `Image 2`"),
             vec![Piece::Markdown("See the run: "), Piece::Image("Image 2".to_owned())],
         );
-        assert_eq!(
-            pieces("use `Image 1` here", false),
-            vec![Piece::Markdown("use `Image 1` here")]
-        );
+        assert_eq!(pieces("use `Image 1` here"), vec![Piece::Markdown("use `Image 1` here")]);
     }
 
     fn widest(md: &str, width: f32) -> f32 {
@@ -617,7 +504,7 @@ mod tests {
             };
             let _ = ctx.run_ui(raw, |ui| {
                 ui.set_max_width(width);
-                let shown = ui.scope(|ui| show(ui, md, false, Look::agent()));
+                let shown = ui.scope(|ui| show(ui, md, Look::agent()));
                 widest = shown.response.rect.width();
             });
         }
@@ -642,7 +529,7 @@ mod tests {
     #[test]
     fn github_markup_in_a_message_never_reaches_the_screen() {
         let md = "<!-- codex-review-state:v1 {\"a\":1} -->\n<details><summary>More</summary>\n\nat <relative-time datetime=\"2026-10-25T10:00:00Z\">Oct 25</relative-time><br/>done\n</details>";
-        let seen: String = galleys(&draw(md, false)).iter().map(|g| g.text().to_owned()).collect();
+        let seen: String = galleys(&draw(md)).iter().map(|g| g.text().to_owned()).collect();
         assert!(seen.contains("More") && seen.contains("Oct 25") && seen.contains("done"));
         for raw in ["<!--", "<details", "<summary", "<br", "relative-time", "datetime"] {
             assert!(!seen.contains(raw), "{raw} showed in {seen:?}");
@@ -655,7 +542,7 @@ mod tests {
         is verified on a clean install.";
 
     fn quote_of(md: &str) -> String {
-        let parts = pieces(md, false);
+        let parts = pieces(md);
         let quotes: Vec<String> = parts
             .iter()
             .filter_map(|piece| match piece {
@@ -703,14 +590,14 @@ mod tests {
             "> a\n    b",
         ];
         for input in stays_out {
-            let parts = pieces(input, false);
+            let parts = pieces(input);
             assert!(
                 matches!(&parts[0], Piece::Quote(text) if !text.contains('b')),
                 "input {input:?}: {parts:?}"
             );
         }
-        assert_eq!(pieces("> a\nb\nc\n> d", false), [Piece::Quote("a\nb\nc\nd".to_owned())]);
-        assert_eq!(pieces("plain\nlines", false), [Piece::Markdown("plain\nlines")]);
+        assert_eq!(pieces("> a\nb\nc\n> d"), [Piece::Quote("a\nb\nc\nd".to_owned())]);
+        assert_eq!(pieces("plain\nlines"), [Piece::Markdown("plain\nlines")]);
     }
 
     const SCREEN: f32 = 1000.0;
@@ -731,7 +618,7 @@ mod tests {
         let mut shown = None;
         let out = ctx.run_ui(raw, |ui| {
             ui.set_width(width);
-            show(ui, md, false, Look::agent());
+            show(ui, md, Look::agent());
             shown = ui.data(|data| data.get_temp::<QuoteShown>(egui::Id::new("quote-shown")));
         });
         (out, shown.expect("the quote recorded where it drew"))
@@ -881,7 +768,7 @@ mod tests {
         for _ in 0..2 {
             let out = ctx.run_ui(raw.clone(), |ui| {
                 ui.set_width(400.0);
-                show(ui, "> from me", false, Look::user());
+                show(ui, "> from me", Look::user());
             });
             seen = labels(&out);
         }

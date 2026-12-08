@@ -231,7 +231,7 @@ fn show_markdown(ui: &mut Ui, area: Rect, id: egui::Id, text: &str) {
                 ui.add_space(left);
                 ui.vertical(|ui| {
                     ui.set_width(width);
-                    crate::reader_chat_view::web_markdown(ui, text, false);
+                    crate::reader_chat_view::agent_markdown(ui, text);
                 });
             });
             ui.add_space(PAGE_PAD);

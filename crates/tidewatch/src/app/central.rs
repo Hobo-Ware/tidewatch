@@ -398,13 +398,9 @@ impl Tidewatch {
             let now_ms = tidewatch_core::clock::now_ms();
             line.note = self.paused_note(self.tabs.items()[self.tabs.active()].id, now_ms, &zone);
         }
-        line.density = Some(self.chat_prefs.density);
         line.facts = self.strip_facts(self.tabs.items()[self.tabs.active()].id);
         let rect = layout::band_above(terminal, agent_status_line::HEIGHT);
         let out = agent_status_line::show(ui, rect, &line, self.dev_remote_popover);
-        if let Some(density) = out.density {
-            self.set_reader_density(density, ui.ctx());
-        }
         if let Some(choice) = out.choice
             && let Some(agent) = self.tabs.active_pane_mut().agent.as_mut()
         {

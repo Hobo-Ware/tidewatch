@@ -12,8 +12,8 @@
 //! - `TIDEWATCH_DEV_BOX=<text>`: put that text in the reply box once, with the cursor at the `|` in it,
 //!   and `TIDEWATCH_DEV_ENTER=<seconds>` presses Enter in the box that long after startup, for captures
 //!   of a file put into the sentence (pictures and drops go where that cursor stands).
-//! - `TIDEWATCH_DEV_TURNS=open`: open the fold row of every agent turn and every earlier report once,
-//!   as clicks on them do, and every Tidewatch message; `notes` leaves the Tidewatch messages shut.
+//! - `TIDEWATCH_DEV_TURNS=open`: open the work lines of every agent turn once, as clicks on them
+//!   do, and every Tidewatch message; `notes` leaves the Tidewatch messages shut.
 //! - `TIDEWATCH_DEV_READER_SCROLL=<pixels>@<seconds>`: once, that long after startup, scroll the
 //!   transcript up from its bottom by that many pixels, as a wheel does (the jump pill shows).
 //! - `TIDEWATCH_DEV_PICK=<digit>[@<seconds>]`: press that digit once, that long after startup, to pick an option on the open question card.
@@ -33,8 +33,8 @@
 //! - `TIDEWATCH_DEV_SEE=rows,confirm`: give the first agent tab a short chat with Tidewatch's own rows
 //!   (an Auto fix with its why and switch, a live reminder, an old reminder that must not show) and,
 //!   with `confirm`, a conflict message waiting for the first Send of its kind, for captures. `turns`
-//!   seeds agent turns for the turn view instead (a finished one with a question and a later text, a
-//!   follow-up with an earlier report), and `turns,live` adds one that still runs.
+//!   seeds agent turns for the turn view instead (a finished one with four texts and a question, a
+//!   follow-up with one text), and `turns,live` adds one that still runs.
 
 use std::collections::VecDeque;
 
@@ -349,7 +349,7 @@ impl DevReader {
         due
     }
 
-    /// Whether the turns open only their folded updates, not their calls.
+    /// Whether the Tidewatch messages stay shut.
     pub(crate) fn notes_only(&self) -> bool {
         self.notes_only
     }

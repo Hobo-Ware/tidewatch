@@ -130,43 +130,16 @@ impl Default for BudgetPrefs {
     }
 }
 
-/// Whether the emoji of a new chat message play their animation, and how much of each agent turn
-/// the Reader shows.
+/// Whether the emoji of a new chat message play their animation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatPrefs {
     #[serde(default = "on")]
     pub animate_emoji: bool,
-    #[serde(default)]
-    pub density: Density,
 }
 
 impl Default for ChatPrefs {
     fn default() -> Self {
-        Self { animate_emoji: true, density: Density::default() }
-    }
-}
-
-/// How much of a finished agent turn the Reader shows: only the report, the report with its
-/// timeline of updates open, or the timeline with every step named.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Density {
-    Answers,
-    #[default]
-    Updates,
-    Everything,
-}
-
-impl Density {
-    pub const ALL: [Self; 3] = [Self::Answers, Self::Updates, Self::Everything];
-
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Answers => "Answers",
-            Self::Updates => "Updates",
-            Self::Everything => "Everything",
-        }
+        Self { animate_emoji: true }
     }
 }
 
@@ -1312,18 +1285,20 @@ mod tests {
     }
 
     #[test]
-    fn the_reader_shows_updates_until_another_density_is_saved_and_the_choice_survives_a_save() {
+    fn a_density_key_an_older_version_wrote_is_ignored_and_the_rest_of_the_chat_table_loads() {
         let (_home, paths) = paths();
-        assert_eq!(Prefs::load(&paths).chat.density, Density::Updates);
-        write_prefs(&paths, "[chat]\nanimate_emoji = false\n");
-        assert_eq!(Prefs::load(&paths).chat.density, Density::Updates);
-        Prefs::update(&paths, |p| p.chat.density = Density::Everything).unwrap();
-        assert_eq!(Prefs::load(&paths).chat.density, Density::Everything);
-        assert!(!Prefs::load(&paths).chat.animate_emoji);
-        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
-        assert!(text.contains("density = \"everything\""), "{text}");
+        for density in ["answers", "updates", "everything"] {
+            write_prefs(
+                &paths,
+                &format!("[chat]\nanimate_emoji = false\ndensity = \"{density}\"\n"),
+            );
+            assert_eq!(Prefs::load(&paths).chat, ChatPrefs { animate_emoji: false }, "{density}");
+        }
         write_prefs(&paths, "[chat]\ndensity = \"answers\"\n");
-        assert_eq!(Prefs::load(&paths).chat.density, Density::Answers);
+        assert_eq!(Prefs::load(&paths).chat, ChatPrefs::default());
+        Prefs::update(&paths, |p| p.chat.animate_emoji = false).unwrap();
+        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
+        assert!(!text.contains("density"), "{text}");
     }
 
     #[test]

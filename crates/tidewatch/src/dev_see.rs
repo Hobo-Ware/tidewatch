@@ -136,9 +136,8 @@ fn asked(question: &str, options: &[&str], answer: &str, at: i64) -> [Entry; 2] 
 }
 
 /// `TIDEWATCH_DEV_SEE=turns`: three agent turns for captures of the turn view. A finished turn with
-/// two updates, a question answered on the way, its report with a pull request and a text after it;
-/// a short follow-up report that keeps the full one as an earlier report; an answer saved with a
-/// report call and closed with a bare end block; with `live`, a turn that still runs.
+/// four texts, the work between them and a question answered on the way; a follow-up with one text
+/// after a check; an answer with a list and a closing line; with `live`, a turn that still runs.
 pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
     let at = |minutes: i64| now_ms - minutes * MINUTE_MS;
     let mut out = vec![entry(Role::User, "Ship step 8 of the chat redesign.", at(40))];
@@ -160,7 +159,7 @@ pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
     ran(&mut out, "s8", ("Bash", "git push"), at(34));
     out.push(entry(
         Role::Assistant,
-        "Step 8 is merged as https://github.com/acme/demo/pull/418. The fold row replaces the two chips, and the report card reads in one look.\n\n**Done**\n- Merged #418 after the Linux job passed on the retry.\n- One fold row per turn, with the updates and the work between them.\n\n**Needs you**\n- nothing\n\n**Next**\n- Step 9: the density switch in Settings.",
+        "Step 8 is merged as https://github.com/acme/demo/pull/418 after the Linux job passed on the retry.\n\nEvery text of a turn now shows in order, and the work between two texts is one quiet line.",
         at(33),
     ));
     ran(&mut out, "s9", ("Bash", "gh release view"), at(31));
@@ -169,15 +168,11 @@ pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
     ran(&mut out, "f1", ("Bash", "gh pr checks 418"), at(19));
     out.push(entry(
         Role::Assistant,
-        "Checked the merge once more.\n\n**Done**\n- The checks on main are green.\n\n**Needs you**\n- Confirm the release date.\n\n**Next**\n- Tag the release after you confirm.",
+        "Checked the merge once more: the checks on main are green. Confirm the release date and I will tag it.",
         at(18),
     ));
     ran(&mut out, "f2", ("mcp__tidewatch__update_progress", ""), at(18));
-    out.push(entry(
-        Role::Assistant,
-        "**Done**\n- Nothing new\n\n**Needs you**\n- nothing\n\n**Next**\n- wait",
-        at(17),
-    ));
+    out.push(entry(Role::Assistant, "Nothing new since the last check.", at(17)));
     out.push(entry(Role::User, "Can a dropped title be retried?", at(12)));
     out.push(entry(
         Role::Assistant,
@@ -187,7 +182,7 @@ pub(crate) fn turns(now_ms: i64, live: bool) -> Vec<Entry> {
     ran(&mut out, "q1", ("mcp__tidewatch__update_progress", ""), at(11));
     out.push(entry(
         Role::Assistant,
-        "**Done**\n- Proposed a Retry button and a note on Drop\n\n**Needs you**\n- Does the direction look right?\n\n**Next**\n- Build it as a draft PR",
+        "Does the direction look right? If so I will build it as a draft PR.",
         at(10),
     ));
     if live {

@@ -18,51 +18,6 @@ fn a_pull_request_address_becomes_its_number_and_other_links_do_not() {
 }
 
 #[test]
-fn the_summary_is_the_first_paragraph_of_plain_prose_before_the_block() {
-    let cases = [
-        ("Step 8 is merged as #418.\n\n", (Some("Step 8 is merged as #418."), "")),
-        (
-            "Fixed it.\n\nThe cause was the cookie.\n",
-            (Some("Fixed it."), "The cause was the cookie."),
-        ),
-        ("## Summary\nFixed it.\n", (None, "## Summary\nFixed it.")),
-        ("- one\n- two\n", (None, "- one\n- two")),
-        ("1. first\n2. second", (None, "1. first\n2. second")),
-        ("", (None, "")),
-    ];
-    for (before, want) in cases {
-        assert_eq!(summary_split(before), want, "{before:?}");
-    }
-}
-
-#[test]
-fn the_live_line_is_the_first_line_without_its_markdown_marks() {
-    let cases = [
-        ("**Status:** preparing the `docs` PR\n\nmore", "Status: preparing the docs PR"),
-        ("\n\n## Building the release", "Building the release"),
-        ("- Running the tests", "Running the tests"),
-    ];
-    for (text, want) in cases {
-        assert_eq!(plain_line(text), want, "{text:?}");
-    }
-}
-
-#[test]
-fn a_running_report_names_its_summary_or_its_first_done_item_in_the_pill() {
-    let cases = [
-        (
-            "Checked it.\n\n**Done**\n- green\n\n**Needs you**\n- nothing\n\n**Next**\n- wait",
-            "Checked it.",
-        ),
-        ("**Done**\n- Nothing new\n\n**Needs you**\n- nothing\n\n**Next**\n- wait", "Nothing new"),
-        ("Running the tests.", "Running the tests."),
-    ];
-    for (text, want) in cases {
-        assert_eq!(live_line(text), want, "{text:?}");
-    }
-}
-
-#[test]
 fn a_question_says_what_became_of_it_in_a_few_words() {
     let one = vec![("Retry or skip?".to_owned(), "Retry".to_owned())];
     let two = vec![("a".to_owned(), "x".to_owned()), ("b".to_owned(), "y".to_owned())];
@@ -94,7 +49,7 @@ fn file_chips_that_do_not_fit_move_to_the_next_line_whole() {
         screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(width, 600.0))),
         ..egui::RawInput::default()
     };
-    let out = ctx.run_ui(input, |ui| card_footer(ui, Some(237), &files, &prs));
+    let out = ctx.run_ui(input, |ui| footer_row(ui, Some(237), &files, &prs));
     let mut texts = Vec::new();
     for clipped in &out.shapes {
         crate::test_support::painted_text_rects(&clipped.shape, &mut texts);

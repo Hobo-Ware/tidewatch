@@ -248,7 +248,7 @@ fn github_markdown(ui: &mut Ui, md: &str) {
         styles.insert(TextStyle::Body, FontId::proportional(TEXT_PX));
         styles.insert(TextStyle::Monospace, FontId::monospace(CODE_PX));
         ui.visuals_mut().override_text_color = Some(brand::step_text());
-        reader_chat_view::web_markdown(ui, md, false);
+        reader_chat_view::agent_markdown(ui, md);
     });
 }
 

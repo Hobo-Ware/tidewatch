@@ -3,7 +3,6 @@
 
 use egui::{Color32, Rect, Ui, pos2};
 use stdusk_egui::colors;
-use tidewatch_core::prefs::Density;
 use tidewatch_core::status::{AgentStatus, Reason};
 
 use crate::brand;
@@ -83,8 +82,6 @@ pub(crate) struct Line {
     pub(crate) reader_available: bool,
     /// The agent runs with remote control on.
     pub(crate) remote: Option<Pill>,
-    /// How much of each turn the Reader shows; offered while the Reader is on.
-    pub(crate) density: Option<Density>,
     pub(crate) facts: Vec<Fact>,
 }
 
@@ -101,7 +98,6 @@ pub(crate) struct Out {
     /// The profile chip was pressed: open Change this tab.
     pub(crate) change: bool,
     pub(crate) remote: Option<remote_pill::Action>,
-    pub(crate) density: Option<Density>,
     pub(crate) open_review: bool,
 }
 
@@ -144,7 +140,6 @@ pub(crate) fn line_of<T>(
             link: session.link().map(str::to_owned),
             saved_on: agent.launched.as_ref().is_some_and(|launched| launched.remote),
         }),
-        density: None,
         facts: Vec::new(),
     })
 }
@@ -193,15 +188,6 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     let id = ui.id().with("status-line");
     let switch = segmented::show(ui, id, rect.right() - RIGHT_PAD, y, &labels, active);
     let mut text_right = switch.left;
-    let mut density = None;
-    if let Some(on) = line.density.filter(|_| line.reader_on) {
-        let labels = Density::ALL.map(Density::label);
-        let active = Density::ALL.iter().position(|density| *density == on).unwrap_or(1);
-        let id = ui.id().with("reader-density");
-        let shown = segmented::show(ui, id, text_right - PILL_GAP, y, &labels, active);
-        text_right = shown.left;
-        density = shown.clicked.map(|index| Density::ALL[index]);
-    }
     let mut remote = None;
     if let Some(pill) = &line.remote {
         let shown = remote_pill::show(ui, text_right - PILL_GAP, y, pill, popover);
@@ -228,7 +214,7 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     }
     let (change, who_right) = who_chip(ui, &painter, pos2(x, y), line, text_right - 8.0);
     let open_review = draw_facts(ui, &painter, (who_right, text_right - 8.0), y, &line.facts);
-    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, density, open_review }
+    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, open_review }
 }
 
 fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Galley> {
