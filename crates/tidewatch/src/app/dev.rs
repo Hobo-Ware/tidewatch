@@ -44,9 +44,6 @@ impl Tidewatch {
             Some("agent") => {
                 state.choose(Kind::Agent);
             }
-            Some("meeseeks") => {
-                state.choose(Kind::Meeseeks);
-            }
             Some(preselect) => state.jump(preselect, &self.catalog),
         }
         if let Some(level) = dev.level

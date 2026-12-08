@@ -331,11 +331,6 @@ impl TidewatchPaths {
         self.state_dir().join("schedule.toml")
     }
 
-    #[must_use]
-    pub fn meeseeks_file(&self) -> PathBuf {
-        self.state_dir().join("meeseeks.toml")
-    }
-
     /// The tabs open at the last quit, restored at the next launch.
     #[must_use]
     pub fn session_file(&self) -> PathBuf {

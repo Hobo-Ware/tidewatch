@@ -28,7 +28,6 @@ fn facts(working: bool) -> Facts {
         cards: vec![card("builder", "Builder"), card("reviewer", "Reviewer")],
         goes: Goes::Stays,
         busy: false,
-        meeseeks: false,
         pinned: false,
         replaces: None,
     }

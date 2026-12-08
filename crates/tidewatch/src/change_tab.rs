@@ -3,10 +3,37 @@
 //! that says what will happen, and the `Target` a press of Change hands to `retarget`. Every tab
 //! can change and every choice can be picked; `change_tab_view` draws it.
 
-use tidewatch_core::agents::Level;
+use tidewatch_core::agents::{Agent, Level};
+use tidewatch_core::profiles::Profile;
 
-use crate::new_tab_meeseeks::is_role;
 use crate::retarget::{Target, fit_level};
+
+/// Whether the key or the name of a profile is `role`, or ends in it (`Codex Builder`, `x-builder`).
+pub(crate) fn is_role(role: &str, key: &str, name: &str) -> bool {
+    let named = |text: &str| {
+        let text = text.trim().to_lowercase();
+        text == role || text.ends_with(&format!(" {role}")) || text.ends_with(&format!("-{role}"))
+    };
+    named(key) || named(name)
+}
+
+/// The profile of `agent_id` named or keyed Builder, else the first of that CLI, as `profiles.toml`
+/// has it. `None` when the CLI has no profile.
+pub(crate) fn builder_entry(
+    agent_id: &str,
+    entries: &[(&str, &Profile, &Agent)],
+) -> Option<(String, Profile)> {
+    let ours: Vec<(&str, &Profile)> = entries
+        .iter()
+        .filter(|(_, _, agent)| agent.id == agent_id)
+        .map(|(key, profile, _)| (*key, *profile))
+        .collect();
+    let (key, profile) = ours
+        .iter()
+        .find(|(key, profile)| is_role("builder", key, &profile.name))
+        .or_else(|| ours.first())?;
+    Some(((*key).to_owned(), (*profile).clone()))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -80,7 +107,6 @@ pub(crate) struct Facts {
     pub(crate) goes: Goes,
     /// A command other than the shell has the terminal: it stops with the shell.
     pub(crate) busy: bool,
-    pub(crate) meeseeks: bool,
     /// The pinned main tab.
     pub(crate) pinned: bool,
     /// What the tab shows now that a change replaces: a form, a failure, a summary.
@@ -273,9 +299,6 @@ fn notes(facts: &Facts, pick: &Pick, card: Option<&Card>) -> String {
     }
     if facts.busy {
         notes.push("The command running in this shell stops.".to_owned());
-    }
-    if facts.meeseeks {
-        notes.push("It stops being a Meeseeks and no longer ends by itself.".to_owned());
     }
     if facts.pinned && fresh {
         notes.push("The agent opens in a new tab and the main tab keeps its shell.".to_owned());

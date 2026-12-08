@@ -32,7 +32,6 @@ pub mod because {
     pub const DONE_CHECK_OWN: &str = "the done check found something to fix";
     pub const DONE_CHECK_CLICK: &str = "you asked the agent to fix what the done check found";
     pub const COMMENTS: &str = "the branch has new comments the comment guard flags";
-    pub const MEESEEKS: &str = "a check of this Meeseeks' work did not pass";
     pub const BUILD_WORKFLOW: &str = "you ran Build workflow from this session";
     pub const BACKGROUND_JOB: &str = "a background job has reported no progress";
     pub const AWAY_ON: &str = "you turned Away on";
@@ -46,7 +45,7 @@ pub mod because {
 
     pub const NAMED: [&str; 1] = ["Auto"];
 
-    pub const ALL: [&str; 25] = [
+    pub const ALL: [&str; 24] = [
         AUTO_CHECKS,
         AUTO_REVIEWS,
         AUTO_CONFLICTS,
@@ -62,7 +61,6 @@ pub mod because {
         DONE_CHECK_OWN,
         DONE_CHECK_CLICK,
         COMMENTS,
-        MEESEEKS,
         BUILD_WORKFLOW,
         BACKGROUND_JOB,
         AWAY_ON,
@@ -81,7 +79,6 @@ pub enum Reason {
     #[serde(alias = "auto_push")]
     AutoFix,
     PullRequest,
-    MeeseeksCheck,
     DueToday,
     LedgerGuard,
     CommentGuard,
@@ -103,7 +100,6 @@ impl Reason {
         match self {
             Self::AutoFix => "auto",
             Self::PullRequest => "pull request",
-            Self::MeeseeksCheck => "Meeseeks check",
             Self::DueToday => "due today",
             Self::LedgerGuard => "report check",
             Self::CommentGuard => "comment guard",
@@ -133,7 +129,6 @@ impl Reason {
             Self::StuckJob => Some("Tidewatch asked the agent about a stuck job"),
             Self::AutoFix
             | Self::PullRequest
-            | Self::MeeseeksCheck
             | Self::DueToday
             | Self::Workflow
             | Self::BackgroundJob
@@ -362,7 +357,6 @@ mod tests {
             (Reason::Avatar, true, false),
             (Reason::AutoFix, false, false),
             (Reason::PullRequest, false, false),
-            (Reason::MeeseeksCheck, false, false),
             (Reason::DueToday, false, false),
             (Reason::BackgroundJob, false, false),
             (Reason::Away, true, false),
@@ -503,7 +497,6 @@ mod tests {
         let reasons = [
             Reason::AutoFix,
             Reason::PullRequest,
-            Reason::MeeseeksCheck,
             Reason::DueToday,
             Reason::LedgerGuard,
             Reason::CommentGuard,
@@ -529,7 +522,6 @@ mod tests {
         let tags = [
             Reason::AutoFix,
             Reason::PullRequest,
-            Reason::MeeseeksCheck,
             Reason::DueToday,
             Reason::LedgerGuard,
             Reason::CommentGuard,
@@ -566,8 +558,7 @@ mod tests {
         assert!(Reason::LedgerGuard.timed());
         assert!(Reason::Avatar.timed());
         assert!(!Reason::AutoFix.timed());
-        assert!(!Reason::MeeseeksCheck.timed());
-        assert_eq!(Reason::MeeseeksCheck.tag(), "Meeseeks check");
+        assert!(!Reason::PullRequest.timed());
     }
 
     #[test]
@@ -580,11 +571,22 @@ mod tests {
             (Reason::DoneCheck, because::DONE_CHECK_OWN, Some(Switch::DoneCheck)),
             (Reason::CommentGuard, because::COMMENTS, Some(Switch::Comments)),
             (Reason::LedgerGuard, because::LEDGER_STOP, None),
-            (Reason::MeeseeksCheck, because::MEESEEKS, None),
         ];
         for (reason, why, want) in table {
             assert_eq!(Record::new(reason, why, "x", None).switch(), want, "{reason:?} {why}");
         }
+    }
+
+    #[test]
+    fn a_record_of_a_removed_reason_is_skipped_and_its_neighbours_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sent.jsonl");
+        let gone = r#"{"id":1,"at_ms":2,"reason":"meeseeks_check","because":"a check of this Meeseeks' work did not pass","text":"x"}"#;
+        append_line(&file, gone).unwrap();
+        append(&file, &record(Reason::Resume, "kept", 3)).unwrap();
+        let loaded = load(&file);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].reason, Reason::Resume);
     }
 
     #[test]
@@ -623,7 +625,6 @@ mod tests {
         let table = [
             (Reason::AutoFix, false),
             (Reason::PullRequest, true),
-            (Reason::MeeseeksCheck, false),
             (Reason::LedgerGuard, false),
             (Reason::CommentGuard, false),
             (Reason::DoneCheck, false),

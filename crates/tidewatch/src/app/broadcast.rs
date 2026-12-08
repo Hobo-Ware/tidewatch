@@ -12,7 +12,6 @@ const DEV_OPEN_AFTER_S: f64 = 4.0;
 
 fn kind_of(pane: &Pane<stdusk_core::terminal::PtyTerm>) -> Kind {
     match &pane.agent {
-        Some(agent) if agent.meeseeks.is_some() => Kind::Meeseeks,
         Some(_) => Kind::Agent,
         None => Kind::Other,
     }

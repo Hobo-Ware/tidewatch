@@ -19,7 +19,6 @@ use serde::{Deserialize, Serialize};
 use crate::agents::Level;
 use crate::fsutil::save_toml;
 use crate::guards::GuardPrefs;
-use crate::meeseeks::Criteria;
 use crate::paths::TidewatchPaths;
 use crate::ui_zoom;
 
@@ -268,11 +267,6 @@ pub struct NewTabPrefs {
     pub start: Option<StartFrom>,
     #[serde(default)]
     pub right_panel: RightPanel,
-    /// The agent CLI (`claude`, `codex`, ...) the last Meeseeks ran on, kept apart from `agent`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meeseeks_agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Criteria::is_default")]
-    pub meeseeks: Criteria,
 }
 
 impl NewTabPrefs {
@@ -978,8 +972,6 @@ mod tests {
                 remote: false,
                 start: None,
                 right_panel: RightPanel::Progress,
-                meeseeks_agent: None,
-                meeseeks: Criteria { tests: true, committed: true, pr: true },
             }
         );
         assert_eq!(Prefs::load(&paths).new_tab.start_from(), StartFrom::DefaultBranch);
@@ -1112,8 +1104,6 @@ mod tests {
             remote: true,
             start: Some(StartFrom::Current),
             right_panel: RightPanel::History,
-            meeseeks_agent: Some("codex".into()),
-            meeseeks: Criteria { tests: false, committed: true, pr: false },
         };
         Prefs::update(&paths, |p| p.new_tab = wanted.clone()).unwrap();
         Prefs::update(&paths, |p| p.window.quake = false).unwrap();
@@ -1124,36 +1114,13 @@ mod tests {
     }
 
     #[test]
-    fn the_meeseeks_ticks_start_on_are_kept_when_changed_and_leave_no_trace_when_back_on() {
+    fn a_file_with_the_removed_meeseeks_keys_still_loads() {
         let (_home, paths) = paths();
-        assert_eq!(Prefs::load(&paths).new_tab.meeseeks, Criteria::default());
-        let off = Criteria { tests: true, committed: false, pr: false };
-        Prefs::update(&paths, |p| p.new_tab.meeseeks = off).unwrap();
-        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
-        assert!(text.contains("[new_tab.meeseeks]") && text.contains("pr = false"), "{text}");
-        assert_eq!(Prefs::load(&paths).new_tab.meeseeks, off);
-        write_prefs(&paths, "[new_tab.meeseeks]\npr = false\n");
-        let partial = Prefs::load(&paths).new_tab.meeseeks;
-        assert_eq!(partial, Criteria { tests: true, committed: true, pr: false });
-        Prefs::update(&paths, |p| p.new_tab.meeseeks = Criteria::default()).unwrap();
-        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
-        assert!(!text.contains("meeseeks"), "{text}");
-    }
-
-    #[test]
-    fn the_last_meeseeks_cli_is_its_own_key_apart_from_the_agent_pick() {
-        let (_home, paths) = paths();
-        assert_eq!(Prefs::load(&paths).new_tab.meeseeks_agent, None);
-        Prefs::update(&paths, |p| p.new_tab.meeseeks_agent = Some("gemini".into())).unwrap();
-        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
-        assert!(text.contains("meeseeks_agent = \"gemini\""), "{text}");
-        let loaded = Prefs::load(&paths).new_tab;
-        assert_eq!((loaded.meeseeks_agent.as_deref(), loaded.agent), (Some("gemini"), None));
-        Prefs::update(&paths, |p| p.new_tab.agent = Some("builder".into())).unwrap();
-        assert_eq!(Prefs::load(&paths).new_tab.meeseeks_agent.as_deref(), Some("gemini"));
-        Prefs::update(&paths, |p| p.new_tab.meeseeks_agent = None).unwrap();
-        let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
-        assert!(!text.contains("meeseeks_agent"), "{text}");
+        write_prefs(
+            &paths,
+            "[new_tab]\nmeeseeks_agent = \"codex\"\n[new_tab.meeseeks]\npr = false\n",
+        );
+        assert_eq!(Prefs::load(&paths).new_tab, NewTabPrefs::default());
     }
 
     #[test]

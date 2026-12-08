@@ -37,7 +37,6 @@ fn credential(token: &str) -> Credential {
         token: token.into(),
         generation: 2,
         agent: "claude".into(),
-        role: tidewatch_core::mcp::TabRole::Agent,
         notes_file: PathBuf::from("/home/.tidewatch/.state/web-abc123/otter/notes.json"),
         repo: PathBuf::from("/work/web"),
     }
@@ -161,33 +160,6 @@ fn a_tab_that_failed_in_a_worktree_stays_without_a_pty_and_one_without_a_worktre
         .map(|(at, _)| at)
         .collect();
     assert_eq!(order, shells);
-}
-
-#[test]
-fn a_poofed_summary_travels_as_its_record_with_no_pty_and_comes_back_a_summary() {
-    use tidewatch_core::civil_date::Date;
-    use tidewatch_core::meeseeks_log::Poofed;
-    let record = Poofed::bare("promo-test", "Done.", None, 60, Date::new(2026, 10, 25).unwrap());
-    let mut w = window();
-    let poofed =
-        Pane::<u32> { body: Body::Poofed(Box::new(record.clone())), worktree: None, agent: None };
-    w.tabs.push_in(0, "promo-test".into(), poofed);
-    let (handover, order) = plan(&w.tabs, &facts(&w.workspaces, None), &no_credentials);
-    let entry = handover.groups[0].tabs.last().unwrap();
-    assert_eq!((entry.title.as_str(), entry.live), ("promo-test", false));
-    assert_eq!(handover.pane_count(), 5, "the summary sends no pty");
-    assert_eq!(order.len(), 5);
-    let mut adopt = |term: u32, _: &Path| Ok(term);
-    let rebuilt = rebuild(
-        &handover,
-        vec![100, 101, 102, 200, 201],
-        0.0,
-        Ptys { adopt: &mut adopt, fresh: &fresh },
-    )
-    .unwrap();
-    let back = rebuilt.tabs.in_group(0).last().map(|(_, tab)| tab).unwrap();
-    assert!(matches!(&back.pane.body, Body::Poofed(shown) if **shown == record));
-    assert!(back.pane.agent.is_none() && back.pane.worktree.is_none());
 }
 
 #[test]
@@ -925,43 +897,9 @@ fn the_new_window_speaks_up_only_about_what_did_not_come_back_as_it_was() {
 
 #[test]
 fn the_lost_hooks_notice_names_everything_that_stops_reaching_tidewatch() {
-    for word in ["progress", "questions", "findings", "Meeseeks"] {
+    for word in ["progress", "questions", "findings"] {
         assert!(HOOKS_LOST.contains(word), "{word}");
     }
-}
-
-fn a_meeseeks() -> tidewatch_core::meeseeks::Meeseeks {
-    let mut meeseeks = tidewatch_core::meeseeks::Meeseeks::summon(
-        "rename the helper",
-        tidewatch_core::meeseeks::Criteria { tests: false, committed: true, pr: true },
-        1_760_000_000_000,
-    );
-    meeseeks.turns = 9;
-    meeseeks.failures = 2;
-    meeseeks.name = Some("rename-helper".into());
-    meeseeks
-}
-
-#[test]
-fn a_meeseeks_crosses_the_handover_with_its_counts_and_comes_back_as_one() {
-    let mut w = window();
-    w.tabs.agent_mut(w.agent_tab).unwrap().meeseeks = Some(a_meeseeks());
-    let (handover, _) = handover_of(&w);
-    let text = serde_json::to_string(&handover).unwrap();
-    let handover: Handover = serde_json::from_str(&text).unwrap();
-    let mut adopt = |term: u32, _: &Path| Ok(term);
-    let mut rebuilt = rebuild(
-        &handover,
-        vec![100, 101, 102, 200, 201],
-        0.0,
-        Ptys { adopt: &mut adopt, fresh: &fresh },
-    )
-    .unwrap()
-    .tabs;
-    let otter = rebuilt.items_mut().iter().find(|tab| tab.title == "otter").unwrap();
-    assert_eq!(otter.pane.agent.as_ref().unwrap().meeseeks, Some(a_meeseeks()));
-    let others = rebuilt.items().iter().filter(|tab| tab.title != "otter");
-    assert!(others.filter_map(|tab| tab.pane.agent.as_ref()).all(|agent| agent.meeseeks.is_none()));
 }
 
 #[test]
@@ -983,21 +921,4 @@ fn the_name_an_agent_chose_crosses_the_handover() {
     let otter = rebuilt.items().iter().find(|tab| tab.title == "otter").unwrap();
     let chosen = otter.pane.agent.as_ref().and_then(|agent| agent.chosen_name.as_deref());
     assert_eq!(chosen, Some("fix-login-redirect"));
-}
-
-#[test]
-fn a_meeseeks_that_is_being_checked_blocks_a_handover_and_one_that_works_does_not() {
-    let mut w = window();
-    let mut meeseeks = a_meeseeks();
-    w.tabs.agent_mut(w.agent_tab).unwrap().meeseeks = Some(meeseeks.clone());
-    assert_eq!(blocker(&w.tabs), None);
-    for phase in [
-        tidewatch_core::meeseeks::Phase::Checking(tidewatch_core::meeseeks::Step::Tests),
-        tidewatch_core::meeseeks::Phase::Poofing,
-    ] {
-        meeseeks.phase = phase;
-        w.tabs.agent_mut(w.agent_tab).unwrap().meeseeks = Some(meeseeks.clone());
-        assert_eq!(blocker(&w.tabs), Some(Blocker::MeeseeksBusy), "{phase:?}");
-    }
-    assert_eq!(Blocker::MeeseeksBusy.text(), "a Meeseeks is being checked");
 }

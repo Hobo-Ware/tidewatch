@@ -1,7 +1,7 @@
 //! The Today screen (Cmd+0, the Overview): it replaces the terminal area with a header (the title,
 //! with the agent counts as its tooltip, and the repo chips with two repos or more), a main column
 //! (Needs you now, Moving, then To-dos and Idle folded) and a right rail (Coming up, then Waiting
-//! on events, Parked, Finished today and Poofed today folded, then Running elsewhere). When the
+//! on events, Parked, and Finished today folded, then Running elsewhere). When the
 //! rail stacks under the column, Coming up moves up under Moving, so the screen reads in the order
 //! of the plan. A count is drawn once: in its section's head. A click on a row jumps to its
 //! tab. Also the face and the count of the Today row in the chat list.
@@ -17,7 +17,7 @@ use crate::agenda::{self, Day};
 use crate::brand;
 use crate::commands::Command;
 use crate::mascot::{self, Pose};
-use crate::overview::{Board, Overview, PoofedRow, RepoChip, WORKING_CAP, capped, repo_ink};
+use crate::overview::{Board, Overview, RepoChip, WORKING_CAP, capped, repo_ink};
 use crate::overview_agents::{Density, Lane, density, finished_today};
 use crate::overview_agents_view::{self, Group};
 use crate::overview_inbox::{self, Inbox};
@@ -121,7 +121,6 @@ impl State {
 #[derive(Default)]
 pub(crate) struct Sections<'a> {
     pub(crate) agenda: &'a [Day],
-    pub(crate) poofed: &'a [PoofedRow],
     /// The wall clock in unix seconds: what Finished today counts as today.
     pub(crate) now_secs: i64,
     /// The owner's answers to the to-dos and today's date, which hide what was answered or snoozed.
@@ -134,8 +133,6 @@ pub(crate) struct Out {
     pub(crate) jump: Option<u64>,
     /// The row of Coming up that was clicked, or whose Decide was.
     pub(crate) agenda: Option<usize>,
-    /// The row of Poofed today that was clicked.
-    pub(crate) poofed: Option<usize>,
     /// The tab whose Needs you card had a ready answer chosen, and the choice.
     pub(crate) answer: Option<(u64, Click)>,
     /// The to-do whose Done, Not mine or Snooze was clicked.
@@ -157,12 +154,6 @@ pub(crate) fn show(
     let head_h = header(ui, area, &board, state);
     let board = overview.board(state.repo.as_deref());
     let agenda = crate::agenda::narrow(sections.agenda, state.repo.as_deref());
-    let poofed: Vec<PoofedRow> = sections
-        .poofed
-        .iter()
-        .filter(|row| state.repo.as_deref().is_none_or(|repo| row.place == repo))
-        .cloned()
-        .collect();
     let mut inbox = overview_inbox::build(&board, &agenda);
     if let Some((answers, today)) = sections.answers {
         answers.hide(&mut inbox, today);
@@ -201,12 +192,10 @@ pub(crate) fn show(
         let rail_w = if stacked { width } else { rail_w };
         let mut rail_ui = column(rail_at, rail_w);
         let dated: &[Day] = if stacked { &[] } else { &rail.dated };
-        let lists = overview_rail::Lists { dated, rail: &rail, finished: &done, poofed: &poofed };
+        let lists = overview_rail::Lists { dated, rail: &rail, finished: &done };
         overview_rail::show(&mut rail_ui, rail_w, &lists, (state, &zone), &mut out);
-        let empty_rail = poofed.is_empty()
-            && done.is_empty()
-            && dated.is_empty()
-            && rail.events.len() + rail.parked.len() == 0;
+        let empty_rail =
+            done.is_empty() && dated.is_empty() && rail.events.len() + rail.parked.len() == 0;
         let gap = if empty_rail { 0.0 } else { SECTION_GAP };
         rail_ui.add_space(gap);
         below(&mut rail_ui);

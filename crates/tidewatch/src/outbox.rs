@@ -438,7 +438,7 @@ mod tests {
     fn two_senders_in_one_frame_paste_once_and_the_other_waits() {
         let mut outbox = Outbox::default();
         let first = Send::auto("one", Reason::DueToday, "an item is due");
-        let second = Send::auto("two", Reason::MeeseeksCheck, "the check failed");
+        let second = Send::auto("two", Reason::BackgroundJob, "a job went quiet");
         assert_eq!(offer(&mut outbox, &first, &AgentStatus::Done, 5.0), Offer::Go);
         outbox.sent(TAB, &first, 5.0);
         assert_eq!(offer(&mut outbox, &second, &AgentStatus::Done, 5.0), Offer::Wait);
@@ -507,7 +507,6 @@ mod tests {
         let reasons = [
             Reason::AutoFix,
             Reason::PullRequest,
-            Reason::MeeseeksCheck,
             Reason::DueToday,
             Reason::LedgerGuard,
             Reason::CommentGuard,

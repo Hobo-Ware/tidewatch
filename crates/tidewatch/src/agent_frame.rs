@@ -12,7 +12,7 @@ use tidewatch_core::job::Report;
 use tidewatch_core::link_board::Link;
 use tidewatch_core::progress::Ledger;
 use tidewatch_core::services_mcp::ServiceCall;
-use tidewatch_core::status::{HookKind, Scheduled};
+use tidewatch_core::status::Scheduled;
 use tidewatch_core::transcript::Source;
 
 use crate::agent_run::{Change, Finding, Settle, TermSnapshot};
@@ -92,10 +92,6 @@ pub(crate) enum Follow {
         tab: u64,
         what: Scheduled,
     },
-    MeeseeksDone {
-        tab: u64,
-        summary: String,
-    },
     /// The agent called a repo service tool; its call waits for the app's answer.
     Services {
         tab: u64,
@@ -147,14 +143,7 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
         TabEvent::Preview { source } => {
             Some(Follow::Preview { tab: message.tab_id, source: source.clone() })
         }
-        TabEvent::MeeseeksDone { summary } => agent
-            .meeseeks
-            .is_some()
-            .then(|| Follow::MeeseeksDone { tab: message.tab_id, summary: summary.clone() }),
         TabEvent::TabName { name } => {
-            if let Some(meeseeks) = agent.meeseeks.as_mut() {
-                meeseeks.name = Some(name.clone());
-            }
             agent.chosen_name = Some(name.clone());
             None
         }
@@ -175,11 +164,6 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
     if let TabEvent::Hook(hook) = &message.event {
         agent.reader.permission_hook(&hook.kind);
         agent.reader.hook(hook.transcript_path.clone());
-        if matches!(hook.kind, HookKind::TurnDone)
-            && let Some(meeseeks) = agent.meeseeks.as_mut()
-        {
-            meeseeks.turn();
-        }
     }
     agent.run.on_event(message.event, now);
     follow
@@ -619,7 +603,6 @@ mod tests {
                 .register_tab(TabRegistration {
                     tab_id: id,
                     agent: "claude".into(),
-                    role: tidewatch_core::mcp::TabRole::Agent,
                     repo: home.path().join("web"),
                     tab: "brave-otter".into(),
                     generation: 0,
@@ -650,7 +633,6 @@ mod tests {
                 .register_tab(TabRegistration {
                     tab_id: id,
                     agent: "claude".into(),
-                    role: tidewatch_core::mcp::TabRole::Agent,
                     repo: home.path().join("web"),
                     tab: "brave-otter".into(),
                     generation: 0,
@@ -710,67 +692,17 @@ mod tests {
         assert_eq!(watch_links(&mut tabs, |_| 2, rows, 3.0), None);
     }
 
-    fn meeseeks_tab() -> (Tabs<Pane<u32>>, u64) {
-        let (mut tabs, id) = tabs_with_agent();
-        tabs.agent_mut(id).unwrap().meeseeks = Some(tidewatch_core::meeseeks::Meeseeks::summon(
-            "x",
-            tidewatch_core::meeseeks::Criteria::default(),
-            0,
-        ));
-        (tabs, id)
-    }
-
-    fn turns(tabs: &Tabs<Pane<u32>>, id: u64) -> u32 {
-        tabs.get(id)
-            .and_then(|tab| tab.pane.agent.as_ref()?.meeseeks.as_ref())
-            .map_or(0, |meeseeks| meeseeks.turns)
-    }
-
     #[test]
-    fn every_stop_hook_is_one_turn_of_a_meeseeks_and_nothing_else_is() {
-        let (mut tabs, id) = meeseeks_tab();
-        for kind in [HookKind::TurnStarted, HookKind::PermissionNeeded] {
-            route(&mut tabs, hook(id, kind, None), 1.0);
-        }
-        assert_eq!(turns(&tabs, id), 0);
-        for _ in 0..3 {
-            route(&mut tabs, hook(id, HookKind::TurnStarted, None), 2.0);
-            route(&mut tabs, hook(id, HookKind::TurnDone, Some("done")), 3.0);
-        }
-        assert_eq!(turns(&tabs, id), 3);
-        let (mut plain, plain_id) = tabs_with_agent();
-        route(&mut plain, hook(plain_id, HookKind::TurnDone, None), 3.0);
-        assert_eq!(turns(&plain, plain_id), 0);
-    }
-
-    fn said(tab: u64) -> TabMessage {
-        TabMessage {
-            tab_id: tab,
-            generation: 0,
-            event: TabEvent::MeeseeksDone { summary: "renamed it".into() },
-        }
-    }
-
-    #[test]
-    fn a_chosen_name_is_kept_on_any_agent_tab_and_a_meeseeks_keeps_it_in_its_own_record_too() {
+    fn a_chosen_name_is_kept_on_an_agent_tab_and_a_later_one_replaces_it() {
         let named = |tab| TabMessage {
             tab_id: tab,
             generation: 0,
             event: TabEvent::TabName { name: "fix-https-validation".into() },
         };
-        let (mut tabs, id) = meeseeks_tab();
-        assert_eq!(route(&mut tabs, named(id), 1.0), None);
-        let agent = tabs.agent(id).unwrap();
-        assert_eq!(agent.chosen_name.as_deref(), Some("fix-https-validation"));
-        assert_eq!(
-            agent.meeseeks.as_ref().and_then(|meeseeks| meeseeks.name.as_deref()),
-            Some("fix-https-validation")
-        );
         let (mut plain, plain_id) = tabs_with_agent();
         assert_eq!(route(&mut plain, named(plain_id), 1.0), None);
         let agent = plain.agent(plain_id).unwrap();
         assert_eq!(agent.chosen_name.as_deref(), Some("fix-https-validation"));
-        assert!(agent.meeseeks.is_none());
         let later = TabMessage {
             tab_id: plain_id,
             generation: 0,
@@ -779,18 +711,6 @@ mod tests {
         assert_eq!(route(&mut plain, later, 2.0), None);
         assert_eq!(plain.agent(plain_id).unwrap().chosen_name.as_deref(), Some("retry-sync"));
         assert_eq!(route(&mut plain, named(99), 3.0), None, "a closed tab is ignored");
-    }
-
-    #[test]
-    fn meeseeks_done_reaches_the_app_only_from_a_meeseeks_tab() {
-        let (mut tabs, id) = meeseeks_tab();
-        assert_eq!(
-            route(&mut tabs, said(id), 1.0),
-            Some(Follow::MeeseeksDone { tab: id, summary: "renamed it".into() })
-        );
-        let (mut plain, plain_id) = tabs_with_agent();
-        assert_eq!(route(&mut plain, said(plain_id), 1.0), None, "an ordinary agent is ignored");
-        assert_eq!(route(&mut tabs, said(99), 1.0), None, "and so is a closed tab");
     }
 
     #[test]

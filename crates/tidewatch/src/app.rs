@@ -23,7 +23,6 @@ mod frame;
 mod github_events;
 mod image_paste;
 mod keep_awake;
-mod meeseeks;
 mod merge_groups;
 mod open_link;
 mod overlays;
@@ -113,7 +112,6 @@ use crate::layout;
 use crate::leftover_glue;
 use crate::link_glue;
 use crate::me_glue;
-use crate::meeseeks_glue;
 use crate::new_tab::Request;
 use crate::notify::Notifier;
 use crate::open_link::OpenLink;
@@ -228,7 +226,6 @@ pub(crate) struct Tidewatch {
     me: me_glue::Host,
     avatar_live: avatar_glue::Host,
     avatar_redraws: crate::avatar_redraw::Waiting,
-    meeseeks: meeseeks_glue::Host,
     done_check: done_check_glue::Host,
     keep_awake: keep_awake_glue::Host<RealHold>,
     budget: budget_glue::Host,
@@ -386,7 +383,6 @@ impl Tidewatch {
             flow.tools(),
             screenshot.is_some() || shell.env.background,
         );
-        let meeseeks = meeseeks_glue::Host::from_env(paths.as_ref(), screenshot.is_none());
         let done_check = done_check_glue::Host::from_env(loaded.done_check.enabled);
         let keep_awake = keep_awake_glue::Host::new(
             RealHold::default(),
@@ -519,7 +515,6 @@ impl Tidewatch {
             me,
             avatar_live,
             avatar_redraws: crate::avatar_redraw::Waiting::default(),
-            meeseeks,
             done_check,
             keep_awake,
             budget,

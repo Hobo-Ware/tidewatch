@@ -56,7 +56,6 @@ Kept current by the test in `tidewatch-core/src/sent.rs`.
 - `auto`: Auto mode on a pull request, sent only when the agent has not picked up a failed check,
   review or conflict itself.
 - `pull request`: the owner asked for a push or a PR from a card, or the PR was merged or closed.
-- `Meeseeks check`: a Meeseeks tab's check failed; the fact of what failed.
 - `due today`: a report item is due today (the owner clicked Ask, or the tab runs on its own).
 - `report check`: the turn ended with the progress report not saved.
 - `comment guard`: new code comments on the branch broke the repo's comment rule.

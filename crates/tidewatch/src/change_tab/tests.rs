@@ -28,7 +28,6 @@ fn facts(running: Running) -> Facts {
         ],
         goes: Goes::Stays,
         busy: false,
-        meeseeks: false,
         pinned: false,
         replaces: None,
     }
@@ -212,7 +211,6 @@ fn the_sentence_names_where_the_tab_goes_and_what_else_changes() {
     let f = Facts {
         goes: Goes::Follows("~/.tidewatch/web/upbeat-lantern".into()),
         busy: true,
-        meeseeks: true,
         pinned: true,
         replaces: Some("The form in this tab is discarded."),
         ..facts(claude(false))
@@ -221,7 +219,6 @@ fn the_sentence_names_where_the_tab_goes_and_what_else_changes() {
     for part in [
         "The tab moves to ~/.tidewatch/web/upbeat-lantern, where the conversation runs.",
         "The command running in this shell stops.",
-        "It stops being a Meeseeks and no longer ends by itself.",
         "The main tab stays pinned.",
         "The form in this tab is discarded.",
     ] {

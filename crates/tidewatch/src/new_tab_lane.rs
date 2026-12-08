@@ -8,9 +8,8 @@ use tidewatch_core::profiles::Profile;
 
 use crate::brand;
 use crate::catalog::{Availability, Catalog};
-use crate::new_tab::{Kind, NewTab};
+use crate::new_tab::NewTab;
 use crate::new_tab_layout::{self as layout, Slot};
-use crate::new_tab_meeseeks;
 use crate::reader_view::field_frame_on;
 use crate::screen_kit::{DETAIL_LESS, FaceLine, TEXT_SECONDARY, TEXT_TAG};
 use crate::screen_kit::{body, clickable, paint_face_line, selected_ink, selection_row};
@@ -50,46 +49,11 @@ pub(crate) fn subtitle(profile: &Profile, availability: &Availability) -> String
     }
 }
 
-/// `Builder · opus · medium` for the profile a Meeseeks on this CLI will use (the CLI's own name
-/// left off the profile's), `default model` when the CLI has no profile; `not installed` when the
-/// CLI is missing.
-pub(crate) fn meeseeks_subtitle(
-    cli: &str,
-    key: &str,
-    profile: &Profile,
-    availability: &Availability,
-) -> String {
-    let line = subtitle(profile, availability);
-    if key == Profile::DEFAULTS_ID || *availability == Availability::Missing {
-        return line;
-    }
-    let name = profile.name.strip_prefix(&format!("{cli} ")).unwrap_or(&profile.name);
-    format!("{name} \u{b7} {line}")
-}
-
-/// The lane's list for the form's kind, in the order the number keys count: groups by CLI with
-/// their profiles, or the agents with no groups.
+/// The lane's list, in the order the number keys count: groups by CLI with their profiles.
 pub(crate) fn entries(state: &NewTab, catalog: &Catalog) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut index = 0;
     let profiles = catalog.entries();
-    if state.kind() == Kind::Meeseeks {
-        let ids = state.visible(catalog);
-        for (index, id) in ids.into_iter().enumerate() {
-            let Some(agent) = catalog.agent(&id) else { continue };
-            let (key, profile) = new_tab_meeseeks::profile_for(&id, &profiles);
-            let availability = catalog.availability(&id);
-            out.push(Entry::Row(Row {
-                index,
-                title: agent.name.clone(),
-                subtitle: meeseeks_subtitle(&agent.name, &key, &profile, &availability),
-                cli: id.clone(),
-                dim: availability == Availability::Missing,
-                id,
-            }));
-        }
-        return out;
-    }
     let names = catalog.agent_names();
     for (agent_id, ids) in state.agent_groups(catalog) {
         let label = names.iter().find(|(id, _)| *id == agent_id).map_or(&agent_id, |(_, n)| n);
@@ -131,19 +95,6 @@ pub(crate) struct Out {
 }
 
 fn top_row(ui: &mut Ui, rect: Rect, state: &NewTab) -> Option<String> {
-    if let Some(title) = match state.kind() {
-        Kind::Meeseeks => Some("AGENT"),
-        Kind::Agent | Kind::Shell | Kind::Resume => None,
-    } {
-        ui.painter().text(
-            rect.left_center(),
-            Align2::LEFT_CENTER,
-            title,
-            body(TEXT_TAG),
-            brand::muted(),
-        );
-        return None;
-    }
     let current = state.filter();
     let mut text = current.to_owned();
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));

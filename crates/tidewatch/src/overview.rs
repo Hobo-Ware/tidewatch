@@ -7,8 +7,6 @@ use egui::Color32;
 
 use tidewatch_core::agents::Level;
 use tidewatch_core::civil_date::Date;
-use tidewatch_core::meeseeks::elapsed_text;
-use tidewatch_core::meeseeks_log::Poofed;
 use tidewatch_core::panel_view::{Tone, Why};
 use tidewatch_core::progress_report::StageKind;
 use tidewatch_core::status::{AgentStatus, Reason};
@@ -22,16 +20,13 @@ use crate::tabs::Tabs;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AgentKind {
-    Meeseeks,
     Yolo,
     Cli(String),
 }
 
 impl AgentKind {
     pub(crate) fn of(agent: &AgentTab) -> Self {
-        if agent.meeseeks.is_some() {
-            Self::Meeseeks
-        } else if agent.launched.as_ref().is_some_and(|launched| launched.level == Level::Yolo) {
+        if agent.launched.as_ref().is_some_and(|launched| launched.level == Level::Yolo) {
             Self::Yolo
         } else {
             Self::Cli(agent.run.agent_id.clone())
@@ -40,7 +35,6 @@ impl AgentKind {
 
     pub(crate) fn label(&self) -> String {
         match self {
-            Self::Meeseeks => "Meeseeks".to_owned(),
             Self::Yolo => "YOLO".to_owned(),
             Self::Cli(id) => crate::screen_kit::cli_short_name(id),
         }
@@ -48,7 +42,6 @@ impl AgentKind {
 
     pub(crate) fn ink(&self) -> Color32 {
         match self {
-            Self::Meeseeks => crate::brand::violet_text(),
             Self::Yolo => crate::brand::amber(),
             Self::Cli(id) if id == "claude" => crate::brand::teal_text(),
             Self::Cli(id) if id == "codex" => crate::brand::blue_text(),
@@ -322,44 +315,6 @@ pub(crate) fn is_ticking(overview: &Overview) -> bool {
         .iter()
         .chain(overview.places.iter().flat_map(|place| &place.rows))
         .any(|row| !matches!(row.tone, Tone::Done | Tone::Failed))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PoofedRow {
-    /// Where the entry stood in the list it was made from.
-    pub(crate) index: usize,
-    pub(crate) name: String,
-    /// `PR #213`, or `answered` when the Meeseeks opened no pull request.
-    pub(crate) outcome: String,
-    pub(crate) took: String,
-    pub(crate) summary: String,
-    pub(crate) place: String,
-    pub(crate) secs: u64,
-}
-
-pub(crate) fn poofed_rows(
-    entries: &[Poofed],
-    place_of: impl Fn(&Path) -> String,
-) -> Vec<PoofedRow> {
-    entries
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| PoofedRow {
-            index,
-            name: entry.name.clone(),
-            outcome: entry.pr_label().unwrap_or_else(|| "answered".to_owned()),
-            took: elapsed_text(i64::try_from(entry.duration_secs).unwrap_or(0) * 1000),
-            summary: entry.summary.clone(),
-            place: place_of(&entry.repo),
-            secs: entry.duration_secs,
-        })
-        .collect()
-}
-
-/// `8 \u{b7} 1h 37m`: how many poofed today and the time they ran together.
-pub(crate) fn poofed_header(rows: &[PoofedRow]) -> String {
-    let total: u64 = rows.iter().map(|row| row.secs).sum();
-    format!("{} \u{b7} {}", rows.len(), elapsed_text(i64::try_from(total).unwrap_or(0) * 1000))
 }
 
 pub(crate) const WORKING_CAP: usize = 6;
@@ -947,29 +902,6 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_row_carries_its_chosen_name_over_the_goal_and_a_task_slug_before_it() {
-        use tidewatch_core::meeseeks::{Criteria, Meeseeks};
-        let row_title = |name: Option<&str>| {
-            let mut agent =
-                AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
-            agent.run.set_goal(Some("Fix the login redirect"));
-            agent.meeseeks = Some(Meeseeks {
-                name: name.map(str::to_owned),
-                ..Meeseeks::summon("Fix the login redirect on signup", Criteria::default(), 0)
-            });
-            let mut tabs: Tabs<Pane<u32>> = Tabs::new(Pane::shell(0));
-            tabs.push(
-                "brave-otter".into(),
-                Pane { body: Body::Shell(1), worktree: None, agent: Some(agent) },
-            );
-            let input = collect("web", Path::new("/work/web"), 0, &tabs, 0.0);
-            input.rows.iter().map(|row| row.title.clone()).collect::<Vec<_>>()
-        };
-        assert_eq!(row_title(Some("signup-redirect")), ["signup-redirect"]);
-        assert_eq!(row_title(None), ["fix-login-redirect-signup"]);
-    }
-
-    #[test]
     fn each_repo_of_the_window_is_a_place_with_its_own_agent_tabs() {
         let agent = |name: &str| {
             Some(AgentTab::new(name.into(), AgentRun::setting_up("claude".into(), 0.0)))
@@ -1351,43 +1283,6 @@ mod tests {
         let next = next_of(rows.iter()).unwrap();
         assert_eq!((next.what.as_str(), next.days), ("dated", Some(4)));
         assert_eq!(next_of(rows.iter().filter(|r| r.what != "dated")), None);
-    }
-
-    #[test]
-    fn the_poofed_header_counts_and_adds_up_the_time() {
-        let poofed = |secs: u64| PoofedRow {
-            index: 0,
-            name: "n".into(),
-            outcome: "answered".into(),
-            took: String::new(),
-            summary: String::new(),
-            place: "web".into(),
-            secs,
-        };
-        assert_eq!(poofed_header(&[poofed(3000), poofed(2820)]), "2 \u{b7} 1h 37m");
-        assert_eq!(poofed_header(&[]), "0 \u{b7} 0m");
-    }
-
-    #[test]
-    fn a_poofed_row_names_the_pull_request_or_says_answered() {
-        let mut with_pr = Poofed::bare(
-            "lint-fix",
-            "Did it.",
-            Some("https://x/pull/213"),
-            360,
-            Date::new(2026, 10, 26).unwrap(),
-        );
-        with_pr.repo = "/work/web".into();
-        let without = Poofed::bare("ask", "Answered.", None, 60, Date::new(2026, 10, 26).unwrap());
-        let rows = poofed_rows(&[with_pr, without], |repo| {
-            repo.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-        });
-        assert_eq!(
-            rows.iter()
-                .map(|r| (r.outcome.as_str(), r.took.as_str(), r.place.as_str()))
-                .collect::<Vec<_>>(),
-            [("PR #213", "6m", "web"), ("answered", "1m", "")]
-        );
     }
 
     #[test]

@@ -10,8 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::Level;
 use crate::fsutil::write_atomic;
-use crate::meeseeks::Meeseeks;
-use crate::meeseeks_log::Poofed;
 use crate::paths::TidewatchPaths;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,8 +110,6 @@ pub enum SavedTab {
         branch: Option<String>,
     },
     Agent(Box<SavedAgentTab>),
-    /// A Meeseeks that poofed: a read-only summary tab with no process and no folder of its own.
-    Poofed(Box<Poofed>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,8 +135,6 @@ pub struct SavedAgentTab {
     /// The agent was started with remote control on, so a resume starts it the same way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub meeseeks: Option<Box<Meeseeks>>,
     /// The repo the owner picked in the panel of a tab that runs in a folder holding several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_repo: Option<PathBuf>,
@@ -162,7 +156,7 @@ impl SavedTab {
     #[must_use]
     pub fn dir<'a>(&'a self, window_dir: &'a Path) -> &'a Path {
         match self {
-            Self::Main | Self::Poofed(_) => window_dir,
+            Self::Main => window_dir,
             Self::Shell { dir, .. } => dir,
             Self::Agent(tab) => &tab.dir,
         }
@@ -171,7 +165,7 @@ impl SavedTab {
     #[must_use]
     pub fn branch(&self) -> Option<&str> {
         match self {
-            Self::Main | Self::Poofed(_) => None,
+            Self::Main => None,
             Self::Shell { branch, .. } => branch.as_deref(),
             Self::Agent(tab) => tab.branch.as_deref(),
         }
@@ -183,9 +177,6 @@ impl SavedTab {
         if matches!(self, Self::Main) {
             return "main".to_owned();
         }
-        if let Self::Poofed(poofed) = self {
-            return poofed.name.clone();
-        }
         if let Some(branch) = self.branch() {
             return branch
                 .strip_prefix(crate::worktree::BRANCH_PREFIX)
@@ -194,6 +185,43 @@ impl SavedTab {
         }
         let dir = self.dir(window_dir);
         dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into())
+    }
+}
+
+const REMOVED_TAB_KINDS: [&str; 1] = ["poofed"];
+
+fn drop_removed_tabs(doc: &mut toml::Table) {
+    let Some(windows) = doc.get_mut("window").and_then(toml::Value::as_array_mut) else { return };
+    for window in windows.iter_mut().filter_map(toml::Value::as_table_mut) {
+        let Some(tabs) = window.get("tab").and_then(toml::Value::as_array) else { continue };
+        let removed: Vec<usize> = tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| {
+                tab.get("kind")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|kind| REMOVED_TAB_KINDS.contains(&kind))
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if removed.is_empty() {
+            continue;
+        }
+        if let Some(active) = window.get("active").and_then(toml::Value::as_integer) {
+            let before =
+                removed.iter().filter(|at| i64::try_from(**at).is_ok_and(|at| at < active)).count();
+            window.insert(
+                "active".into(),
+                toml::Value::Integer(active - i64::try_from(before).unwrap_or(0)),
+            );
+        }
+        if let Some(tabs) = window.get_mut("tab").and_then(toml::Value::as_array_mut) {
+            let mut at = 0;
+            tabs.retain(|_| {
+                at += 1;
+                !removed.contains(&(at - 1))
+            });
+        }
     }
 }
 
@@ -213,10 +241,15 @@ impl Session {
                 return Self::default();
             }
         };
-        toml::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("tidewatch: session.toml is unreadable ({e}); starting empty");
-            Self::default()
-        })
+        text.parse::<toml::Table>()
+            .and_then(|mut doc| {
+                drop_removed_tabs(&mut doc);
+                doc.try_into()
+            })
+            .unwrap_or_else(|e| {
+                eprintln!("tidewatch: session.toml is unreadable ({e}); starting empty");
+                Self::default()
+            })
     }
 
     pub fn save(&self, paths: &TidewatchPaths) -> std::io::Result<()> {
@@ -297,7 +330,6 @@ mod tests {
             stages: None,
             crashed: false,
             remote: false,
-            meeseeks: None,
             folder_repo: None,
             chosen_name: None,
             state_key: None,
@@ -434,7 +466,6 @@ mod tests {
                     stages: None,
                     crashed: false,
                     remote: false,
-                    meeseeks: None,
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
@@ -582,82 +613,20 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_keeps_its_counts_through_the_file_and_an_old_file_loads_without_one() {
-        use crate::meeseeks::{Criteria, Meeseeks};
-        let home = tempfile::tempdir().unwrap();
-        let paths = TidewatchPaths::new(home.path());
-        let mut saved = Meeseeks::summon(
-            "rename the helper",
-            Criteria { tests: false, committed: true, pr: true },
-            1_760_000_000_000,
-        );
-        saved.turns = 9;
-        saved.failures = 2;
-        saved.name = Some("rename-helper".into());
-        let mut one = window();
-        if let SavedTab::Agent(tab) = &mut one.tabs[2] {
-            tab.meeseeks = Some(Box::new(saved.clone()));
-        }
-        let session = Session { windows: vec![one] };
-        session.save(&paths).unwrap();
-        let text = std::fs::read_to_string(paths.session_file()).unwrap();
-        for part in [
-            "turns = 9",
-            "failures = 2",
-            "started_ms = 1760000000000",
-            "tests = false",
-            "name = \"rename-helper\"",
-        ] {
-            assert!(text.contains(part), "{part} in {text}");
-        }
-        assert_eq!(text.matches("meeseeks").count(), 2, "{text}");
-        assert_eq!(Session::load(&paths), session);
-        let plain = toml::to_string(&Session { windows: vec![window()] }).unwrap();
-        assert!(!plain.contains("meeseeks"), "{plain}");
-    }
-
-    #[test]
-    fn a_saved_meeseeks_without_a_name_loads_unnamed_and_saves_no_name() {
-        use crate::meeseeks::Meeseeks;
-        let old = "task = \"rename the helper\"\nturns = 3\n";
-        let loaded: Meeseeks = toml::from_str(old).unwrap();
-        assert_eq!((loaded.name.as_deref(), loaded.turns), (None, 3));
-        assert!(!toml::to_string(&loaded).unwrap().contains("\nname"));
-    }
-
-    #[test]
-    fn a_poofed_summary_tab_keeps_its_whole_record_through_the_file() {
-        use crate::civil_date::Date;
-        use crate::meeseeks::{CheckLine, Step, Verdict};
-        use crate::meeseeks_log::{Poofed, StageLine};
-        let home = tempfile::tempdir().unwrap();
-        let paths = TidewatchPaths::new(home.path());
-        let mut record = Poofed::bare(
-            "promo-test",
-            "Added the promo test.",
-            Some("https://github.com/acme/web/pull/213"),
-            360,
-            Date::new(2026, 10, 25).unwrap(),
-        );
-        record.task = "Add the promo test".into();
-        record.branch = "agent/promo-test".into();
-        record.ended_ms = 1_790_000_000_000;
-        record.checks = vec![CheckLine {
-            step: Step::Tests,
-            verdict: Verdict::Passed,
-            detail: "`cargo test` passed".into(),
-        }];
-        record.stages =
-            vec![StageLine { name: "Build".into(), done: 2, total: 2, steps: Vec::new() }];
-        let mut one = window();
-        one.tabs.push(SavedTab::Poofed(Box::new(record.clone())));
-        let session = Session { windows: vec![one] };
-        session.save(&paths).unwrap();
-        let loaded = Session::load(&paths);
-        assert_eq!(loaded, session);
-        let tab = loaded.windows[0].tabs.last().unwrap();
-        assert_eq!(tab.label(Path::new("/work/web")), "promo-test");
-        assert_eq!(tab.branch(), None);
+    fn a_session_saved_with_a_poofed_tab_loads_without_it_and_keeps_the_active_tab() {
+        let old = "[[window]]\ndir = \"/a\"\nactive = 3\n\
+                   [[window.tab]]\nkind = \"main\"\n\
+                   [[window.tab]]\nkind = \"poofed\"\nname = \"gone\"\n\
+                   [[window.tab]]\nkind = \"shell\"\ndir = \"/a/one\"\n\
+                   [[window.tab]]\nkind = \"shell\"\ndir = \"/a/two\"\n";
+        let file = tempfile::tempdir().unwrap().keep().join("session.toml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, old).unwrap();
+        let loaded = Session::load_file(&file);
+        let window = &loaded.windows[0];
+        assert_eq!(window.tabs.len(), 3);
+        assert_eq!(window.active, 2);
+        assert_eq!(window.tabs[2].dir(Path::new("/a")), Path::new("/a/two"));
     }
 
     #[test]

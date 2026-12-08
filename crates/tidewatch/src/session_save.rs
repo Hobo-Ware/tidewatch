@@ -11,8 +11,6 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use tidewatch_core::agents::Level;
-use tidewatch_core::meeseeks::Meeseeks;
-use tidewatch_core::meeseeks_log::Poofed;
 use tidewatch_core::paths::tab_key_of;
 use tidewatch_core::session::{SavedAgentTab, SavedPark, SavedSnooze, SavedTab, SavedWindow};
 
@@ -71,7 +69,6 @@ enum TabRef<'a> {
     Main,
     Shell { dir: &'a Path, branch: Option<&'a str> },
     Agent(AgentRef<'a>),
-    Poofed(&'a Poofed),
 }
 
 #[derive(Hash)]
@@ -84,7 +81,6 @@ struct AgentRef<'a> {
     session_id: Option<&'a str>,
     crashed: bool,
     remote: bool,
-    meeseeks: Option<&'a Meeseeks>,
     folder_repo: Option<&'a Path>,
     chosen_name: Option<&'a str>,
     state_key: Option<&'a str>,
@@ -98,7 +94,6 @@ impl TabRef<'_> {
             TabRef::Shell { dir, branch } => {
                 SavedTab::Shell { dir: dir.to_path_buf(), branch: branch.map(str::to_owned) }
             }
-            TabRef::Poofed(record) => SavedTab::Poofed(Box::new(record.clone())),
             TabRef::Agent(a) => SavedTab::Agent(Box::new(SavedAgentTab {
                 dir: a.dir.to_path_buf(),
                 branch: a.branch.map(str::to_owned),
@@ -109,7 +104,6 @@ impl TabRef<'_> {
                 stages: None,
                 crashed: a.crashed,
                 remote: a.remote,
-                meeseeks: a.meeseeks.cloned().map(Box::new),
                 folder_repo: a.folder_repo.map(Path::to_path_buf),
                 chosen_name: a.chosen_name.map(str::to_owned),
                 state_key: a.state_key.map(str::to_owned),
@@ -140,7 +134,6 @@ fn agent_ref<'a>(
         session_id,
         crashed: agent.run.exited_abnormally(),
         remote,
-        meeseeks: agent.meeseeks.as_ref(),
         folder_repo: agent.folder_pick.as_deref(),
         chosen_name: agent.chosen_name.as_deref(),
         state_key: branch
@@ -165,7 +158,6 @@ fn tab_ref<'a, T>(tab: &'a Tab<Pane<T>>, window_dir: &'a Path) -> Option<TabRef<
         None => (own_dir(pane.agent.as_ref()).unwrap_or(window_dir), None),
     };
     match &pane.body {
-        Body::Poofed(record) => Some(TabRef::Poofed(record)),
         Body::Creating | Body::Removing | Body::Draft(_) => None,
         Body::Failed(_) => pane.worktree.as_ref().map(|_| TabRef::Shell { dir, branch }),
         Body::Shell(_) => Some(
@@ -357,11 +349,11 @@ mod tests {
     #[test]
     fn the_open_today_sections_are_saved_with_the_repo_and_move_the_signature() {
         let tabs = tabs();
-        let open = [Fold::Todos, Fold::Poofed];
+        let open = [Fold::Todos, Fold::Idle];
         let folded = view(false);
         let opened = view(false).with_today(&open);
         assert_ne!(signature(&folded, &tabs), signature(&opened, &tabs));
-        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["todos", "poofed"]);
+        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["todos", "idle"]);
         assert_eq!(saved_window(&folded, &tabs).today_open, Vec::<String>::new());
     }
 
@@ -440,7 +432,6 @@ mod tests {
                     stages: None,
                     crashed: false,
                     remote: false,
-                    meeseeks: None,
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,
@@ -813,9 +804,8 @@ mod tests {
         assert_ne!(signature(&other, &tabs), api_before);
     }
 
-    fn with_agent(meeseeks: Option<tidewatch_core::meeseeks::Meeseeks>) -> Tabs<Pane<u32>> {
-        let mut one = agent(Some("0c2cbc96-1111-4222-8333-444455556666"));
-        one.meeseeks = meeseeks;
+    fn with_agent() -> Tabs<Pane<u32>> {
+        let one = agent(Some("0c2cbc96-1111-4222-8333-444455556666"));
         let mut tabs = tabs();
         tabs.push(
             "brave-otter".into(),
@@ -825,36 +815,8 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_is_saved_with_its_counts_moves_the_signature_and_a_plain_agent_has_none() {
-        let mut meeseeks = tidewatch_core::meeseeks::Meeseeks::summon(
-            "rename the helper",
-            tidewatch_core::meeseeks::Criteria { tests: true, committed: false, pr: true },
-            1_760_000_000_000,
-        );
-        meeseeks.turns = 9;
-        let with = with_agent(Some(meeseeks.clone()));
-        let saved = saved_window(&view(false), &with);
-        let SavedTab::Agent(tab) = &saved.tabs[1] else { panic!("an agent tab") };
-        assert_eq!(tab.meeseeks.as_deref(), Some(&meeseeks));
-        let before = signature(&view(false), &with);
-        let mut more = meeseeks;
-        more.turns = 10;
-        assert_ne!(
-            before,
-            signature(&view(false), &with_agent(Some(more))),
-            "a turn is worth a save"
-        );
-        let plain = with_agent(None);
-        let SavedTab::Agent(plain_tab) = &saved_window(&view(false), &plain).tabs[1] else {
-            panic!("an agent tab")
-        };
-        assert!(plain_tab.meeseeks.is_none());
-        assert_ne!(before, signature(&view(false), &plain));
-    }
-
-    #[test]
     fn the_name_an_agent_chose_is_saved_and_moves_the_signature() {
-        let mut named = with_agent(None);
+        let mut named = with_agent();
         let before = signature(&view(false), &named);
         let SavedTab::Agent(unnamed) = &saved_window(&view(false), &named).tabs[1] else {
             panic!("an agent tab")

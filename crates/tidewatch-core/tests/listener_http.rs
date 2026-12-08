@@ -14,7 +14,6 @@ use tidewatch_core::events::{TabEvent, TabMessage};
 use tidewatch_core::house_style::Presence;
 use tidewatch_core::launch::HookListener;
 use tidewatch_core::listener::{Listener, TabRegistration};
-use tidewatch_core::mcp::TabRole;
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::status::HookKind;
 
@@ -140,7 +139,7 @@ impl Harness {
     }
 
     fn register_asking(&self, tab_id: u64, tab: &str) -> HookListener {
-        self.register_agent(tab_id, tab, 0, (TabRole::Agent, "gemini"))
+        self.register_agent(tab_id, tab, 0, "gemini")
     }
 
     fn register(&self, tab_id: u64, tab: &str) -> HookListener {
@@ -148,24 +147,13 @@ impl Harness {
     }
 
     fn register_generation(&self, tab_id: u64, tab: &str, generation: u64) -> HookListener {
-        self.register_as(tab_id, tab, generation, TabRole::Agent)
+        self.register_agent(tab_id, tab, generation, "claude")
     }
 
-    fn register_as(&self, tab_id: u64, tab: &str, generation: u64, role: TabRole) -> HookListener {
-        self.register_agent(tab_id, tab, generation, (role, "claude"))
-    }
-
-    fn register_agent(
-        &self,
-        tab_id: u64,
-        tab: &str,
-        generation: u64,
-        (role, agent): (TabRole, &str),
-    ) -> HookListener {
+    fn register_agent(&self, tab_id: u64, tab: &str, generation: u64, agent: &str) -> HookListener {
         self.listener.register_tab(TabRegistration {
             tab_id,
             agent: agent.into(),
-            role,
             repo: PathBuf::from(REPO),
             tab: tab.into(),
             generation,
@@ -785,7 +773,6 @@ fn adopting_a_credential_replaces_the_tabs_earlier_token() {
         token: "feedface".into(),
         generation: 0,
         agent: "claude".into(),
-        role: TabRole::Agent,
         notes_file: h.notes_file("a"),
         repo: PathBuf::new(),
     };
@@ -962,50 +949,13 @@ fn a_permission_request_the_tab_lets_go_of_answers_at_once() {
 #[test]
 fn only_claudes_permission_request_is_held() {
     let h = Harness::start();
-    let hook = h.register_agent(24, "tab-codex", 0, (TabRole::Agent, "codex"));
+    let hook = h.register_agent(24, "tab-codex", 0, "codex");
     let bash = json!({"session_id": "s", "hook_event_name": "PermissionRequest",
         "tool_name": "Bash", "tool_input": {"command": "ls"}});
     let reply = h.client().request("POST", "/hook/codex", Some(&hook.token), &bash.to_string());
     assert_eq!((reply.status, reply.body.as_str()), (200, "{}"));
     let TabEvent::Hook(_) = h.next_event().event else { panic!("only the status") };
     h.no_more_events();
-}
-
-#[test]
-fn each_roles_token_lists_its_own_tools_and_a_hidden_call_says_where_it_works() {
-    let h = Harness::start();
-    let mut client = h.client();
-    let mut tools = |token: &str| -> Vec<String> {
-        let list = client.request("POST", "/mcp", Some(token), &rpc(1, "tools/list", &json!({})));
-        let reply = list.json();
-        let mut names: Vec<String> = reply["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_owned())
-            .collect();
-        names.sort();
-        names
-    };
-    let plain = h.register_as(1, "plain", 0, TabRole::Agent).token;
-    let meeseeks = h.register_as(3, "mee", 0, TabRole::Meeseeks).token;
-    let has = |names: &[String], tool: &str| names.iter().any(|name| name == tool);
-    let (plain_tools, meeseeks_tools) = (tools(&plain), tools(&meeseeks));
-    assert!(!has(&plain_tools, "meeseeks_done"));
-    assert!(has(&plain_tools, "report_finding") && has(&plain_tools, "update_progress"));
-    assert!(has(&meeseeks_tools, "meeseeks_done") && !has(&meeseeks_tools, "report_finding"));
-    assert!(has(&meeseeks_tools, "set_name"));
-    assert!(has(&plain_tools, "set_name"));
-
-    let refused = client.request(
-        "POST",
-        "/mcp",
-        Some(&plain),
-        &call(2, "meeseeks_done", &json!({"summary": "done"})),
-    );
-    assert_eq!(refused.status, 200);
-    assert_eq!(refused.json()["result"]["isError"], true);
-    assert!(refused.body.contains("only a Meeseeks can call it"), "{}", refused.body);
 }
 
 #[test]

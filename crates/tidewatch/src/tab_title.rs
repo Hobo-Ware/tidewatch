@@ -16,7 +16,6 @@ const GENERIC_TERMINAL_TITLES: [&str; 1] = ["claude code"];
 pub(crate) enum Source {
     Own,
     Chosen,
-    TaskSlug,
     GoalSlug,
     Session,
     Terminal,
@@ -28,7 +27,6 @@ pub(crate) enum Source {
 pub(crate) struct Sources<'a> {
     pub(crate) own: Option<&'a str>,
     pub(crate) chosen: Option<&'a str>,
-    pub(crate) task: Option<&'a str>,
     pub(crate) session: Option<&'a str>,
     pub(crate) terminal: Option<&'a str>,
     pub(crate) goal: Option<&'a str>,
@@ -36,12 +34,10 @@ pub(crate) struct Sources<'a> {
 }
 
 pub(crate) fn pick(sources: Sources<'_>, name: &str) -> (Source, String) {
-    let task_slug = sources.task.map(branch_name::slug);
     let goal_slug = sources.goal.map(branch_name::slug);
     [
         (Source::Own, sources.own.map(str::trim)),
         (Source::Chosen, sources.chosen.map(str::trim)),
-        (Source::TaskSlug, task_slug.as_deref()),
         (Source::GoalSlug, goal_slug.as_deref()),
         (Source::Session, sources.session),
         (Source::Terminal, sources.terminal),
@@ -51,7 +47,7 @@ pub(crate) fn pick(sources: Sources<'_>, name: &str) -> (Source, String) {
     .find_map(|(source, text)| {
         let text = text?;
         let shown = match source {
-            Source::Own | Source::Chosen | Source::TaskSlug | Source::GoalSlug => {
+            Source::Own | Source::Chosen | Source::GoalSlug => {
                 (!text.is_empty()).then(|| text.to_owned())
             }
             _ => tidy(text),
@@ -63,15 +59,10 @@ pub(crate) fn pick(sources: Sources<'_>, name: &str) -> (Source, String) {
 
 pub(crate) fn of_agent(agent: &AgentTab, name: &str) -> (Source, String) {
     let terminal = terminal_title(&agent.run.agent_id, agent.run.terminal_title());
-    let meeseeks = agent.meeseeks.as_ref();
     pick(
         Sources {
             own: agent.reader.own_title(),
-            chosen: agent
-                .chosen_name
-                .as_deref()
-                .or_else(|| meeseeks.and_then(|meeseeks| meeseeks.name.as_deref())),
-            task: meeseeks.map(|meeseeks| meeseeks.task.as_str()),
+            chosen: agent.chosen_name.as_deref(),
             session: agent.reader.session_title(),
             terminal: terminal.as_deref(),
             goal: agent.run.goal(),
@@ -85,15 +76,9 @@ pub(crate) fn label(agent: Option<&AgentTab>, name: &str) -> String {
     agent.map_or_else(|| name.to_owned(), |agent| of_agent(agent, name).1)
 }
 
-/// The lines under a tab's label in its tooltip: the task of a Meeseeks, whose label is a short
-/// name, else the goal of the agent's report over the worktree's name.
+/// The lines under a tab's label in its tooltip: the goal of the agent's report over the
+/// worktree's name.
 pub(crate) fn subtitle(agent: Option<&AgentTab>, name: &str) -> String {
-    if let Some(task) = agent
-        .and_then(|agent| agent.meeseeks.as_ref())
-        .and_then(|meeseeks| task_line(&meeseeks.task))
-    {
-        return task;
-    }
     match agent.and_then(|agent| agent.run.goal()).and_then(task_line) {
         Some(goal) => format!("{goal}\n{name}"),
         None => name.to_owned(),
@@ -146,7 +131,6 @@ mod tests {
         let all = Sources {
             own: Some("Login work"),
             chosen: Some("fix-login"),
-            task: Some("Fix the login redirect on signup"),
             session: Some("Fix login redirect"),
             terminal: Some("Terminal title"),
             goal: Some("Soundtrack backfill blind spots"),
@@ -157,25 +141,20 @@ mod tests {
             (Sources { own: None, ..all }, (Source::Chosen, "fix-login")),
             (
                 Sources { own: None, chosen: None, ..all },
-                (Source::TaskSlug, "fix-login-redirect-signup"),
-            ),
-            (
-                Sources { own: None, chosen: None, task: None, ..all },
                 (Source::GoalSlug, "soundtrack-backfill-blind"),
             ),
             (
-                Sources { own: None, chosen: None, task: None, goal: None, ..all },
+                Sources { own: None, chosen: None, goal: None, ..all },
                 (Source::Session, "Fix login redirect"),
             ),
             (
-                Sources { own: None, chosen: None, task: None, goal: None, session: None, ..all },
+                Sources { own: None, chosen: None, goal: None, session: None, ..all },
                 (Source::Terminal, "Terminal title"),
             ),
             (
                 Sources {
                     own: None,
                     chosen: None,
-                    task: None,
                     goal: None,
                     session: None,
                     terminal: None,
@@ -258,47 +237,8 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_shows_its_chosen_name_then_a_slug_of_its_task_before_any_title() {
-        let titles = Sources {
-            session: Some("Fix the https validation on signup"),
-            terminal: Some("Terminal title"),
-            goal: Some("Ledger goal"),
-            first_message: Some("Fix the https validation on signup"),
-            ..Sources::default()
-        };
-        let task = "Fix the https validation on signup";
-        let cases = [
-            (
-                Sources { chosen: Some("signup-https"), task: Some(task), ..titles },
-                (Source::Chosen, "signup-https"),
-            ),
-            (
-                Sources { chosen: Some("  signup-https "), task: Some(task), ..titles },
-                (Source::Chosen, "signup-https"),
-            ),
-            (
-                Sources { chosen: None, task: Some(task), ..titles },
-                (Source::TaskSlug, "fix-https-validation-signup"),
-            ),
-            (
-                Sources { chosen: Some("   "), task: Some(task), ..titles },
-                (Source::TaskSlug, "fix-https-validation-signup"),
-            ),
-            (
-                Sources { chosen: None, task: Some("?!"), ..titles },
-                (Source::GoalSlug, "ledger-goal"),
-            ),
-            (Sources { chosen: None, task: None, goal: None, ..titles }, (Source::Session, task)),
-        ];
-        for (sources, (source, text)) in cases {
-            assert_eq!(picked(sources), (source, text.to_owned()), "{sources:?}");
-        }
-    }
-
-    #[test]
     fn an_agent_tab_reads_the_owners_rename_then_the_agents_name_then_a_slug_of_its_goal() {
         use crate::agent_run::AgentRun;
-        use tidewatch_core::meeseeks::{Criteria, Meeseeks};
         let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
         agent.run.set_goal(Some("Soundtrack backfill blind spots"));
         let label = |agent: &AgentTab| of_agent(agent, NAME);
@@ -309,29 +249,16 @@ mod tests {
         assert_eq!(label(&agent), (Source::Own, "Soundtrack work".to_owned()));
         agent.reader.fake_own_title(None);
         agent.chosen_name = None;
-        agent.meeseeks = Some(Meeseeks {
-            name: Some("older-saved-name".into()),
-            ..Meeseeks::summon("Fix the login", Criteria::default(), 0)
-        });
-        assert_eq!(label(&agent), (Source::Chosen, "older-saved-name".to_owned()));
+        assert_eq!(label(&agent), (Source::GoalSlug, "soundtrack-backfill-blind".to_owned()));
     }
 
     #[test]
-    fn the_tooltip_names_a_meeseeks_task_else_the_goal_over_the_worktree_name() {
+    fn the_tooltip_names_the_goal_over_the_worktree_name() {
         use crate::agent_run::AgentRun;
-        use tidewatch_core::meeseeks::{Criteria, Meeseeks};
         let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
         assert_eq!(subtitle(Some(&agent), NAME), NAME);
         assert_eq!(subtitle(None, NAME), NAME);
         agent.run.set_goal(Some("  Fix the login\nredirect "));
-        assert_eq!(subtitle(Some(&agent), NAME), format!("Fix the login redirect\n{NAME}"));
-        agent.meeseeks = Some(Meeseeks::summon(
-            "  Open a PR to fix https\nvalidation  ",
-            Criteria::default(),
-            0,
-        ));
-        assert_eq!(subtitle(Some(&agent), NAME), "Open a PR to fix https validation");
-        agent.meeseeks = Some(Meeseeks::summon("", Criteria::default(), 0));
         assert_eq!(subtitle(Some(&agent), NAME), format!("Fix the login redirect\n{NAME}"));
     }
 

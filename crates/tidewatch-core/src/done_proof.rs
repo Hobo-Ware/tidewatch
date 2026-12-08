@@ -8,9 +8,25 @@ use std::time::Duration;
 
 use crate::done_check::Status;
 use crate::limited;
-use crate::meeseeks::tail_of;
 use crate::test_command::TestRun;
 use crate::text::squash;
+
+const TAIL_LINES: usize = 12;
+const LINE_CHARS: usize = 200;
+
+fn tail_of(output: &str) -> String {
+    let lines: Vec<String> = output
+        .lines()
+        .map(|line| {
+            let clean: String = line.chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+            let cut: String = clean.trim_end().chars().take(LINE_CHARS).collect();
+            cut.replace("```", "'''")
+        })
+        .collect();
+    let end = lines.iter().rposition(|line| !line.is_empty()).map_or(0, |last| last + 1);
+    let start = end.saturating_sub(TAIL_LINES);
+    lines[start..end].join("\n")
+}
 
 /// What Tidewatch ran itself and what it left behind.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tidewatch_core::agents::Level;
 use tidewatch_core::autonomy::autonomous;
-use tidewatch_core::meeseeks::Meeseeks;
-use tidewatch_core::meeseeks_log::Poofed;
 use tidewatch_core::prepare::Prepared;
 use tidewatch_core::worktree::Worktree;
 
@@ -28,8 +26,6 @@ pub(crate) enum Body<T> {
     Creating,
     Removing,
     Failed(String),
-    /// A Meeseeks that poofed: its summary, read-only. No process, no worktree.
-    Poofed(Box<Poofed>),
 }
 
 /// How an agent was started, which is what a restart needs to start it again.
@@ -85,7 +81,6 @@ pub(crate) struct AgentTab {
     pub(crate) base_note: Option<String>,
     /// The agent process runs with remote control on, whatever the saved setting says now.
     pub(crate) remote: Option<RemoteSession>,
-    pub(crate) meeseeks: Option<Meeseeks>,
     pub(crate) folder_pick: Option<PathBuf>,
     /// What the agent called its tab with `set_name`: the label until the owner renames the session.
     pub(crate) chosen_name: Option<String>,
@@ -105,16 +100,15 @@ impl AgentTab {
             resume_sent_at: None,
             base_note: None,
             remote: None,
-            meeseeks: None,
             folder_pick: None,
             chosen_name: None,
         }
     }
 
-    /// A YOLO agent or a Meeseeks: its PR watch, done check, due items and delivery act on their own.
+    /// A YOLO agent: its PR watch, done check, due items and delivery act on their own.
     pub(crate) fn autonomous(&self) -> bool {
         let yolo = self.launched.as_ref().map(|launched| launched.level);
-        autonomous(yolo.unwrap_or(Level::Plan), self.meeseeks.is_some())
+        autonomous(yolo.unwrap_or(Level::Plan))
     }
 }
 
@@ -146,7 +140,6 @@ pub(crate) struct Started {
     /// The agent resumes a saved session and waits at its prompt.
     pub(crate) resumed: bool,
     pub(crate) prepared: Prepared,
-    pub(crate) meeseeks: Option<Meeseeks>,
     pub(crate) account: Option<String>,
 }
 
@@ -223,26 +216,15 @@ impl<T> Pane<T> {
         match std::mem::replace(&mut self.body, Body::Removing) {
             Body::Shell(shell) => Some((Some(shell), worktree)),
             Body::Failed(_) => Some((None, worktree)),
-            other @ (Body::Creating | Body::Removing | Body::Draft(_) | Body::Poofed(_)) => {
+            other @ (Body::Creating | Body::Removing | Body::Draft(_)) => {
                 self.body = other;
                 None
             }
         }
     }
 
-    pub(crate) fn restore_shell(&mut self, shell: T) {
-        if matches!(self.body, Body::Removing) {
-            self.body = Body::Shell(shell);
-        }
-    }
-
     pub(crate) fn remove_failed(&mut self, message: String) {
         self.body = Body::Failed(message);
-    }
-
-    /// The tab of a Meeseeks that poofed keeps nothing of the agent: only its summary stays.
-    pub(crate) fn poofed(&mut self, record: Poofed) {
-        *self = Self { body: Body::Poofed(Box::new(record)), worktree: None, agent: None };
     }
 }
 
@@ -321,7 +303,6 @@ pub(crate) fn finish_open<T>(
                         resume_sent_at: None,
                         base_note: None,
                         remote,
-                        meeseeks: started.meeseeks,
                         folder_pick,
                         chosen_name,
                     }
@@ -370,28 +351,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_poofed_tab_drops_the_agent_and_the_worktree_and_closes_without_asking() {
-        use tidewatch_core::civil_date::Date;
-        let mut pane = Pane::<u32> {
-            body: Body::Removing,
-            worktree: Some(worktree()),
-            agent: Some(AgentTab::new(
-                "Builder".into(),
-                AgentRun::setting_up("claude".into(), 0.0),
-            )),
-        };
-        assert_eq!(pane.close_policy(), ClosePolicy::Wait);
-        let record =
-            Poofed::bare("brave-otter", "Done.", None, 60, Date::new(2026, 10, 25).unwrap());
-        pane.poofed(record.clone());
-        assert!(matches!(&pane.body, Body::Poofed(shown) if **shown == record));
-        assert!(pane.agent.is_none() && pane.worktree.is_none());
-        assert_eq!(pane.close_policy(), ClosePolicy::Now);
-        assert_eq!(pane.begin_remove().map(|(_, wt)| wt), None);
-        assert!(matches!(pane.body, Body::Poofed(_)), "nothing to remove leaves the summary alone");
-    }
-
     fn tabs_with_creating() -> (Tabs<Pane<u32>>, u64) {
         let mut tabs = Tabs::new(Pane::shell(0));
         let id = tabs.push(CREATING_TITLE.into(), Pane::creating());
@@ -424,7 +383,6 @@ mod tests {
                 notes: notes.iter().map(|n| (*n).to_owned()).collect(),
                 remote: None,
             },
-            meeseeks: None,
             account: None,
         })
     }
@@ -718,19 +676,5 @@ mod tests {
         let run = &mut tabs.get_mut(id).unwrap().pane.agent.as_mut().unwrap().run;
         assert_eq!(run.refresh(5.5).unwrap().to, AgentStatus::Working);
         assert_eq!(run.elapsed(15.0), 10.0);
-    }
-
-    #[test]
-    fn a_removal_refused_before_it_began_gives_the_shell_back_and_only_then() {
-        let mut pane = Pane { body: Body::Shell(3), worktree: Some(worktree()), agent: None };
-        let (shell, _) = pane.begin_remove().unwrap();
-        assert!(matches!(pane.body, Body::Removing));
-        pane.restore_shell(shell.unwrap());
-        assert_eq!(shell_of(&pane), Some(3));
-        pane.restore_shell(9);
-        assert_eq!(shell_of(&pane), Some(3), "a tab that is not being removed keeps its shell");
-        pane.remove_failed("gone".into());
-        pane.restore_shell(9);
-        assert!(matches!(pane.body, Body::Failed(_)));
     }
 }

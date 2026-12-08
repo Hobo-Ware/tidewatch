@@ -13,13 +13,12 @@ use egui::{
 use resvg::tiny_skia::{FillRule, Mask, PathBuilder, Transform};
 use stdusk_egui::widgets::{menu_item, style_menu};
 use tidewatch_core::avatar::Avatar;
-use tidewatch_core::avatar_check::{FACE_FILL, rasterize, rasterize_fitted};
+use tidewatch_core::avatar_check::{FACE_FILL, rasterize_fitted};
 
 use crate::brand;
 use crate::screen_kit::{badge_colors, badge_letter, heading};
 
 const CHOICE: &str = "agent-avatar-choice";
-const LOCKED: &str = "agent-avatar-locked";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Choice {
@@ -35,11 +34,7 @@ fn key_of(avatar: &Avatar) -> u64 {
 }
 
 fn render(svg: &str, px: u32) -> Option<ColorImage> {
-    let mut pixmap = if svg == crate::avatar_glue::MEESEEKS_SVG {
-        rasterize(svg, px, 1.0)?
-    } else {
-        rasterize_fitted(svg, px, FACE_FILL)?
-    };
+    let mut pixmap = rasterize_fitted(svg, px, FACE_FILL)?;
     let half = px as f32 / 2.0;
     let circle = PathBuilder::from_circle(half, half, (half - 1.0).max(0.5))?;
     let mut mask = Mask::new(px, px)?;
@@ -94,20 +89,8 @@ pub(crate) fn hover(ui: &Ui, rect: Rect, tab: u64, avatar: &Avatar) {
         .on_hover_text(&avatar.reason);
 }
 
-pub(crate) fn lock(ctx: &Context, tabs: Vec<u64>) {
-    ctx.data_mut(|d| d.insert_temp(Id::new(LOCKED), Arc::new(tabs)));
-}
-
-pub(crate) fn is_locked(ctx: &Context, tab: u64) -> bool {
-    ctx.data(|d| d.get_temp::<Arc<Vec<u64>>>(Id::new(LOCKED)))
-        .is_some_and(|tabs| tabs.contains(&tab))
-}
-
 /// The right-click menu on whatever `response` is the avatar's place.
 pub(crate) fn menu(response: &Response, tab: u64) {
-    if is_locked(&response.ctx, tab) {
-        return;
-    }
     response.context_menu(|ui| {
         style_menu(ui);
         menu_items(ui, tab, true);
@@ -115,9 +98,6 @@ pub(crate) fn menu(response: &Response, tab: u64) {
 }
 
 pub(crate) fn menu_items(ui: &mut Ui, tab: u64, picture: bool) {
-    if is_locked(ui.ctx(), tab) {
-        return;
-    }
     for &(label, choice) in choices(picture) {
         if menu_item(ui, label, "").clicked() {
             choose(ui.ctx(), tab, choice);

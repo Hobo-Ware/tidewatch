@@ -1,6 +1,6 @@
 //! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Today screen: twelve agents of three
 //! made-up repos (n of them working, 5 by default; the first, fourth and sixth with a job line, a
-//! waiting one with its next check), a Coming up rail, eight poofed Meeseeks and four sessions
+//! waiting one with its next check), a Coming up rail and four sessions
 //! running elsewhere. `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one
 //! ask for the owner, two open questions and steps ticked today. `TIDEWATCH_FAKE_OVERVIEW_REPO=<name>`
 //! starts with that repo chip picked.
@@ -12,7 +12,7 @@ use tidewatch_core::progress_report::ProgressReport;
 use tidewatch_core::status::{AgentStatus, Reason};
 
 use crate::agenda::{Day, Item, Mark};
-use crate::overview::{self, AgentKind, Next, Overview, PlaceInput, PoofedRow, Row, Stamp};
+use crate::overview::{self, AgentKind, Next, Overview, PlaceInput, Row, Stamp};
 use crate::overview_view::State;
 use crate::progress_model::{look, look_as};
 use crate::takeover::{Offer, Status};
@@ -22,7 +22,6 @@ use tidewatch_core::panel_view::Tone;
 pub(crate) struct Fake {
     pub(crate) overview: Overview,
     pub(crate) agenda: Vec<Day>,
-    pub(crate) poofed: Vec<PoofedRow>,
     pub(crate) takeover: Card,
 }
 
@@ -210,7 +209,7 @@ fn build_busy(working: usize) -> Fake {
         spec(
             "dedupe-show-slugs",
             "acme-web",
-            AgentKind::Meeseeks,
+            AgentKind::Yolo,
             NeedsYou(Reason::Question),
             "Asks: keep old URLs as redirects?",
             9.0,
@@ -231,7 +230,7 @@ fn build_busy(working: usize) -> Fake {
         (
             "soundtrack-retry",
             "acme-workers",
-            AgentKind::Meeseeks,
+            AgentKind::Yolo,
             "Understand",
             "reading job logs",
             12.0,
@@ -243,7 +242,7 @@ fn build_busy(working: usize) -> Fake {
         (
             "figure-out-why-the-lookup-keeps-timing-out-on-replica",
             "acme-workers",
-            AgentKind::Meeseeks,
+            AgentKind::Yolo,
             "Understand",
             "querying replica",
             6.0,
@@ -393,12 +392,7 @@ fn build_busy(working: usize) -> Fake {
             rows,
         })
         .collect();
-    Fake {
-        overview: overview::build(places),
-        agenda: agenda(),
-        poofed: poofed(),
-        takeover: takeover(),
-    }
+    Fake { overview: overview::build(places), agenda: agenda(), takeover: takeover() }
 }
 
 fn item(row: usize, what: &str, place: &str, tab: &str, note: Option<&str>, mark: Mark) -> Item {
@@ -517,31 +511,6 @@ fn agenda() -> Vec<Day> {
             ],
         },
     ]
-}
-
-fn poofed() -> Vec<PoofedRow> {
-    let rows = [
-        ("lint-fix-tests", Some(2340), 360, "acme-api"),
-        ("promo-test-copy", Some(2338), 780, "acme-web"),
-        ("which-queue-retries", None, 120, "acme-workers"),
-        ("rename-flags", Some(2331), 900, "acme-web"),
-        ("trim-fixtures", Some(2329), 600, "acme-api"),
-        ("answer-cache-ttl", None, 240, "acme-workers"),
-        ("bump-serde", Some(2325), 1200, "acme-api"),
-        ("dead-route-sweep", Some(2322), 1620, "acme-web"),
-    ];
-    rows.iter()
-        .enumerate()
-        .map(|(index, (name, pr, secs, place))| PoofedRow {
-            index,
-            name: (*name).to_owned(),
-            outcome: pr.map_or_else(|| "answered".to_owned(), |n| format!("PR #{n}")),
-            took: tidewatch_core::meeseeks::elapsed_text(*secs * 1000),
-            summary: format!("Did {name}."),
-            place: (*place).to_owned(),
-            secs: *secs as u64,
-        })
-        .collect()
 }
 
 fn takeover() -> Card {
@@ -758,10 +727,5 @@ fn build_triage() -> Fake {
             ],
         ),
     ];
-    Fake {
-        overview: overview::build(places),
-        agenda,
-        poofed: poofed().into_iter().take(3).collect(),
-        takeover: takeover(),
-    }
+    Fake { overview: overview::build(places), agenda, takeover: takeover() }
 }

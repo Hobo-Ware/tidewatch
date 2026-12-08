@@ -76,7 +76,6 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
                     stages: None,
                     crashed: false,
                     remote: false,
-                    meeseeks: None,
                     folder_repo: None,
                     chosen_name: None,
                     state_key: None,

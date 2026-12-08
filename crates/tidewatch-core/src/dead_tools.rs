@@ -11,9 +11,10 @@ pub struct Removed {
     pub since: &'static str,
 }
 
-pub const REMOVED: [Removed; 2] = [
+pub const REMOVED: [Removed; 3] = [
     Removed { name: "stage_done", since: "2026-10-27" },
     Removed { name: "propose_workflow", since: "2026-10-27" },
+    Removed { name: "meeseeks_done", since: "2026-12-08" },
 ];
 
 const CLIENT_PREFIX: &str = "mcp__tidewatch__";

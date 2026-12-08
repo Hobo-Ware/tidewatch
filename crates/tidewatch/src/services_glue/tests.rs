@@ -430,7 +430,6 @@ fn services_travel_behind_the_tabs_and_pair_with_their_entries_by_position() {
                 agent: None,
                 park: None,
                 keep: false,
-                summary: None,
             }],
         }],
         active_group: 0,

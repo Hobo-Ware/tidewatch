@@ -378,7 +378,6 @@ impl AgentRun {
             | TabEvent::Scheduled(_)
             | TabEvent::Avatar { .. }
             | TabEvent::Preview { .. }
-            | TabEvent::MeeseeksDone { .. }
             | TabEvent::TabName { .. }
             | TabEvent::Ask { .. }
             | TabEvent::Permission { .. }

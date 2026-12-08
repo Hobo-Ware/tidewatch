@@ -84,7 +84,6 @@ pub enum RemoveMode {
 pub enum Why {
     ClosedTab,
     MergedTab,
-    Poofed,
     Leftover,
     Rollback,
     Other,
@@ -96,7 +95,6 @@ impl Why {
         match self {
             Self::ClosedTab => "closed tab",
             Self::MergedTab => "merged pull request",
-            Self::Poofed => "meeseeks poofed",
             Self::Leftover => "leftover worktree",
             Self::Rollback => "failed move rolled back",
             Self::Other => "removed",

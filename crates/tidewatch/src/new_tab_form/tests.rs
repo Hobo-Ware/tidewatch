@@ -7,8 +7,7 @@ use tidewatch_core::prefs::NewTabPrefs;
 use tidewatch_core::profiles::Profiles;
 
 use super::*;
-use crate::new_tab::{Group, MeeseeksRequest};
-use tidewatch_core::meeseeks::Criteria;
+use crate::new_tab::Group;
 
 struct Harness {
     ctx: egui::Context,
@@ -199,15 +198,6 @@ fn the_form_opens_with_no_text_field_focused() {
     assert!(!harness.typing());
 }
 
-#[test]
-fn a_and_m_switch_the_kind_at_once() {
-    let mut harness = Harness::new(Group::Repo);
-    assert_eq!(harness.press(Key::M), None);
-    assert_eq!(harness.state.kind(), Kind::Meeseeks);
-    assert_eq!(harness.press(Key::A), None);
-    assert_eq!(harness.state.kind(), Kind::Agent);
-}
-
 fn closed_row(id: &str, title: &str, busy: bool) -> ClosedRow {
     ClosedRow {
         session_id: id.to_owned(),
@@ -361,11 +351,8 @@ fn esc_lets_go_of_a_focused_button_before_it_closes_the_draft() {
 }
 
 #[test]
-fn m_a_and_s_pick_the_kind_or_open_a_plain_shell() {
+fn a_and_s_pick_the_kind_or_open_a_plain_shell() {
     let mut harness = Harness::unfocused(Group::Repo);
-    assert_eq!(harness.press(Key::M), None);
-    assert_eq!(harness.state.kind(), Kind::Meeseeks);
-    assert_eq!(harness.state.title(), "New Meeseeks");
     assert_eq!(harness.press(Key::A), None);
     assert_eq!(harness.state.kind(), Kind::Agent);
     assert_eq!(started(harness.press(Key::S)), Request::Shell);
@@ -384,16 +371,12 @@ fn number_keys_pick_the_nth_card_and_take_its_level() {
 }
 
 #[test]
-fn left_and_right_change_the_level_in_an_agent_form_only() {
+fn left_and_right_change_the_level() {
     let mut harness = Harness::unfocused(Group::Repo);
     harness.press(Key::ArrowRight);
     assert_eq!(harness.state.level(), Level::Auto);
     harness.press(Key::ArrowLeft);
     harness.press(Key::ArrowLeft);
-    assert_eq!(harness.state.level(), Level::Ask);
-    harness.press(Key::M);
-    harness.press(Key::ArrowRight);
-    harness.press(Key::A);
     assert_eq!(harness.state.level(), Level::Ask);
 }
 
@@ -434,21 +417,6 @@ fn the_start_button_starts_too_and_a_blocked_one_does_nothing() {
 }
 
 #[test]
-fn cmd_enter_on_a_blocked_form_says_why() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.state.choose(Kind::Meeseeks);
-    assert_eq!(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]), None);
-    assert_eq!(harness.state.error.as_deref(), Some("Write one task per line."));
-    harness.state.set_text("add saved searches");
-    let Request::Meeseeks(request) =
-        started(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]))
-    else {
-        panic!("meeseeks")
-    };
-    assert_eq!(request.tabs[0].task, "add saved searches");
-}
-
-#[test]
 fn a_taken_name_blocks_cmd_enter() {
     let mut harness = Harness::new(Group::Repo);
     harness.facts = Some(RepoFacts {
@@ -469,19 +437,16 @@ fn a_taken_name_blocks_cmd_enter() {
 fn nothing_is_read_while_a_dialog_is_over_the_window() {
     let mut harness = Harness::unfocused(Group::Repo);
     harness.keys_free = false;
-    assert_eq!(harness.press(Key::M), None);
+    assert_eq!(harness.press(Key::S), None);
     assert_eq!(harness.state.kind(), Kind::Agent);
     assert!(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]).is_none());
     assert!(harness.press(Key::Escape).is_none());
 }
 
 #[test]
-fn the_start_label_names_the_profile_or_the_summons() {
-    let mut harness = Harness::new(Group::Repo);
-    let agent = start_label(&harness.state, &harness.catalog);
-    assert_eq!(agent, "Start Builder");
-    harness.state.choose(Kind::Meeseeks);
-    assert_eq!(start_label(&harness.state, &harness.catalog), new_tab_meeseeks::summon_label(0));
+fn the_start_label_names_the_profile() {
+    let harness = Harness::new(Group::Repo);
+    assert_eq!(start_label(&harness.state, &harness.catalog), "Start Builder");
 }
 
 #[test]
@@ -489,7 +454,7 @@ fn the_form_draws_with_no_profiles_loaded() {
     let mut harness = Harness::new(Group::Repo);
     harness.catalog = Catalog::new(OsString::from("/usr/bin"));
     harness.frame(Vec::new());
-    assert_eq!(harness.press(Key::M), None);
+    assert_eq!(harness.press(Key::A), None);
 }
 
 fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
@@ -566,11 +531,8 @@ fn no_part_of_the_form_meets_another_in_a_short_or_a_narrow_window() {
     let sizes = [(980.0, 560.0), (742.0, 642.0), (835.0, 822.0), (638.0, 562.0), (900.0, 800.0)];
     for (width, height) in sizes {
         for group in [Group::Repo, Group::Other] {
-            let mut harness = Harness::sized(group, width, height);
+            let harness = Harness::sized(group, width, height);
             nothing_meets(&harness, &format!("{width}x{height} {group:?}"));
-            harness.press(Key::M);
-            harness.frame(Vec::new());
-            nothing_meets(&harness, &format!("{width}x{height} {group:?} meeseeks"));
         }
     }
 }
@@ -631,9 +593,6 @@ fn up_and_down_move_the_pick_and_stop_at_the_ends() {
         harness.press(Key::ArrowDown);
     }
     assert_eq!(harness.state.selected(), harness.state.visible(&harness.catalog).len() - 1);
-    harness.press(Key::M);
-    harness.press(Key::ArrowDown);
-    assert_eq!(harness.state.selected(), 1);
 }
 
 #[test]
@@ -726,14 +685,6 @@ fn a_remote_default_that_a_cli_cannot_honour_is_not_sent_to_it() {
 }
 
 #[test]
-fn a_meeseeks_form_has_no_remote_row() {
-    let mut harness = Harness::unfocused(Group::Repo);
-    harness.press(Key::M);
-    harness.frame(Vec::new());
-    assert_eq!(harness.placed().remote, None);
-}
-
-#[test]
 fn in_a_plain_folder_the_row_is_there_too() {
     let mut harness = Harness::new(Group::Other);
     assert!(harness.placed().remote.is_some());
@@ -776,156 +727,18 @@ fn the_switch_takes_tab_focus_when_it_works_and_space_flips_it() {
     assert!(harness.state.remote(), "Space on the focused switch turns remote control on");
 }
 
-fn command_facts() -> RepoFacts {
-    RepoFacts {
-        checked_out: Some("main".into()),
-        branches: vec!["main".into()],
-        test_command: Some("npm test".into()),
-        ..RepoFacts::default()
-    }
-}
-
-fn meeseeks_form(text: &str) -> Harness {
-    let mut harness = Harness::unfocused(Group::Repo);
-    harness.facts = Some(command_facts());
-    assert_eq!(harness.press(Key::M), None);
-    harness.state.set_text(text);
-    harness.frame(Vec::new());
-    harness
-}
-
-fn meeseeks_of(out: Option<Out>) -> MeeseeksRequest {
-    match started(out) {
-        Request::Meeseeks(request) => *request,
-        other => panic!("a Meeseeks request, got {other:?}"),
-    }
-}
-
-fn center(rect: Option<Rect>) -> egui::Pos2 {
-    rect.expect("drawn").center()
-}
-
 #[test]
-fn m_picks_the_meeseeks_kind_and_the_control_lists_it_between_agent_and_shell() {
+fn a_picks_the_agent_kind_and_the_control_lists_a_segment_for_each_kind() {
     let mut harness = Harness::unfocused(Group::Repo);
-    assert_eq!(harness.press(Key::M), None);
-    assert_eq!(harness.state.kind(), Kind::Meeseeks);
-    assert_eq!(harness.state.title(), "New Meeseeks");
-    assert!(harness.placed().kinds.iter().all(Option::is_some));
     assert_eq!(harness.press(Key::A), None);
     assert_eq!(harness.state.kind(), Kind::Agent);
+    assert!(harness.placed().kinds.iter().all(Option::is_some));
 }
 
 #[test]
-fn clicking_the_meeseeks_segment_switches_the_form_and_the_agent_segment_switches_back() {
-    let mut harness = Harness::unfocused(Group::Repo);
-    let at = center(harness.placed().kinds[1]);
-    assert_eq!(harness.click(at), None);
-    assert_eq!(harness.state.kind(), Kind::Meeseeks);
-    let at = center(harness.placed().kinds[0]);
-    harness.click(at);
-    assert_eq!(harness.state.kind(), Kind::Agent);
-}
-
-#[test]
-fn in_other_there_is_no_meeseeks_segment_and_m_does_nothing() {
-    let mut harness = Harness::unfocused(Group::Other);
-    assert_eq!(harness.press(Key::M), None);
-    assert_eq!(harness.state.kind(), Kind::Agent);
+fn in_other_there_is_no_resume_segment() {
+    let harness = Harness::unfocused(Group::Other);
     assert_eq!(harness.placed().kinds.iter().flatten().count(), 2);
-}
-
-#[test]
-fn the_meeseeks_form_has_no_name_fields_permission_or_remote_row_and_shows_three_ticks_on() {
-    let harness = meeseeks_form("one task");
-    let placed = harness.placed();
-    assert!(placed.name.is_none() && placed.base.is_none() && placed.remote.is_none());
-    assert!(placed.permission.is_none(), "the level is not a choice");
-    assert!(placed.yolo_line.is_some() && placed.message.is_some());
-    assert!(placed.ticks.iter().all(Option::is_some));
-    assert_eq!(harness.state.ticks(), Criteria::default());
-}
-
-#[test]
-fn summon_says_how_many_and_starts_one_request_per_line() {
-    let mut harness = meeseeks_form("Bump vite\nAdd a test\n\nRename a helper");
-    assert_eq!(start_label(&harness.state, &harness.catalog), "Summon 3");
-    let request = meeseeks_of(harness.click_start());
-    assert_eq!(request.tabs.len(), 3);
-    assert_eq!(request.ticks, Criteria::default());
-    assert!(request.tabs.iter().all(|tab| tab.meeseeks == Some(Criteria::default())));
-}
-
-#[test]
-fn cmd_enter_summons_from_the_task_box_too() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.facts = Some(command_facts());
-    harness.state.choose(Kind::Meeseeks);
-    harness.press(Key::Enter);
-    harness.type_text("Fix the flaky retry test");
-    let request = meeseeks_of(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]));
-    assert_eq!(request.tabs[0].task, "Fix the flaky retry test");
-}
-
-#[test]
-fn summon_with_an_empty_box_does_nothing_and_says_why_in_the_footer() {
-    let mut harness = meeseeks_form("");
-    assert_eq!(start_label(&harness.state, &harness.catalog), "Summon");
-    assert_eq!(harness.click_start(), None);
-    assert_eq!(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]), None);
-    assert_eq!(harness.state.error.as_deref(), Some("Write one task per line."));
-}
-
-#[test]
-fn a_click_on_a_tick_flips_it_and_the_request_carries_the_new_ticks() {
-    let mut harness = meeseeks_form("one task");
-    let at = center(harness.placed().ticks[2]);
-    assert_eq!(harness.click(at), None);
-    let at = center(harness.placed().ticks[1]);
-    assert_eq!(harness.click(at), None);
-    let want = Criteria { tests: true, committed: false, pr: false };
-    assert_eq!(harness.state.ticks(), want);
-    assert_eq!(meeseeks_of(harness.click_start()).ticks, want);
-}
-
-#[test]
-fn the_tests_tick_cannot_be_clicked_without_a_test_command_and_the_tabs_drop_it() {
-    let mut harness = meeseeks_form("one task");
-    harness.facts = Some(RepoFacts { test_command: None, ..command_facts() });
-    harness.frame(Vec::new());
-    let at = center(harness.placed().ticks[0]);
-    assert_eq!(harness.click(at), None);
-    assert!(harness.state.ticks().tests, "the stored tick is left alone");
-    let request = meeseeks_of(harness.click_start());
-    assert_eq!(request.tabs[0].meeseeks, Some(Criteria { tests: false, ..Criteria::default() }));
-}
-
-#[test]
-fn the_number_keys_pick_the_cli_and_left_and_right_leave_the_yolo_level_alone() {
-    let mut harness = meeseeks_form("one task");
-    harness.press(Key::ArrowRight);
-    harness.press(Key::ArrowLeft);
-    assert_eq!(harness.state.level(), Level::Yolo);
-    harness.press(Key::Num3);
-    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("gemini"));
-    harness.state.set_text("one task");
-    let request = meeseeks_of(harness.click_start());
-    let tab = &request.tabs[0];
-    assert_eq!((tab.agent.id.as_str(), tab.profile.level), ("gemini", Level::Yolo));
-    assert_eq!(tab.profile_id, "gemini-builder");
-}
-
-#[test]
-fn the_meeseeks_lane_has_one_row_per_cli_the_yolo_line_replaces_the_permission_row_and_the_footer_counts_to_four()
- {
-    let mut harness = meeseeks_form("one task");
-    let rows = new_tab_lane::entries(&harness.state, &harness.catalog);
-    assert_eq!(rows.len(), 4);
-    assert_eq!(footer_hints(Kind::Meeseeks)[0][0].0, "1-4 Up Down");
-    let yolo = harness.placed().yolo_line.expect("drawn");
-    assert!(yolo.height() > 0.0 && harness.placed().message.unwrap().top() > yolo.bottom());
-    harness.press(Key::A);
-    assert!(harness.placed().yolo_line.is_none() && harness.placed().permission.is_some());
 }
 
 fn level_center(harness: &Harness, level: Level) -> egui::Pos2 {
@@ -1049,19 +862,6 @@ fn enter_in_the_message_box_is_a_new_line_and_cmd_enter_starts_with_both_lines()
     let Request::Agent(request) = started(out) else { panic!("agent") };
     assert_eq!(request.task, "first line\nsecond line");
     assert_eq!(harness.state.text(), "first line\nsecond line", "Cmd+Enter adds no line");
-}
-
-#[test]
-fn enter_in_a_meeseeks_task_box_makes_the_next_task() {
-    let mut harness = Harness::new(Group::Repo);
-    harness.facts = Some(command_facts());
-    harness.state.choose(Kind::Meeseeks);
-    harness.press(Key::Enter);
-    harness.type_text("Bump vite");
-    harness.press(Key::Enter);
-    harness.type_text("Add a test");
-    assert_eq!(harness.state.tasks(), ["Bump vite", "Add a test"]);
-    assert_eq!(start_label(&harness.state, &harness.catalog), "Summon 2");
 }
 
 #[test]

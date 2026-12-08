@@ -20,8 +20,6 @@ use serde::{Deserialize, Serialize};
 use stdusk_core::handoff::{Fallback, Layout, PaneMeta, capture_pane, fallback};
 use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::listener::Credential;
-use tidewatch_core::meeseeks::{Meeseeks, Phase};
-use tidewatch_core::meeseeks_log::Poofed;
 use tidewatch_core::service_supervisor::Carry;
 use tidewatch_core::session::SavedSplit;
 use tidewatch_core::status::{AgentStatus, Reason};
@@ -46,14 +44,12 @@ const NOT_INHERITED_ENV: [&str; 3] =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Blocker {
     TabInTransition,
-    MeeseeksBusy,
 }
 
 impl Blocker {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::TabInTransition => "a tab is still being made or removed",
-            Self::MeeseeksBusy => "a Meeseeks is being checked",
         }
     }
 }
@@ -62,15 +58,7 @@ impl Blocker {
 pub(crate) fn blocker<T>(tabs: &Tabs<Pane<T>>) -> Option<Blocker> {
     tabs.items().iter().find_map(|tab| {
         let pane = &tab.pane;
-        if matches!(pane.body, Body::Creating | Body::Removing) {
-            return Some(Blocker::TabInTransition);
-        }
-        let checking = pane
-            .agent
-            .as_ref()
-            .and_then(|agent| agent.meeseeks.as_ref())
-            .is_some_and(|meeseeks| meeseeks.phase != Phase::Working);
-        checking.then_some(Blocker::MeeseeksBusy)
+        matches!(pane.body, Body::Creating | Body::Removing).then_some(Blocker::TabInTransition)
     })
 }
 
@@ -141,9 +129,6 @@ pub(crate) struct TabEntry {
     pub(crate) park: Option<Park>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) keep: bool,
-    /// A poofed Meeseeks' summary: nothing travels with it but the record.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) summary: Option<Box<Poofed>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -166,8 +151,6 @@ pub(crate) struct AgentEntry {
     /// The name of the remote session the running agent has, when remote control is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remote: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) meeseeks: Option<Meeseeks>,
     /// The old window saw the agent done or waiting at its prompt: no hook will say so again until
     /// its next turn.
     #[serde(default)]
@@ -195,7 +178,7 @@ impl Layout for Handover {
 
 fn keeps<T>(tab: &Tab<Pane<T>>) -> bool {
     match &tab.pane.body {
-        Body::Shell(_) | Body::Poofed(_) => true,
+        Body::Shell(_) => true,
         Body::Failed(_) => tab.pane.worktree.is_some(),
         Body::Creating | Body::Removing | Body::Draft(_) => false,
     }
@@ -211,7 +194,6 @@ fn agent_entry(tab: &AgentTab, credential: Option<Credential>) -> AgentEntry {
         credential,
         workflow: None,
         remote: tab.remote.as_ref().map(|session| session.name.clone()),
-        meeseeks: tab.meeseeks.clone(),
         at_prompt: matches!(
             tab.run.status(),
             AgentStatus::Done | AgentStatus::NeedsYou(Reason::Input | Reason::Attention)
@@ -261,10 +243,6 @@ pub(crate) fn plan<T>(
                         agent: agent.map(|agent| agent_entry(agent, credential(tab.id))),
                         park: tab.park,
                         keep: tab.keep,
-                        summary: match &tab.pane.body {
-                            Body::Poofed(record) => Some(record.clone()),
-                            _ => None,
-                        },
                     }
                 })
                 .collect();
@@ -341,16 +319,13 @@ pub(crate) fn rebuild<P, T>(
         for entry in &group.tabs {
             let dir = entry.worktree.as_ref().map_or(group.dir.as_path(), |w| w.path.as_path());
             let received = entry.live.then(|| panes.next()).flatten();
-            let pane = match (entry.summary.as_ref(), received.map(|pane| adopt(pane, dir))) {
-                (Some(record), _) => {
-                    Pane { body: Body::Poofed(record.clone()), worktree: None, agent: None }
-                }
-                (None, Some(Ok(term))) => Pane {
+            let pane = match received.map(|pane| adopt(pane, dir)) {
+                Some(Ok(term)) => Pane {
                     body: Body::Shell(term),
                     worktree: entry.worktree.clone(),
                     agent: entry.agent.as_ref().map(|agent| agent_tab(agent, dir, now, &mut notes)),
                 },
-                (None, Some(Err(_))) => {
+                Some(Err(_)) => {
                     notes.push(LOST_TERMINAL.to_owned());
                     Pane {
                         body: Body::Shell(fresh(dir, Some(LOST_TERMINAL))),
@@ -358,7 +333,7 @@ pub(crate) fn rebuild<P, T>(
                         agent: None,
                     }
                 }
-                (None, None) => Pane {
+                None => Pane {
                     body: Body::Shell(fresh(dir, None)),
                     worktree: entry.worktree.clone(),
                     agent: None,
@@ -453,13 +428,12 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
         resume_sent_at: None,
         base_note: None,
         remote: entry.remote.clone().map(RemoteSession::new),
-        meeseeks: entry.meeseeks.clone(),
         folder_pick: entry.folder_pick.clone(),
         chosen_name: entry.chosen_name.clone(),
     }
 }
 
-const HOOKS_LOST: &str = "Agents that kept running could not reconnect to Tidewatch, so their status comes from the terminal and their progress, questions, findings and Meeseeks reports are lost.";
+const HOOKS_LOST: &str = "Agents that kept running could not reconnect to Tidewatch, so their status comes from the terminal and their progress, questions and findings are lost.";
 
 /// What the new window tells the user about the handover: what came back as something else, and
 /// whether the agents that kept running still reach Tidewatch. `hooked` is how many of them reported

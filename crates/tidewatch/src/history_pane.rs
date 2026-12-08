@@ -699,7 +699,6 @@ mod tests {
                     time: 0.0,
                     animate: false,
                     first: Side::Progress,
-                    meeseeks: None,
                     last_turn: last_turn.clone(),
                     shown: None,
                     links: None,

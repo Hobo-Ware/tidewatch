@@ -1,5 +1,5 @@
 //! Save mode (pure, table-tested): while a plan limit is near, Tidewatch holds back what it sends
-//! on its own and does not start new Meeseeks. Only what Tidewatch itself spends is paused; the
+//! on its own. Only what Tidewatch itself spends is paused; the
 //! owner's own messages and the agents already working are never touched.
 //!
 //! The limits are an input. Claude Code gives its 5-hour and weekly usage to its status line
@@ -91,14 +91,12 @@ impl Notice {
     #[must_use]
     pub fn text(self) -> String {
         format!(
-            "Save mode is on: your {} is at {}%. Auto sends, reminders and new Meeseeks wait until it resets. Turn it off in Settings, General.",
+            "Save mode is on: your {} is at {}%. Auto sends and reminders wait until it resets. Turn it off in Settings, General.",
             self.which.word(),
             self.used_pct
         )
     }
 }
-
-pub const MEESEEKS_HELD: &str = "Save mode is on, so no new Meeseeks start. Turn it off in Settings, General, or try again after the limit resets.";
 
 #[derive(Debug, Default)]
 pub struct SaveMode {
@@ -221,7 +219,7 @@ mod tests {
         let text = Notice { which: Which::Week, used_pct: 83 }.text();
         assert_eq!(
             text,
-            "Save mode is on: your weekly limit is at 83%. Auto sends, reminders and new Meeseeks wait until it resets. Turn it off in Settings, General."
+            "Save mode is on: your weekly limit is at 83%. Auto sends and reminders wait until it resets. Turn it off in Settings, General."
         );
     }
 }

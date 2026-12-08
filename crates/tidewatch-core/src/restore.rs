@@ -179,8 +179,6 @@ pub enum TabAction {
     /// Start the agent with `resume_command`, or type it and leave Enter to the user (`how`).
     /// `profile` carries the level the tab ran at.
     ResumeAgent { agent: String, profile: Box<Profile>, session_id: String, how: Resume },
-    /// A poofed Meeseeks: its summary tab comes back, with no process to start.
-    Summary,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -379,7 +377,6 @@ fn plan_tab(
     let action = match tab {
         SavedTab::Main | SavedTab::Shell { .. } => TabAction::Shell,
         SavedTab::Agent(agent) => plan_agent(agent, worktree.is_some(), env, disk, claims),
-        SavedTab::Poofed(_) => TabAction::Summary,
     };
     Ok(TabPlan { saved: tab.clone(), dir, worktree, action, park: None, taken_over_from: None })
 }
@@ -438,13 +435,11 @@ fn agent_resume(
     if !env.installed.contains(&tab.agent) {
         return Err(Reason::AgentMissing(tab.agent.clone()));
     }
-    let defaults = tab.meeseeks.is_some().then(|| Profile::defaults_for(&tab.agent, tab.level));
     let profile = env
         .profiles
         .profile
         .get(&tab.profile)
         .or_else(|| env.profiles.profile.values().find(|p| p.name == tab.profile))
-        .or(defaults.as_ref().filter(|_| tab.profile == Profile::DEFAULTS_ID))
         .ok_or_else(|| Reason::ProfileGone(tab.profile.clone()))?;
     if profile.agent != tab.agent {
         return Err(Reason::ProfileChanged {
@@ -681,7 +676,6 @@ mod tests {
             stages: None,
             crashed: false,
             remote: false,
-            meeseeks: None,
             folder_repo: None,
             chosen_name: None,
             state_key: None,
@@ -950,7 +944,6 @@ mod tests {
             stages: None,
             crashed: false,
             remote: false,
-            meeseeks: None,
             folder_repo: None,
             chosen_name: None,
             state_key: None,
@@ -1075,32 +1068,6 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_that_ran_on_its_cli_defaults_resumes_at_yolo() {
-        let meeseeks = Some(Box::new(crate::meeseeks::Meeseeks::default()));
-        let mut tab =
-            agent_tab("a-claude", "claude", Profile::DEFAULTS_ID, Level::Yolo, Some(ID_C));
-        let SavedTab::Agent(saved) = &mut tab else { unreachable!("agent_tab makes an agent") };
-        saved.meeseeks = meeseeks;
-        let plan = plan_with(&window(vec![tab.clone()]), &everything_installed(), &disk_for_all());
-        let TabAction::ResumeAgent { profile, how, .. } = &plan.tabs[0].action else {
-            panic!("{:?}", plan.tabs[0].action)
-        };
-        assert_eq!((profile.level, profile.agent.as_str()), (Level::Yolo, "claude"));
-        assert_eq!(*how, Resume::Run);
-        let SavedTab::Agent(mut plain) = tab else { unreachable!("agent_tab makes an agent") };
-        plain.meeseeks = None;
-        let plan = plan_with(
-            &window(vec![SavedTab::Agent(plain)]),
-            &everything_installed(),
-            &disk_for_all(),
-        );
-        assert_eq!(
-            plan.tabs[0].action,
-            TabAction::ShellInstead(Reason::ProfileGone(Profile::DEFAULTS_ID.into()))
-        );
-    }
-
-    #[test]
     fn a_tab_saved_with_a_workflow_run_reopens_as_a_shell_whatever_its_level_or_profile() {
         for (level, profile, id) in [
             (Level::Yolo, "builder", Some(ID_C)),
@@ -1117,7 +1084,6 @@ mod tests {
                 stages: Some(PathBuf::from("/state/stages.json")),
                 crashed: false,
                 remote: false,
-                meeseeks: None,
                 folder_repo: None,
                 chosen_name: None,
                 state_key: None,
@@ -1144,7 +1110,6 @@ mod tests {
             stages: Some(PathBuf::from("/state/stages.json")),
             crashed: false,
             remote: false,
-            meeseeks: None,
             folder_repo: None,
             chosen_name: None,
             state_key: None,
@@ -1234,7 +1199,6 @@ mod tests {
                 stages: None,
                 crashed: false,
                 remote: false,
-                meeseeks: None,
                 folder_repo: None,
                 chosen_name: None,
                 state_key: None,
@@ -1404,21 +1368,6 @@ mod tests {
             "Could not reopen 1 tab: b-gemini (worktree folder gone). \
              Reopened 1 tab as a shell: d-codex (`codex` is not installed)"
         );
-    }
-
-    #[test]
-    fn a_poofed_tab_comes_back_as_its_summary_with_nothing_to_start() {
-        use crate::civil_date::Date;
-        use crate::meeseeks_log::Poofed;
-        let record =
-            Poofed::bare("promo-test", "Done.", None, 60, Date::new(2026, 10, 25).unwrap());
-        let saved = window(vec![SavedTab::Main, SavedTab::Poofed(Box::new(record.clone()))]);
-        let plan = plan_with(&saved, &[], &FakeDisk::with_dirs(&[REPO]));
-        assert_eq!(plan.tabs.len(), 2);
-        assert_eq!(plan.tabs[1].action, TabAction::Summary);
-        assert_eq!(plan.tabs[1].saved, SavedTab::Poofed(Box::new(record)));
-        assert_eq!(plan.tabs[1].worktree, None);
-        assert_eq!(plan.skipped, Vec::new());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use super::*;
 use crate::agenda::{Item, Mark};
-use crate::overview::{AgentKind, PlaceInput, Row, test_row};
+use crate::overview::{PlaceInput, Row, test_row};
 use crate::test_support::painted_text_rects_nonblank;
 use crate::todo_answers::TodoAnswer;
 use egui::{Event, PointerButton, RawInput};
@@ -46,7 +46,6 @@ struct Screen {
     data: Overview,
     state: State,
     agenda: Vec<Day>,
-    poofed: Vec<PoofedRow>,
     width: f32,
     height: f32,
     now_secs: i64,
@@ -60,7 +59,6 @@ impl Screen {
             data,
             state: State::default(),
             agenda: Vec::new(),
-            poofed: Vec::new(),
             width: 1200.0,
             height: 900.0,
             now_secs: 0,
@@ -83,7 +81,6 @@ impl Screen {
         let mut out = Out::default();
         let sections = Sections {
             agenda: &self.agenda,
-            poofed: &self.poofed,
             now_secs: self.now_secs,
             answers: Some((&self.answers, today())),
         };
@@ -266,20 +263,6 @@ fn a_picked_repo_that_loses_its_last_agent_falls_back_to_all_and_the_chips_agree
     assert!(!has(&texts, "All") && !has(&texts, "acme-api"), "one repo needs no chips: {texts:?}");
 }
 
-fn poofed(count: usize) -> Vec<PoofedRow> {
-    (0..count)
-        .map(|n| PoofedRow {
-            index: n,
-            name: format!("poof-{n}"),
-            outcome: "PR #1".into(),
-            took: "1m".into(),
-            summary: String::new(),
-            place: "acme-web".into(),
-            secs: 60,
-        })
-        .collect()
-}
-
 fn rail_right(screen: &mut Screen) -> f32 {
     let (_, boxes) = screen.drawn();
     boxes
@@ -294,14 +277,15 @@ fn rail_right(screen: &mut Screen) -> f32 {
 fn the_rail_reaches_the_header_edge_until_the_body_scrolls_and_then_leaves_the_bar_room() {
     let mut screen = Screen::new(two_repos());
     brand::tint_visuals(&screen.ctx);
-    screen.poofed = poofed(2);
+    screen.agenda =
+        vec![day("TODAY \u{b7} MON 26", true, vec![item(0, "web chore", "acme-web", Mark::Plain)])];
     assert_eq!(rail_right(&mut screen), screen.width - SIDE);
     let rows: Vec<Row> =
         (0..40).map(|n| row(n, &format!("agent-{n}"), "acme-web", AgentStatus::Working)).collect();
     let mut busy = Screen::new(overview(rows));
     busy.state.opened = vec![Fold::Working];
     brand::tint_visuals(&busy.ctx);
-    busy.poofed = poofed(2);
+    busy.agenda = screen.agenda.clone();
     let right = rail_right(&mut busy);
     assert_eq!(right, busy.width - SIDE - brand::SCROLL_ROOM);
 }
@@ -392,24 +376,11 @@ fn a_repo_chip_narrows_the_rail_too() {
             item(1, "api chore", "acme-api", Mark::Plain),
         ],
     )];
-    let poofed = |index, name: &str, place: &str| PoofedRow {
-        index,
-        name: name.into(),
-        outcome: "answered".into(),
-        took: "2m".into(),
-        summary: String::new(),
-        place: place.into(),
-        secs: 120,
-    };
-    screen.poofed = vec![poofed(0, "web poof", "acme-web"), poofed(1, "api poof", "acme-api")];
-    screen.click("Poofed today");
     let all = screen.texts();
     assert!(has(&all, "web chore") && has(&all, "api chore") && has(&all, "2 scheduled"));
-    assert!(has(&all, "web poof") && has(&all, "api poof") && has(&all, "2 \u{b7} 4m"));
     screen.click("acme-web");
     let web = screen.texts();
     assert!(has(&web, "web chore") && !has(&web, "api chore") && has(&web, "1 scheduled"));
-    assert!(has(&web, "web poof") && !has(&web, "api poof") && has(&web, "1 \u{b7} 2m"));
 }
 
 fn eight_working() -> Overview {
@@ -442,23 +413,8 @@ fn six_working_agents_have_no_show_all() {
 }
 
 #[test]
-fn poofed_today_is_folded_and_opens_every_row_in_place() {
-    let mut screen = Screen::new(two_repos());
-    screen.poofed = poofed(5);
-    let texts = screen.texts();
-    assert_eq!((0..5).filter(|n| has(&texts, &format!("poof-{n}"))).count(), 0);
-    assert!(has(&texts, "Poofed today") && has(&texts, "5 \u{b7} 5m"));
-    assert!(!texts.iter().any(|text| text.starts_with("Show all")), "{texts:?}");
-    screen.click("Poofed today");
-    let texts = screen.texts();
-    assert!((0..5).all(|n| has(&texts, &format!("poof-{n}"))));
-    assert_eq!(screen.click("poof-4").poofed, Some(4));
-}
-
-#[test]
 fn a_permission_ask_is_an_inbox_row_whose_review_button_opens_the_tab() {
-    let mut waiting = row(7, "asks-a-thing", "acme-web", AgentStatus::NeedsYou(Reason::Permission));
-    waiting.kind = AgentKind::Meeseeks;
+    let waiting = row(7, "asks-a-thing", "acme-web", AgentStatus::NeedsYou(Reason::Permission));
     let mut screen = Screen::new(overview(vec![waiting]));
     let texts = screen.texts();
     for want in ["Needs you now \u{b7} 1", "asks-a-thing \u{b7} waiting 10m", "Review"] {
@@ -755,7 +711,6 @@ fn no_text_overlaps_in_the_owner_shaped_overview_at_any_width() {
             let mut screen = Screen::new(owner_like());
             screen.width = width;
             screen.height = height;
-            screen.poofed = poofed(2);
             screen.agenda = vec![
                 day(
                     "TODAY \u{b7} MON 26",
@@ -831,22 +786,14 @@ fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
     use crate::overview_fake::{Scenario, build};
     for scenario in [Scenario::Busy(5), Scenario::Busy(8), Scenario::Triage] {
         for (width, height) in [(1512.0, 900.0), (1280.0, 800.0)] {
-            let all_open = vec![
-                Fold::Working,
-                Fold::Idle,
-                Fold::Todos,
-                Fold::FinishedTodos,
-                Fold::Poofed,
-                Fold::Finished,
-            ];
+            let all_open =
+                vec![Fold::Working, Fold::Idle, Fold::Todos, Fold::FinishedTodos, Fold::Finished];
             for opened in [Vec::new(), all_open] {
                 let fake = build(scenario);
                 let board = fake.overview.board(None);
-                let poofed = fake.poofed.len();
                 let mut screen = Screen::new(fake.overview);
                 (screen.width, screen.height) = (width, height);
                 screen.agenda = fake.agenda;
-                screen.poofed = fake.poofed;
                 screen.state.opened = opened.clone();
                 let texts = screen.texts();
                 let seen = format!("{scenario:?} {width}x{height} {opened:?}: {texts:?}");
@@ -878,11 +825,6 @@ fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
                 );
                 if board.working.len() > WORKING_CAP {
                     assert_eq!(times(&board.working.len().to_string()), 1, "{seen}");
-                }
-                if poofed > 0 {
-                    let head =
-                        texts.iter().filter(|text| text.starts_with(&format!("{poofed} \u{b7} ")));
-                    assert_eq!(head.count(), 1, "{seen}");
                 }
             }
         }

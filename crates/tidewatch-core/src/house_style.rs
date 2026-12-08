@@ -11,9 +11,8 @@ use std::path::{Path, PathBuf};
 use crate::agents::Level;
 use crate::autonomy::autonomous;
 use crate::fsutil::write_atomic;
-use crate::meeseeks_target::Target;
 use crate::paths::TidewatchPaths;
-use crate::progress_prompt::{self, Identity, TurnEnd};
+use crate::progress_prompt::{self, TurnEnd};
 use crate::workflow_profile::Workflow;
 
 pub const DEFAULT_HOUSE_STYLE: &str = "\
@@ -62,10 +61,7 @@ const PR_WATCH_CLAUDE: &str =
 const PR_WATCH_OTHER: &str = "Read its new lines before you end your turn.";
 const PR_TAIL: &str = "Tidewatch only tells you about something you haven't picked up.";
 
-fn pr_section(role: Role, turn_end: TurnEnd) -> String {
-    if !matches!(role, Role::Agent | Role::Autonomous) {
-        return String::new();
-    }
+fn pr_section(turn_end: TurnEnd) -> String {
     let watch = match turn_end {
         TurnEnd::SentBack => PR_WATCH_CLAUDE,
         TurnEnd::Reminded => PR_WATCH_OTHER,
@@ -76,24 +72,6 @@ fn pr_section(role: Role, turn_end: TurnEnd) -> String {
 fn workflow_section(workflow: Workflow) -> String {
     format!("## This repo's workflow\n\n- {}\n", workflow.launch_lines().join("\n- "))
 }
-
-pub const MEESEEKS_GUIDANCE: &str = "\
-## You are a Meeseeks
-
-You are a Meeseeks with exactly one task: the one you were given. Do it, and nothing else.
-
-- First thing, call `set_name` once with a short kebab-case name for your task: 2 to 4 lowercase words, at most 30 characters, such as `fix-https-validation` or `my-super-feature`. It is what Tidewatch shows on your tab.
-- Work only in this worktree. Commit the way this repo's workflow says.
-- Set `kind` to `read-only` in your progress report for a question or an investigation (your final summary is the answer), and to `edit` as soon as you will change files.
-- When you believe you are done or cannot go further, call `meeseeks_done` once with a one-line summary (a read-only task puts its whole answer there). If you are blocked, start it with `Blocked:` and the reason. Tidewatch decides what to check and ends this session itself.
-- If a choice needs the user (see the last point), ask it with your question tool, the recommended option first.
-- You may push this branch. Do not push anything else or remove anything yourself.
-- Before `meeseeks_done`, a task that changed files pushes its branch and opens its own pull request with `gh pr create`, the way this repo's workflow says. Write the title and the body yourself (what changed and why, how you verified it, what you did not verify; short). Tidewatch does not open it for you, and the hand-off check fails until it exists. A read-only task opens none.
-- `meeseeks_done` ends your task.
-- If Tidewatch pastes a failed check, fix it and call `meeseeks_done` again.
-- Do not call `set_avatar`: your face is fixed.
-- Don't ask to commit, push, rerun checks or fix CI. Decide product and architecture choices yourself: take the option you would recommend and write it under `decisions` in your progress report with the reason. Ask only before something that loses data, spends money or cannot be undone outside this repo, or when this repo's rules tell you to stop, and keep working on whatever does not depend on the answer.
-";
 
 pub const AUTONOMOUS_GUIDANCE: &str = "\
 ## You run without supervision
@@ -133,46 +111,12 @@ pub struct Presence {
 pub enum Role {
     Agent,
     Autonomous,
-    Meeseeks,
-    /// A Meeseeks whose task names a pull request: it updates that one and opens no other.
-    MeeseeksOnPr,
-}
-
-const OPEN_PR_LINE_START: &str =
-    "- Before `meeseeks_done`, a task that changed files pushes its branch";
-const ON_PR_LINE: &str = "- Your task names a pull request, so before `meeseeks_done` push your commits to that pull request's branch (`gh pr view <pr> --json headRefName` names it), the one push besides this branch, and open no new pull request: Tidewatch checks that one.";
-
-fn meeseeks_block(role: Role) -> String {
-    match role {
-        Role::MeeseeksOnPr => {
-            MEESEEKS_GUIDANCE
-                .lines()
-                .map(|line| if line.starts_with(OPEN_PR_LINE_START) { ON_PR_LINE } else { line })
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n"
-        }
-        _ => MEESEEKS_GUIDANCE.to_owned(),
-    }
 }
 
 impl Role {
-    /// The role of a Meeseeks with this task.
     #[must_use]
-    pub fn meeseeks_for(task: &str) -> Self {
-        match Target::of_task(task) {
-            Target::New => Self::Meeseeks,
-            Target::Existing(_) => Self::MeeseeksOnPr,
-        }
-    }
-
-    #[must_use]
-    pub fn of(level: Level, is_meeseeks: bool) -> Self {
-        match (is_meeseeks, autonomous(level, is_meeseeks)) {
-            (true, _) => Self::Meeseeks,
-            (false, true) => Self::Autonomous,
-            (false, false) => Self::Agent,
-        }
+    pub fn of(level: Level) -> Self {
+        if autonomous(level) { Self::Autonomous } else { Self::Agent }
     }
 }
 
@@ -262,7 +206,6 @@ pub fn compose_for_cli(
     let one_task = match role {
         Role::Agent => String::new(),
         Role::Autonomous => format!("\n{AUTONOMOUS_GUIDANCE}"),
-        Role::Meeseeks | Role::MeeseeksOnPr => format!("\n{}", meeseeks_block(role)),
     };
     let away = if presence.away {
         format!("\n{AWAY_GUIDANCE}\n{}\n", wake_line(turn_end == TurnEnd::SentBack))
@@ -270,15 +213,11 @@ pub fn compose_for_cli(
         String::new()
     };
     let awake = if presence.kept_awake { format!("\n{KEPT_AWAKE_NOTE}") } else { String::new() };
-    let identity = match role {
-        Role::Agent | Role::Autonomous => Identity::Picks,
-        Role::Meeseeks | Role::MeeseeksOnPr => Identity::Fixed,
-    };
     format!(
         "{}\n\n{INTRO}\n{}\n{ASKING}\n{JOBS}{}{}{one_task}{away}{awake}",
         house_style.trim_end(),
-        progress_prompt::section(must_dos, turn_end, identity),
-        pr_section(role, turn_end),
+        progress_prompt::section(must_dos, turn_end),
+        pr_section(turn_end),
         workflow.unwrap_or_default(),
     )
 }
@@ -402,7 +341,7 @@ mod tests {
         "conventional commits",
     ];
 
-    const ROLES: [Role; 4] = [Role::Agent, Role::Autonomous, Role::Meeseeks, Role::MeeseeksOnPr];
+    const ROLES: [Role; 2] = [Role::Agent, Role::Autonomous];
 
     fn words(text: &str) -> usize {
         text.split_whitespace().count()
@@ -578,51 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn a_meeseeks_gets_its_one_task_block_after_the_launch_text() {
-        let checklist = Some("- [ ] only this\n");
-        let plain = compose("be brief", checklist);
-        assert!(!plain.contains("Meeseeks") && !plain.contains("meeseeks_done"));
-        assert_eq!(compose_for("be brief", checklist, Role::Agent), plain);
-        let text = compose_for("be brief", checklist, Role::Meeseeks);
-        let launch = text.find("# Working in Tidewatch").unwrap();
-        let block = text.find("## You are a Meeseeks").unwrap();
-        assert!(
-            launch < text.find("## Report").unwrap() && text.find("## Long jobs").unwrap() < block
-        );
-        assert_eq!(text.matches("`meeseeks_done`").count(), 4);
-        assert!(text.contains("You may push this branch. Do not push anything else"));
-        for needle in [
-            "Before `meeseeks_done`, a task that changed files pushes its branch and opens its own pull request with `gh pr create`, the way this repo's workflow says",
-            "what changed and why, how you verified it, what you did not verify",
-            "Tidewatch does not open it for you",
-            "Commit the way this repo's workflow says",
-            "ask it with your question tool, the recommended option first",
-        ] {
-            assert!(text.contains(needle), "missing {needle}");
-        }
-        for gone in [
-            "commit your work on this branch as you go",
-            "Never end with a decision for the user",
-            "Conventional Commits",
-            "Co-Authored-By",
-            "Tidewatch does that",
-            "picks your recommended answer after",
-        ] {
-            assert!(!text.contains(gone), "still says {gone}");
-        }
-        assert!(text.contains("`kind` to `read-only`") && text.contains("`edit`"));
-        assert!(text.contains("start it with `Blocked:`"));
-        assert!(text.contains("First thing, call `set_name` once"));
-        assert!(text.contains("`fix-https-validation` or `my-super-feature`"));
-        assert!(
-            text.find("`set_name`").unwrap() < text.find("Work only in this worktree").unwrap()
-        );
-        assert!(!text.contains("done and committed"));
-        assert!(!compose("be brief", checklist).contains("kind: read-only"));
-    }
-
-    #[test]
-    fn a_face_is_picked_by_the_roles_that_have_none_fixed_and_a_reply_has_no_set_place() {
+    fn every_role_picks_its_face_and_a_reply_has_no_set_place() {
         for role in ROLES {
             let text = compose_for("be brief", Some("- [ ] only this\n"), role);
             assert!(!text.contains("call `set_avatar` once"), "{role:?}");
@@ -631,19 +526,17 @@ mod tests {
             let told = text.contains(
                 "Call `set_name` and `set_avatar` once, with your first progress report.",
             );
-            assert_eq!(told, matches!(role, Role::Agent | Role::Autonomous), "{role:?}");
+            assert!(told, "{role:?}");
             assert_eq!(
                 text.matches("`set_avatar`").count(),
                 1,
                 "{role:?}: each tool is named once"
             );
         }
-        let meeseeks = compose_for("be brief", None, Role::Meeseeks);
-        assert!(meeseeks.contains("Do not call `set_avatar`: your face is fixed."));
     }
 
     #[test]
-    fn only_an_agent_that_may_open_a_pull_request_is_told_to_watch_it_and_how_depends_on_the_cli() {
+    fn an_agent_is_told_to_watch_its_pull_request_and_how_depends_on_the_cli() {
         for role in ROLES {
             for (turn_end, monitors) in [(TurnEnd::SentBack, true), (TurnEnd::Reminded, false)] {
                 let text = compose_for_cli(
@@ -654,12 +547,7 @@ mod tests {
                     Some(Workflow::default()),
                     Presence::default(),
                 );
-                let watches = matches!(role, Role::Agent | Role::Autonomous);
-                assert_eq!(text.contains("## Your pull request"), watches, "{role:?}");
-                if !watches {
-                    assert!(!text.contains("Monitor") && !text.contains("CronCreate"), "{role:?}");
-                    continue;
-                }
+                assert!(text.contains("## Your pull request"), "{role:?}");
                 for needle in [
                     "it's yours to watch: CI checks, review comments and threads, and conflicts with the base branch",
                     "React yourself: fix failures, answer every review thread",
@@ -679,7 +567,7 @@ mod tests {
 
     #[test]
     fn every_role_can_recover_when_the_reporting_tools_are_missing() {
-        for role in [Role::Agent, Role::Autonomous, Role::Meeseeks] {
+        for role in ROLES {
             let text = compose_for("be brief", None, role);
             assert!(
                 text.contains("`mcp__tidewatch__update_progress` with tool search once"),
@@ -690,19 +578,17 @@ mod tests {
     }
 
     #[test]
-    fn only_yolo_and_meeseeks_agents_are_told_to_keep_working_on_what_the_answer_does_not_block() {
+    fn only_yolo_agents_are_told_to_keep_working_on_what_the_answer_does_not_block() {
         let checklist = Some("- [ ] only this\n");
         let cases = [
-            (Level::Plan, false, Role::Agent),
-            (Level::Ask, false, Role::Agent),
-            (Level::Edits, false, Role::Agent),
-            (Level::Auto, false, Role::Agent),
-            (Level::Yolo, false, Role::Autonomous),
-            (Level::Auto, true, Role::Meeseeks),
-            (Level::Yolo, true, Role::Meeseeks),
+            (Level::Plan, Role::Agent),
+            (Level::Ask, Role::Agent),
+            (Level::Edits, Role::Agent),
+            (Level::Auto, Role::Agent),
+            (Level::Yolo, Role::Autonomous),
         ];
-        for (level, is_meeseeks, role) in cases {
-            assert_eq!(Role::of(level, is_meeseeks), role, "{level:?} {is_meeseeks}");
+        for (level, role) in cases {
+            assert_eq!(Role::of(level), role, "{level:?}");
             let text = compose_for("be brief", checklist, role);
             let told = text.contains("architecture choices");
             assert_eq!(told, role != Role::Agent, "{role:?}");
@@ -769,34 +655,6 @@ mod tests {
             "AskUserQuestion",
         ] {
             assert!(!DEFAULT_HOUSE_STYLE.contains(needle), "{needle}");
-        }
-    }
-
-    #[test]
-    fn a_task_that_names_a_pull_request_swaps_one_line_of_the_meeseeks_block_and_nothing_else() {
-        let new = compose_for("be brief", None, Role::Meeseeks);
-        let on_pr = compose_for("be brief", None, Role::MeeseeksOnPr);
-        assert_ne!(new, on_pr);
-        assert_eq!(on_pr.matches("open no new pull request").count(), 1);
-        assert!(!on_pr.contains("opens its own pull request"));
-        assert_eq!(new.lines().count(), on_pr.lines().count());
-        let differing: Vec<&str> =
-            new.lines().zip(on_pr.lines()).filter(|(a, b)| a != b).map(|(_, b)| b).collect();
-        assert_eq!(differing, [ON_PR_LINE]);
-        assert_eq!(on_pr.matches("`meeseeks_done` ends your task").count(), 1);
-    }
-
-    #[test]
-    fn the_role_of_a_meeseeks_follows_the_pull_request_its_task_names() {
-        let cases = [
-            ("Sensei https://github.com/trakt/trakt-workers/pull/2437", Role::MeeseeksOnPr),
-            ("Rebase PR #12", Role::MeeseeksOnPr),
-            ("Add a retry to the sync job", Role::Meeseeks),
-            ("Explain issue #12", Role::Meeseeks),
-            ("", Role::Meeseeks),
-        ];
-        for (task, want) in cases {
-            assert_eq!(Role::meeseeks_for(task), want, "{task:?}");
         }
     }
 }

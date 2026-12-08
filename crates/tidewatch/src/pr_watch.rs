@@ -142,7 +142,7 @@ pub(crate) struct Facts<'a> {
     pub(crate) name: &'a str,
     /// The pull request of the branch and its head, as the tab's lookup found them.
     pub(crate) pr: Option<(u64, &'a str)>,
-    /// A YOLO agent or a Meeseeks (`autonomy::autonomous`): the watch acts on its own.
+    /// A YOLO agent (`autonomy::autonomous`): the watch acts on its own.
     pub(crate) autonomous: bool,
     pub(crate) spent: bool,
     /// Whether the agent still needs the worktree.

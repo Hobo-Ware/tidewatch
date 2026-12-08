@@ -770,7 +770,6 @@ mod tests {
             ("tidewatch-update_progress", true),
             ("tidewatch:ask_user", false),
             ("tidewatch:list_notes", false),
-            ("tidewatch:meeseeks_done", false),
             ("other:update_progress", false),
             ("Bash  tidewatch update_progress", false),
             ("Bash", false),

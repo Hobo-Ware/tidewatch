@@ -315,7 +315,7 @@ pub(crate) fn budget_card(ui: &mut Ui, state: BudgetState) -> Option<bool> {
         changed = switch_row(
             ui,
             "Save mode near a plan limit",
-            "When a plan limit passes 80%, Tidewatch holds back what it sends on its own: Auto fixes, reminders and checks, and it starts no new Meeseeks. What you send and the agents already working are not touched. It tells you once when it starts.",
+            "When a plan limit passes 80%, Tidewatch holds back what it sends on its own: Auto fixes, reminders and checks. What you send and the agents already working are not touched. It tells you once when it starts.",
             state.save_mode,
         );
         let caption = if state.limits_known {

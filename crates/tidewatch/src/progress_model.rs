@@ -7,7 +7,7 @@ use tidewatch_core::progress::{
     Choice, Entry, Item, Ledger, Mark, Phase, PhaseState, State, When, real,
 };
 use tidewatch_core::progress_report::{StageKind, WaitingOn};
-use tidewatch_core::stages::{self, Group, Stage};
+use tidewatch_core::stages::{self, Group};
 
 use crate::job_model::{self, BarCard, Card};
 
@@ -63,14 +63,6 @@ pub(crate) struct Step {
     pub(crate) name: String,
 }
 
-/// How a Meeseeks changes the stage bars: its kind picks the stages, and an edit that changed
-/// nothing shows Build and PR as skipped. Every other tab is an edit with a diff.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct StageShape {
-    pub(crate) kind: Kind,
-    pub(crate) no_diff: bool,
-}
-
 /// The bars of a ledger and which one the work is in: the stages of `kind`, with the phases of an
 /// older ledger gathered under theirs, and any phase with another name as a bar of its own.
 fn grouped(ledger: &Ledger, kind: Kind) -> (Vec<Group>, Option<usize>) {
@@ -118,81 +110,12 @@ pub(crate) fn ring_as(ledger: &Ledger, tone: Tone) -> Ring {
     Ring { tone, fraction, done: counts.done, total: counts.total }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BarKind {
-    Plain,
-    /// Every item of the phase is skipped.
-    Skipped,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Bar {
-    pub(crate) label: String,
-    pub(crate) fill: f32,
-    pub(crate) kind: BarKind,
-    pub(crate) current: bool,
-    pub(crate) done: usize,
-    pub(crate) total: usize,
-}
-
 fn phase_label(phase: &Phase) -> String {
     match (phase.title.trim(), phase.number) {
         ("", Some(number)) => format!("Phase {number}"),
         ("", None) => "Phase".to_owned(),
         (title, _) => title.to_owned(),
     }
-}
-
-/// The steps under each of `bars`' stages, in the same order.
-pub(crate) fn bar_steps(ledger: &Ledger, kind: Kind) -> Vec<Vec<&Item>> {
-    let (groups, _) = grouped(ledger, kind);
-    groups
-        .iter()
-        .map(|group| phases_of(ledger, group).into_iter().flat_map(|phase| &phase.items).collect())
-        .collect()
-}
-
-pub(crate) fn bars(ledger: &Ledger, shape: StageShape) -> Vec<Bar> {
-    let (groups, current) = grouped(ledger, shape.kind);
-    groups
-        .iter()
-        .enumerate()
-        .map(|(index, group)| {
-            let phases = phases_of(ledger, group);
-            let (done, total) = phases
-                .iter()
-                .map(|phase| phase.counts())
-                .fold((0, 0), |(done, total), counts| (done + counts.done, total + counts.total));
-            let shipless = shape.no_diff && matches!(group.stage, Some(Stage::Build | Stage::Pr));
-            let kind =
-                if shipless || phases.iter().all(|phase| phase.state() == PhaseState::Skipped) {
-                    BarKind::Skipped
-                } else {
-                    BarKind::Plain
-                };
-            let under_way = phases
-                .iter()
-                .flat_map(|phase| &phase.items)
-                .filter(|item| item.mark == Mark::Doing)
-                .count();
-            let over = phases.iter().all(|phase| phase.state() == PhaseState::Done);
-            let fill = if over {
-                1.0
-            } else if total == 0 {
-                0.0
-            } else {
-                ((done as f32 + 0.5 * under_way as f32) / total as f32).clamp(0.0, 1.0)
-            };
-            Bar {
-                label: group_label(ledger, group),
-                fill,
-                kind,
-                current: current == Some(index),
-                done,
-                total,
-            }
-        })
-        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -917,183 +840,6 @@ mod tests {
             Some((2, "Build".to_owned()))
         );
         assert_eq!(step(&ledger("# Goal\nx\n"), Kind::Edit), None);
-    }
-
-    const OLD_TEN: &str = "# Goal\nShip it\n\n## Status\nphase: 4\nstate: working\nnote: timing the query\n\n## Checklist\n### 1. Understand and decide\n- [x] Restate\n### 2. Build\n- [x] Change\n- [x] Test\n### 3. Gate\n- [x] Lint\n### 4. Validate against production\n- [~] Time it -- twice\n- [ ] Compare counts\n### 5. Preview\n- [-] Stub -- no UI\n### 6. PR\n- [ ] Open\n### 7. Review\n- [ ] Wait for CI\n### 8. Ship\n- [ ] Merge\n### 9. Verify live\n- [ ] Errors\n### 10. Close out\n- [ ] Report\n";
-
-    #[test]
-    fn an_old_ten_phase_ledger_draws_as_the_four_stages_with_its_items_carried_along() {
-        let old = ledger(OLD_TEN);
-        assert_eq!(
-            step(&old, Kind::Edit),
-            Some(Step { number: 2, of: 4, name: "Build".to_owned() }),
-            "phase 4 is Validate against production"
-        );
-        let seen: Vec<_> = bars(&old, StageShape::default())
-            .iter()
-            .map(|bar| (bar.label.clone(), bar.done, bar.total, bar.fill, bar.current))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                ("Understand".to_owned(), 1, 1, 1.0, false),
-                ("Build".to_owned(), 3, 5, 0.7, true),
-                ("PR".to_owned(), 0, 2, 0.0, false),
-                ("Done".to_owned(), 0, 3, 0.0, false),
-            ]
-        );
-        let stages = stage_rows(&old, Kind::Edit);
-        let rows: Vec<_> = stages
-            .iter()
-            .find(|stage| stage.current)
-            .map_or_default(|stage| stage.rows.iter().map(|row| row.text).collect());
-        assert_eq!(rows, ["Change", "Test", "Lint", "Time it", "Compare counts", "Stub"]);
-        assert_eq!(tab_tip(&old), "Build - 4/11 done");
-        assert_eq!(card_line(&old, tone(&old)), "Build \u{b7} timing the query");
-        assert_eq!(ring(&old).total, 11, "the ring still counts every item");
-    }
-
-    #[test]
-    fn a_phase_with_another_name_is_a_bar_of_its_own_between_the_stages() {
-        let mixed = ledger(
-            "# Goal\nx\n\n## Status\nphase: 2 Deploy\n\n## Checklist\n### 1. Understand\n- [x] a\n### 2. Deploy\n- [~] b\n### 3. Build\n- [ ] c\n",
-        );
-        let labels: Vec<_> = bars(&mixed, StageShape::default())
-            .iter()
-            .map(|bar| (bar.label.clone(), bar.current))
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                ("Understand".to_owned(), false),
-                ("Deploy".to_owned(), true),
-                ("Build".to_owned(), false)
-            ]
-        );
-        assert_eq!(
-            step(&mixed, Kind::Edit).map(|step| (step.number, step.of, step.name)),
-            Some((2, 3, "Deploy".to_owned()))
-        );
-    }
-
-    #[test]
-    fn a_bar_fills_by_its_done_share_and_the_current_phase_is_marked() {
-        let bars = bars(&ledger(MIDDLE), StageShape::default());
-        let seen: Vec<_> =
-            bars.iter().map(|bar| (bar.label.as_str(), bar.fill, bar.kind, bar.current)).collect();
-        assert_eq!(
-            seen,
-            [
-                ("Understand", 1.0, BarKind::Plain, false),
-                ("Build", 0.5, BarKind::Plain, true),
-                ("PR", 0.0, BarKind::Skipped, false),
-                ("Done", 0.0, BarKind::Plain, false),
-            ]
-        );
-    }
-
-    #[test]
-    fn an_item_under_way_fills_its_own_phase_and_no_other() {
-        let bars = bars(
-            &ledger(
-                "# Goal\nx\n\n## Status\nphase: 1 Understand\n\n## Checklist\n### 1. Understand\n- [~] Read\n- [ ] Decide\n### 2. Build\n- [ ] Change\n",
-            ),
-            StageShape::default(),
-        );
-        let fills: Vec<_> =
-            bars.iter().map(|bar| (bar.label.as_str(), bar.fill, bar.current)).collect();
-        assert_eq!(fills, [("Understand", 0.25, true), ("Build", 0.0, false)]);
-    }
-
-    #[test]
-    fn a_phase_without_a_title_is_called_by_its_number() {
-        let bars =
-            bars(&ledger("# Goal\nx\n\n## Checklist\n### 3.\n- [ ] a\n"), StageShape::default());
-        assert_eq!(bars[0].label, "Phase 3");
-    }
-
-    fn typed_recap() -> Ledger {
-        let args = serde_json::json!({
-            "goal": "Link recap lines and backfill",
-            "state": "working",
-            "now": "Backfill is running",
-            "stages": [
-                { "name": "Build", "kind": "build", "status": "done" },
-                { "name": "Ship", "kind": "ship", "status": "done" },
-                { "name": "Backfill", "kind": "ship", "status": "active" },
-                { "name": "Verify", "kind": "verify", "status": "todo" }
-            ],
-            "steps": [
-                { "stage": "Backfill", "text": "Check links", "status": "done" },
-                { "stage": "Backfill", "text": "Write rows", "status": "active" }
-            ]
-        });
-        tidewatch_core::progress_report::ProgressReport::check(args.as_object().unwrap(), None)
-            .unwrap()
-            .to_ledger()
-    }
-
-    #[test]
-    fn a_stage_the_agent_named_keeps_its_own_name_and_bar() {
-        let typed = typed_recap();
-        let bars = bars(&typed, StageShape::default());
-        let seen: Vec<_> =
-            bars.iter().map(|bar| (bar.label.as_str(), bar.fill, bar.current)).collect();
-        assert_eq!(
-            seen,
-            [
-                ("Build", 1.0, false),
-                ("Ship", 1.0, false),
-                ("Backfill", 0.75, true),
-                ("Verify", 0.0, false)
-            ],
-            "an agent's Ship is not the stage Done, and a finished stage with no steps is full"
-        );
-        assert_eq!(
-            step(&typed, Kind::Edit).map(|step| (step.number, step.of, step.name)),
-            Some((3, 4, "Backfill".to_owned()))
-        );
-        assert_eq!(phase_name(&typed), "Backfill");
-    }
-
-    const ANSWERING: &str = "# Goal\nx\n\n## Status\nphase: 2\nkind: read-only\n\n## Checklist\n### 1. Understand\n- [x] Read\n### 2. Answer\n- [~] Explain\n### 3. Done\n- [ ] Say it\n";
-
-    fn labels(bars: &[Bar]) -> Vec<(&str, bool)> {
-        bars.iter().map(|bar| (bar.label.as_str(), bar.current)).collect()
-    }
-
-    #[test]
-    fn a_read_only_task_shows_understand_answer_and_done() {
-        let read_only = StageShape { kind: Kind::ReadOnly, no_diff: false };
-        let seen = bars(&ledger(ANSWERING), read_only);
-        assert_eq!(labels(&seen), [("Understand", false), ("Answer", true), ("Done", false)]);
-        let step = step(&ledger(ANSWERING), Kind::ReadOnly).unwrap();
-        assert_eq!((step.number, step.of, step.name.as_str()), (2, 3, "Answer"));
-    }
-
-    #[test]
-    fn after_promotion_the_answer_is_the_build_and_understand_stays_done() {
-        let promoted = bars(&ledger(ANSWERING), StageShape::default());
-        assert_eq!(labels(&promoted), [("Understand", false), ("Build", true), ("Done", false)]);
-        assert_eq!((promoted[0].done, promoted[0].total), (1, 1));
-        let answering = ledger(ANSWERING);
-        let stages = stage_rows(&answering, Kind::Edit);
-        let current: Vec<_> = stages.iter().filter(|stage| stage.current).collect();
-        assert_eq!(current.len(), 1);
-        assert_eq!(current[0].title, "Build");
-        assert_eq!(current[0].rows.iter().map(|row| row.text).collect::<Vec<_>>(), ["Explain"]);
-    }
-
-    #[test]
-    fn an_edit_with_no_diff_shows_build_and_pr_as_skipped() {
-        let text = "# Goal\nx\n\n## Checklist\n### 1. Understand\n- [x] a\n### 2. Build\n- [x] b\n### 3. PR\n- [x] c\n### 4. Done\n- [x] d\n";
-        let kinds =
-            |shape| bars(&ledger(text), shape).iter().map(|bar| bar.kind).collect::<Vec<_>>();
-        assert_eq!(kinds(StageShape::default()), [BarKind::Plain; 4]);
-        assert_eq!(
-            kinds(StageShape { kind: Kind::Edit, no_diff: true }),
-            [BarKind::Plain, BarKind::Skipped, BarKind::Skipped, BarKind::Plain]
-        );
     }
 
     #[test]

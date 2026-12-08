@@ -336,7 +336,6 @@ fn attempt(system: &dyn System, env: &ScanEnv, request: &Request) -> Option<Done
                 fresh,
                 remote: subject.remote,
                 yolo_anywhere: true,
-                meeseeks: None,
                 typed: None,
                 path_var: request.path_var.clone(),
                 listener: request.listener.clone(),

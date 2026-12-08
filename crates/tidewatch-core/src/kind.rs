@@ -1,4 +1,4 @@
-//! What a Meeseeks task is: a question or an investigation that only reads, or an edit that changes
+//! What a task is: a question or an investigation that only reads, or an edit that changes
 //! the worktree. A task starts read-only and is promoted to edit, never the other way (pure).
 
 use serde::{Deserialize, Serialize};

@@ -38,7 +38,6 @@ struct Panel {
     size: egui::Vec2,
     holds_keys: bool,
     stale: bool,
-    meeseeks: Option<MeeseeksCard>,
     shown: Option<tidewatch_core::progress::State>,
     links: Option<LinkBoard>,
     live: HashSet<String>,
@@ -61,7 +60,6 @@ impl Panel {
             size: vec2(width, 3000.0),
             holds_keys: false,
             stale: false,
-            meeseeks: None,
             shown: None,
             links: None,
             live: HashSet::new(),
@@ -90,7 +88,6 @@ impl Panel {
         let last_turn = self.last_turn.clone();
         let holds_keys = self.holds_keys;
         let stale = self.stale;
-        let meeseeks = self.meeseeks.as_ref();
         let shown = self.shown;
         let links = self.links.as_ref();
         let (live, alerts) = (&self.live, self.alerts);
@@ -111,7 +108,6 @@ impl Panel {
                 time: 1.0,
                 animate: false,
                 first: Side::Progress,
-                meeseeks,
                 last_turn: last_turn.clone(),
                 shown,
                 links,
@@ -217,22 +213,6 @@ fn a_tab_remembers_its_choices_and_forgets_closed_tabs() {
     assert!(!memory.tab(1).shows_all(Tag::Decisions));
     memory.forget_except(|id| id == 2);
     assert_eq!(memory.tab(1).chosen, None, "a closed tab starts over");
-}
-
-#[test]
-fn phase_bars_wrap_into_rows_that_keep_a_readable_label() {
-    let cases = [
-        (400.0, 4, 52.0, 4),
-        (400.0, 10, 52.0, 7),
-        (196.0, 10, 52.0, 3),
-        (50.0, 5, 52.0, 1),
-        (1000.0, 3, 52.0, 3),
-        (252.0, 4, 70.0, 3),
-        (172.0, 4, 70.0, 2),
-    ];
-    for (width, count, min, want) in cases {
-        assert_eq!(bar_columns(width, count, min), want, "{width} {count} {min}");
-    }
 }
 
 #[test]
@@ -1456,44 +1436,11 @@ fn the_last_turn_heading_has_content_under_it_or_is_not_drawn() {
     assert!(!panel.drawn("Last turn") && !panel.drawn("Done check"));
 }
 
-fn meeseeks_checking() -> MeeseeksCard {
-    use tidewatch_core::meeseeks::{Criteria, Meeseeks, Phase, Step};
-    let mut meeseeks = Meeseeks {
-        kind: tidewatch_core::kind::Kind::Edit,
-        ..Meeseeks::summon("Bump vite", Criteria::default(), 0)
-    };
-    meeseeks.phase = Phase::Checking(Step::Tests);
-    crate::meeseeks_model::card(&meeseeks, "vite", 60_000, Some("npm test"))
-}
-
-#[test]
-fn a_meeseeks_tab_has_one_row_of_stage_bars_with_the_checks_as_a_stage() {
-    let mut panel = Panel::new(LONG, 600.0);
-    panel.meeseeks = Some(meeseeks_checking());
-    panel.frame(Vec::new());
-    panel.frame(Vec::new());
-    let bar_labels: Vec<(&str, f32)> = panel
-        .texts
-        .iter()
-        .filter(|(t, _)| {
-            ["Understand", "Checks", "Proof", "Hand off", "Change"].contains(&t.as_str())
-        })
-        .map(|(t, r)| (t.as_str(), r.top()))
-        .collect();
-    assert_eq!(
-        bar_labels.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
-        ["Understand", "Checks"],
-        "{bar_labels:?}"
-    );
-    assert_eq!(bar_labels[0].1, bar_labels[1].1, "one row");
-}
-
 #[test]
 fn nothing_overlaps_or_runs_off_a_panel_from_200_to_360_wide_with_every_block_on() {
     for width in [200.0, 280.0, 360.0] {
         let mut panel = Panel::new(SCHEDULED, width);
         panel.size = vec2(width, 6000.0);
-        panel.meeseeks = Some(meeseeks_checking());
         panel.jobs = vec![
             backfill_job(),
             Card::Quiet(crate::job_model::QuietLine {

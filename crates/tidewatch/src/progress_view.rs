@@ -6,9 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tidewatch_core::prefs::RightPanel;
 
-use egui::{
-    CornerRadius, Frame, Margin, Rect, ScrollArea, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2,
-};
+use egui::{Frame, Margin, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
+use tidewatch_core::kind::Kind;
 use tidewatch_core::link_board::LinkBoard;
 use tidewatch_core::panel_rules::fresh;
 use tidewatch_core::panel_state::{CheckSeen, MarkSeen};
@@ -21,20 +20,16 @@ use crate::last_turn::LastTurn;
 use crate::last_turn_view;
 use crate::link_text::Text;
 use crate::link_view::{self, LinkView};
-use crate::meeseeks_model::Card as MeeseeksCard;
-use crate::meeseeks_view;
 use crate::panel_blocks::{self, Blocks};
 use crate::progress_blocks::{self as blocks_view, Column, Facts, Steps};
 use crate::progress_model::{
-    self as model, Bar, BarKind, Lane, LaneKind, StageShape, TAGS, Tag, Tone, entries, stage_rows,
-    stages_shown,
+    self as model, Lane, LaneKind, TAGS, Tag, Tone, entries, stage_rows, stages_shown,
 };
 use crate::progress_now_view::{self as now_view, NowCard};
 use crate::progress_sections::{Counts, Section, section_shown};
 use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
-use crate::reader_view::ellipsized;
-use crate::screen_kit::{Size, body, heading};
+use crate::screen_kit::{Size, heading};
 
 const WIDE_PAD: f32 = 22.0;
 const NARROW_PAD: f32 = 14.0;
@@ -43,10 +38,6 @@ const NARROW_BELOW: f32 = 330.0;
 pub(crate) const STACK_BELOW: f32 = 360.0;
 const GAP: f32 = 22.0;
 const SMALL_GAP: f32 = 12.0;
-const BAR_H: f32 = 5.0;
-const BAR_MIN_W: f32 = 52.0;
-const BAR_MAX_W: f32 = 120.0;
-const BAR_GAP: f32 = 6.0;
 const SPIN_EVERY: Duration = Duration::from_millis(40);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,8 +180,6 @@ impl Memory {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Ask { job: u64, message: String },
-    TakeOver,
-    GiveUp,
     DoneCheck(crate::done_check_view::Action),
     CopyLink(String),
 }
@@ -210,7 +199,6 @@ pub(crate) struct Input<'a> {
     pub(crate) animate: bool,
     /// The side shown first once a ledger exists.
     pub(crate) first: Side,
-    pub(crate) meeseeks: Option<&'a MeeseeksCard>,
     pub(crate) last_turn: Option<LastTurn>,
     /// The state the tab shows everywhere, when the agent reported one that still stands.
     pub(crate) shown: Option<State>,
@@ -313,22 +301,14 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     let mut gaps = Gaps(false);
     let old = input.holds_last_turn();
     let column = Column { width, stack, dim: false };
-    if let Some(card) = input.meeseeks {
-        gaps.before(ui);
-        action = meeseeks_view::show(ui, width, card).map(|clicked| match clicked {
-            meeseeks_view::Action::TakeOver => Action::TakeOver,
-            meeseeks_view::Action::GiveUp => Action::GiveUp,
-        });
-    }
     let ledger = input.ledger_shown();
     let ledger = ledger.as_deref();
-    let shape = input.meeseeks.map_or_else(StageShape::default, |card| card.shape);
     let tone = match (input.shown, ledger) {
         (Some(state), _) => model::tone_of(state),
         (None, Some(ledger)) => model::tone(ledger),
         (None, None) => Tone::Working,
     };
-    let stages = ledger.map_or_else(Vec::new, |ledger| stage_rows(ledger, shape.kind));
+    let stages = ledger.map_or_else(Vec::new, |ledger| stage_rows(ledger, Kind::default()));
     let lanes = model::lanes(&stages);
     let now = ledger.map(|ledger| model::now_line(ledger, tone, input.jobs, old, input.lead_job));
     if let (Some(ledger), Some(now)) = (ledger, now.as_ref()) {
@@ -355,15 +335,6 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
         gaps.before_small(ui);
         let picked = now_view::now_card(ui, column, &card);
         action = action.or(picked.map(|(job, message)| Action::Ask { job, message }));
-    }
-    let bars: Vec<Bar> = input.meeseeks.map_or_else(Vec::new, |card| {
-        let mut bars = ledger.map_or_else(Vec::new, |ledger| model::bars(ledger, shape));
-        bars.extend(card.checks_bar());
-        bars
-    });
-    if !bars.is_empty() {
-        gaps.before(ui);
-        phase_bars(ui, width, &bars, tone);
     }
     if let Some(ledger) = ledger {
         gaps.before_small(ui);
@@ -578,73 +549,6 @@ pub(crate) fn flow(widths: &[f32], width: f32, row_h: f32, gap: f32) -> (Vec<(f3
         x += pill + gap;
     }
     (at, if widths.is_empty() { 0.0 } else { y + row_h })
-}
-
-/// How many bars fit in a row of `width` when none may be narrower than `min`, and so how the
-/// phases wrap.
-pub(crate) fn bar_columns(width: f32, count: usize, min: f32) -> usize {
-    let fit = ((width + BAR_GAP) / (min.max(BAR_MIN_W) + BAR_GAP)).floor() as usize;
-    fit.clamp(1, count.max(1))
-}
-
-fn phase_bars(ui: &mut Ui, width: f32, bars: &[Bar], tone: Tone) {
-    let painter = ui.painter().clone();
-    let labels: Vec<_> = bars
-        .iter()
-        .map(|bar| painter.layout_no_wrap(bar.label.clone(), body(12.0), brand::muted()))
-        .collect();
-    let widest = labels.iter().map(|galley| galley.size().x).fold(0.0, f32::max);
-    let columns = bar_columns(width, bars.len(), widest.min(BAR_MAX_W));
-    let col_w = (width - BAR_GAP * (columns - 1) as f32) / columns as f32;
-    let label_h = 16.0;
-    let row_h = BAR_H + 7.0 + label_h;
-    for (line, chunk) in bars.chunks(columns).enumerate() {
-        if line > 0 {
-            ui.add_space(12.0);
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(width, row_h), Sense::hover());
-        for (index, bar) in chunk.iter().enumerate() {
-            let left = rect.left() + (col_w + BAR_GAP) * index as f32;
-            let column = Rect::from_min_size(pos2(left, rect.top()), vec2(col_w, row_h));
-            paint_bar(ui, column, bar, tone, line * columns + index);
-        }
-    }
-}
-
-fn paint_bar(ui: &mut Ui, column: Rect, bar: &Bar, tone: Tone, index: usize) {
-    let painter = ui.painter();
-    let track = Rect::from_min_size(column.min, vec2(column.width(), BAR_H));
-    let radius = CornerRadius::same((BAR_H / 2.0) as u8);
-    match bar.kind {
-        BarKind::Skipped => {
-            let y = track.center().y;
-            painter.extend(Shape::dashed_line(
-                &[pos2(track.left() + 2.0, y), pos2(track.right() - 2.0, y)],
-                Stroke::new(1.5, brand::faint().gamma_multiply(0.6)),
-                4.0,
-                3.0,
-            ));
-        }
-        BarKind::Plain => {
-            painter.rect_filled(track, radius, brand::field_line());
-            if bar.fill > 0.0 {
-                let fill = Rect::from_min_size(track.min, vec2(track.width() * bar.fill, BAR_H));
-                let ink = if tone == Tone::Done { brand::done() } else { brand::teal() };
-                painter.rect_filled(fill, radius, ink);
-            }
-        }
-    }
-    let ink = if bar.current { brand::text() } else { brand::muted() };
-    let label = ellipsized(painter, &bar.label, body(12.0), ink, column.width());
-    let at = pos2(column.left(), track.bottom() + 7.0);
-    painter.galley(at, label, ink);
-    let area = Rect::from_min_size(column.min, vec2(column.width(), column.height()));
-    let tip = if bar.total == 0 {
-        bar.label.clone()
-    } else {
-        format!("{}: {}/{}", bar.label, bar.done, bar.total)
-    };
-    ui.interact(area, ui.id().with(("progress-bar", index)), Sense::hover()).on_hover_text(tip);
 }
 
 fn steps_block(

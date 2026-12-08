@@ -5,11 +5,9 @@
 use super::Tidewatch;
 use super::repos::RepoCommand;
 use crate::agent_avatar::Face;
-use crate::avatar_glue::meeseeks_avatar;
 use crate::commands::Platform;
 use crate::palette::{self, Palette, Sources, TabRow, Target};
 use crate::palette_view::{self, Outcome};
-use crate::pane::Body;
 use crate::repo::Workspace;
 use crate::tabs::Action;
 
@@ -76,9 +74,6 @@ impl Tidewatch {
                 &agent.run.agent_id,
                 self.avatar_live.get(id).cloned(),
             )),
-            None if matches!(tab.pane.body, Body::Poofed(_)) => {
-                Some(Face::Picture(meeseeks_avatar()))
-            }
             None => None,
         }
     }
