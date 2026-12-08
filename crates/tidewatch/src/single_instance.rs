@@ -1,6 +1,5 @@
 //! Startup, before any window exists: a second `tidewatch <path>` hands over its path to the
-//! running window and exits, so does the `--from-stdusk` launch with its socket, and
-//! `tidewatch --toggle` reaches it too.
+//! running window and exits, and `tidewatch --toggle` reaches it too.
 //!
 //! One process serves one window and the window holds every repo opened in it, so the claim is
 //! on one socket for the app, whatever folder a launch is for.
@@ -136,47 +135,6 @@ mod tests {
 
         assert!(matches!(begin_dir(Mode::HandOver, &socket, repo), Start::Exit));
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(Command::Open(repo.to_path_buf())));
-    }
-
-    #[test]
-    fn a_stdusk_launch_hands_over_its_socket_and_exits_without_a_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("a.sock");
-        let (_guard, rx) =
-            serve(primary(begin_dir(Mode::HandOver, &socket, Path::new("/work/web"))));
-
-        let adopt = Command::AdoptStdusk(PathBuf::from("/tmp/stdusk-3.sock"));
-        assert!(matches!(begin(Mode::HandOver, &socket, &adopt), Start::Exit));
-        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(adopt));
-    }
-
-    #[test]
-    fn a_stdusk_launch_beside_a_window_that_is_still_closing_ends_up_with_the_window() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("a.sock");
-        let (old, old_rx) =
-            serve(primary(begin_dir(Mode::HandOver, &socket, Path::new("/work/web"))));
-        old.set_closing(true);
-        let closed = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(250));
-            drop(old);
-        });
-
-        let adopt = Command::AdoptStdusk(PathBuf::from("/tmp/stdusk-3.sock"));
-        let new = begin(Mode::HandOver, &socket, &adopt);
-        closed.join().unwrap();
-
-        assert!(matches!(new, Start::Run(Some(_))), "this launch becomes the window that receives");
-        assert!(old_rx.recv_timeout(Duration::from_millis(200)).is_err());
-    }
-
-    #[test]
-    fn a_stdusk_launch_with_no_window_running_serves_the_socket_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("a.sock");
-        let adopt = Command::AdoptStdusk(PathBuf::from("/tmp/stdusk-3.sock"));
-        let (_guard, rx) = serve(primary(begin(Mode::HandOver, &socket, &adopt)));
-        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err(), "nothing to forward");
     }
 
     #[test]

@@ -114,7 +114,7 @@ impl List {
                     tabs: &self.tabs,
                     sections: &self.sections,
                     parked: (!rows.is_empty())
-                        .then_some((rows.as_slice(), crate::remote_pill::Popover::OnClick)),
+                        .then_some((rows.as_slice(), crate::dev_view::Popover::OnClick)),
                     today: Today { on: self.today_on, line: today_line(0, 0), needs: &needs },
                     now: self.time,
                     signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),

@@ -16,7 +16,6 @@ fn agent(dir: Option<&str>) -> AgentTab {
         profile_id: "builder".into(),
         level: Level::Edits,
         session_id: None,
-        remote: false,
         dir: dir.map(PathBuf::from),
         account: None,
     });

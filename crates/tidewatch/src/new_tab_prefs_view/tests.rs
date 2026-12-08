@@ -85,8 +85,7 @@ fn levels() -> [&'static str; 5] {
 fn the_card_draws_every_row_and_changes_nothing_by_itself() {
     let mut harness = Harness::new(NewTabPrefs::default());
     let placed = harness.placed();
-    let rows =
-        [placed.agent, placed.permission, placed.remote, placed.start_from, placed.right_panel];
+    let rows = [placed.agent, placed.permission, placed.start_from, placed.right_panel];
     let tops: Vec<f32> = rows.iter().map(|rect| rect.expect("a row").center().y).collect();
     assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "rows run top to bottom: {tops:?}");
     assert_eq!(harness.frame(Vec::new()), None);
@@ -120,17 +119,6 @@ fn yolo_can_be_picked_as_the_default_and_the_card_shows_it_active() {
         Harness::new(NewTabPrefs { permission: Some(Level::Yolo), ..NewTabPrefs::default() });
     let control = on.placed().permission.unwrap();
     assert_eq!(on.click_segment(control, &levels(), 4), None, "it is the active one already");
-}
-
-#[test]
-fn the_remote_switch_flips_the_default() {
-    let mut harness = Harness::new(NewTabPrefs::default());
-    let at = harness.placed().remote.unwrap().center();
-    let changed = harness.click(at);
-    assert_eq!(changed, Some(NewTabPrefs { remote: true, ..NewTabPrefs::default() }));
-    let mut on = Harness::new(NewTabPrefs { remote: true, ..NewTabPrefs::default() });
-    let at = on.placed().remote.unwrap().center();
-    assert_eq!(on.click(at), Some(NewTabPrefs::default()));
 }
 
 #[test]

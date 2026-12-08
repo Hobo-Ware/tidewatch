@@ -126,19 +126,17 @@ pub(crate) fn field_rects(area: Rect, problem: bool) -> (Rect, Rect) {
 }
 
 /// What stands above the message box, each block as tall as it was measured: the permission
-/// control and its text, the Remote control row, warnings and the name and
-/// branch fields.
+/// control and its text, warnings and the name and branch fields.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Above {
     pub(crate) permission: f32,
-    pub(crate) remote: f32,
     pub(crate) warnings: f32,
     pub(crate) fields: f32,
 }
 
 impl Above {
     pub(crate) fn height(&self) -> f32 {
-        [self.permission, self.remote, self.warnings, self.fields]
+        [self.permission, self.warnings, self.fields]
             .into_iter()
             .filter(|height| *height > 0.0)
             .map(|height| height + SECTION_GAP)

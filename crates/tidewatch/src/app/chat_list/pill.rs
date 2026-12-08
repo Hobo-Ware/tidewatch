@@ -8,8 +8,8 @@ use egui::{
 
 use crate::agent_avatar::{self, Face};
 use crate::brand;
+use crate::dev_view::Popover;
 use crate::park::{Line, Tone};
-use crate::remote_pill::Popover;
 use crate::screen_kit::{body, menu_label, selection_row};
 
 pub(crate) const PILL_H: f32 = 28.0;

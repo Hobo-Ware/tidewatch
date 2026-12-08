@@ -10,7 +10,6 @@ use crate::layout::CHROME_H;
 use crate::pane::{AgentTab, FirstPrompt, Pane};
 use crate::pr_strip::tone_ink;
 use crate::reader::Shown;
-use crate::remote_pill::{self, Pill, Popover};
 use crate::screen_kit::{Size, TEXT_TAG, body, mono};
 use crate::segmented;
 use crate::status_view;
@@ -21,7 +20,6 @@ use tidewatch_core::pr_status::Tone as PrTone;
 pub(crate) const HEIGHT: f32 = CHROME_H;
 const LEFT_PAD: f32 = 10.0;
 const RIGHT_PAD: f32 = 6.0;
-const PILL_GAP: f32 = 10.0;
 const FACT_GAP: f32 = 16.0;
 const FACT_FONT: f32 = 13.0;
 const PR_DOT: f32 = 7.0;
@@ -78,8 +76,6 @@ pub(crate) struct Line {
     pub(crate) profile: String,
     pub(crate) reader_on: bool,
     pub(crate) reader_available: bool,
-    /// The agent runs with remote control on.
-    pub(crate) remote: Option<Pill>,
     pub(crate) facts: Vec<Fact>,
 }
 
@@ -93,7 +89,6 @@ pub(crate) enum Choice {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Out {
     pub(crate) choice: Option<Choice>,
-    pub(crate) remote: Option<remote_pill::Action>,
     pub(crate) open_review: bool,
 }
 
@@ -104,12 +99,11 @@ pub(crate) fn is_ready(first_prompt: FirstPrompt, tone: Tone) -> bool {
 }
 
 /// The line of an agent tab. `None` for the rest.
-/// `remote_app` is where the CLI's remote session is driven from.
 pub(crate) fn line_of<T>(
     pane: &Pane<T>,
     shown: Shown,
     reader_available: bool,
-    (cli_name, remote_app): (&str, Option<&'static str>),
+    cli_name: &str,
 ) -> Option<Line> {
     let agent = pane.agent.as_ref()?;
     let ready = is_ready(agent.first_prompt, Tone::of(agent.run.status()));
@@ -130,12 +124,6 @@ pub(crate) fn line_of<T>(
         profile: agent.profile_name.clone(),
         reader_on: shown == Shown::Reader,
         reader_available,
-        remote: agent.remote.as_ref().map(|session| Pill {
-            name: session.name.clone(),
-            app: remote_app.unwrap_or("the app"),
-            link: session.link().map(str::to_owned),
-            saved_on: agent.launched.as_ref().is_some_and(|launched| launched.remote),
-        }),
         facts: Vec::new(),
     })
 }
@@ -171,7 +159,7 @@ fn segments(line: &Line) -> (Vec<Choice>, usize) {
     (vec![Choice::Reader, Choice::Terminal], usize::from(!line.reader_on))
 }
 
-pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Out {
+pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line) -> Out {
     let y = rect.center().y;
     let (choices, active) = segments(line);
     let labels: Vec<&str> = choices
@@ -183,13 +171,7 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
         .collect();
     let id = ui.id().with("status-line");
     let switch = segmented::show(ui, id, rect.right() - RIGHT_PAD, y, &labels, active);
-    let mut text_right = switch.left;
-    let mut remote = None;
-    if let Some(pill) = &line.remote {
-        let shown = remote_pill::show(ui, text_right - PILL_GAP, y, pill, popover);
-        text_right = shown.left;
-        remote = shown.action;
-    }
+    let text_right = switch.left;
     let painter = ui
         .painter()
         .with_clip_rect(Rect::from_min_max(rect.min, pos2(text_right - 8.0, rect.bottom())));
@@ -210,7 +192,7 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     }
     let who_right = who_label(ui, &painter, pos2(x, y), line, text_right - 8.0);
     let open_review = draw_facts(ui, &painter, (who_right, text_right - 8.0), y, &line.facts);
-    Out { choice: switch.clicked.map(|index| choices[index]), remote, open_review }
+    Out { choice: switch.clicked.map(|index| choices[index]), open_review }
 }
 
 fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Galley> {
@@ -349,7 +331,6 @@ mod tests {
 
     use crate::agent_run::AgentRun;
     use crate::pane::{AgentTab, Launched};
-    use crate::remote_session::RemoteSession;
 
     fn pane(first: FirstPrompt, worktree: bool) -> Pane<u32> {
         let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
@@ -358,7 +339,6 @@ mod tests {
             profile_id: "builder".into(),
             level: Level::Edits,
             session_id: None,
-            remote: false,
             dir: None,
             account: None,
         });
@@ -376,7 +356,7 @@ mod tests {
         let run = &mut pane.agent.as_mut().unwrap().run;
         run.started(None, 0.0);
         run.refresh(1.0);
-        let line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        let line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
         assert_eq!(line.who, "Builder \u{b7} Claude Code \u{b7} Auto edit");
         assert!(line.reader_on);
         assert_eq!((line.label, line.ready), ("Ready", true));
@@ -385,7 +365,7 @@ mod tests {
     #[test]
     fn a_tab_still_setting_up_is_not_ready() {
         let pane = pane(FirstPrompt::Awaiting, false);
-        let line = line_of(&pane, Shown::Terminal(None), false, ("Claude Code", None)).unwrap();
+        let line = line_of(&pane, Shown::Terminal(None), false, "Claude Code").unwrap();
         assert_eq!((line.label, line.ready), ("Setting up", false));
         assert!(!line.reader_on && !line.reader_available);
     }
@@ -397,26 +377,26 @@ mod tests {
         run.started(None, 0.0);
         run.await_report();
         run.refresh(600.0);
-        let line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        let line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
         assert_eq!(line.label, "Quiet since the restart, auto-sends wait");
         let run = &mut pane.agent.as_mut().unwrap().run;
         run.hold(Some(AgentStatus::Done), None);
         run.refresh(601.0);
-        let line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        let line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
         assert_eq!(line.label, "Done");
     }
 
     #[test]
     fn once_the_first_message_is_in_the_status_is_the_agents_own() {
         let pane = pane(FirstPrompt::NotNeeded, true);
-        let line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        let line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
         assert!(!line.ready);
     }
 
     #[test]
     fn a_plain_shell_has_no_line() {
         let pane: Pane<u32> = Pane::shell(0);
-        assert_eq!(line_of(&pane, Shown::Terminal(None), false, ("", None)), None);
+        assert_eq!(line_of(&pane, Shown::Terminal(None), false, ""), None);
     }
 
     #[test]
@@ -428,59 +408,9 @@ mod tests {
             (Shown::Terminal(None), false, vec![Choice::Terminal], 0),
         ];
         for (shown, available, choices, active) in cases {
-            let line = line_of(&pane, shown, available, ("Claude Code", None)).unwrap();
+            let line = line_of(&pane, shown, available, "Claude Code").unwrap();
             assert_eq!(segments(&line), (choices, active), "{shown:?} {available}");
         }
-    }
-
-    fn remote_pane(saved_on: bool) -> Pane<u32> {
-        let mut pane = pane(FirstPrompt::NotNeeded, true);
-        let agent = pane.agent.as_mut().unwrap();
-        agent.remote = Some(RemoteSession::new("web \u{b7} otter".into()));
-        agent.launched.as_mut().unwrap().remote = saved_on;
-        pane
-    }
-
-    #[test]
-    fn a_tab_running_with_remote_control_gets_a_pill_with_the_session_the_app_and_the_saved_setting()
-     {
-        let app = Some("the Claude app");
-        let line = line_of(&remote_pane(true), Shown::Reader, true, ("Claude Code", app)).unwrap();
-        assert_eq!(
-            line.remote,
-            Some(Pill {
-                name: "web \u{b7} otter".into(),
-                app: "the Claude app",
-                link: None,
-                saved_on: true
-            })
-        );
-        let turned_off = line_of(&remote_pane(false), Shown::Reader, true, ("Claude Code", app));
-        assert!(!turned_off.unwrap().remote.unwrap().saved_on);
-    }
-
-    #[test]
-    fn a_link_seen_in_the_terminal_reaches_the_pill() {
-        let mut pane = remote_pane(true);
-        let link = "https://claude.ai/code/session_01AbCd";
-        pane.agent.as_mut().unwrap().remote.as_mut().unwrap().scanned(
-            1,
-            0.0,
-            &[format!("Remote Control: {link}")],
-            80,
-            "claude",
-        );
-        let line = line_of(&pane, Shown::Reader, true, ("Claude Code", Some("the Claude app")));
-        assert_eq!(line.unwrap().remote.unwrap().link.as_deref(), Some(link));
-    }
-
-    #[test]
-    fn a_tab_without_it_has_no_pill() {
-        let pane = pane(FirstPrompt::NotNeeded, true);
-        assert_eq!(
-            line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap().remote,
-            None
-        );
     }
 
     #[test]
@@ -518,7 +448,7 @@ mod tests {
         let mut out = Out::default();
         let shapes = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(width, HEIGHT));
-            out = show(ui, rect, line, Popover::default());
+            out = show(ui, rect, line);
         });
         let mut texts = Vec::new();
         for clipped in &shapes.shapes {
@@ -530,7 +460,7 @@ mod tests {
     fn line_with_facts() -> Line {
         let mut pane = pane(FirstPrompt::NotNeeded, true);
         pane.agent.as_mut().unwrap().run.started(None, 0.0);
-        let mut line = line_of(&pane, Shown::Reader, true, ("Claude Code", None)).unwrap();
+        let mut line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
         line.facts = vec![
             Fact::Review("Review: 2 notes".into()),
             Fact::Tokens(Mark { text: "38% context".into(), tip: "tip".into() }),

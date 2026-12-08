@@ -11,14 +11,11 @@ use tidewatch_core::agents::Level;
 
 use crate::brand;
 use crate::catalog::Catalog;
-use crate::closed_state::Row as ClosedRow;
-use crate::closed_view::{self, Picked};
 use crate::commands::Command;
-use crate::new_tab::{Kind, NameCheck, NewTab, RemoteOffer, Request, level_hint, level_refusal};
+use crate::new_tab::{Kind, NameCheck, NewTab, Request, level_hint, level_refusal};
 use crate::new_tab_fields::{self, NameEdit, text_box};
 use crate::new_tab_lane;
 use crate::new_tab_layout::{self as layout, Above, LABEL_GAP, LABEL_H, SECTION_GAP};
-use crate::new_tab_remote;
 use crate::repo_base::RepoFacts;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{
@@ -38,7 +35,6 @@ const FOOTER_HINT_GAP: f32 = 14.0;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Out {
     Start(Request),
-    Resume(String),
     Close,
 }
 
@@ -48,12 +44,10 @@ pub(crate) struct Placed {
     pub(crate) lane: Option<Rect>,
     pub(crate) permission: Option<Rect>,
     pub(crate) level_note: Option<Rect>,
-    pub(crate) remote: Option<Rect>,
-    pub(crate) remote_switch: Option<Rect>,
     pub(crate) name: Option<Rect>,
     pub(crate) base: Option<Rect>,
     pub(crate) message: Option<Rect>,
-    pub(crate) kinds: [Option<Rect>; 3],
+    pub(crate) kinds: [Option<Rect>; 2],
     pub(crate) selected_row: Option<Rect>,
     pub(crate) hints: Option<Rect>,
     pub(crate) start: Option<Rect>,
@@ -139,45 +133,11 @@ fn keys(
     (!popup_open && pressed(ctx, Key::Escape)).then_some(Out::Close)
 }
 
-const KIND_KEYS: [(Key, Kind); 3] =
-    [(Key::A, Kind::Agent), (Key::S, Kind::Shell), (Key::R, Kind::Resume)];
+const KIND_KEYS: [(Key, Kind); 2] = [(Key::A, Kind::Agent), (Key::S, Kind::Shell)];
 
 fn kind_key(ctx: &egui::Context) -> Option<Kind> {
     KIND_KEYS.into_iter().find(|(key, _)| pressed(ctx, *key)).map(|(_, kind)| kind)
 }
-
-/// The keys of the Resume list: a kind's letter, Up and Down move the pick, Enter resumes it and
-/// Esc closes the draft.
-fn resume_keys(ctx: &egui::Context, state: &mut NewTab, rows: &[ClosedRow]) -> Option<Out> {
-    if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
-        return None;
-    }
-    if let Some(kind) = kind_key(ctx) {
-        return state.choose(kind).map(Out::Start);
-    }
-    let picked = state.selected();
-    if pressed(ctx, Key::ArrowUp) {
-        state.pick_resume(picked.saturating_sub(1), rows.len());
-    }
-    if pressed(ctx, Key::ArrowDown) {
-        state.pick_resume(picked + 1, rows.len());
-    }
-    let enter = pressed(ctx, Key::Enter)
-        || ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
-    if enter && let Some(row) = rows.get(state.selected()).filter(|row| !row.busy) {
-        return Some(Out::Resume(row.session_id.clone()));
-    }
-    pressed(ctx, Key::Escape).then_some(Out::Close)
-}
-
-const RESUME_HINT: Hint = &[
-    ("Up Down", true),
-    (" pick \u{b7} ", false),
-    ("Enter", true),
-    (" resume \u{b7} ", false),
-    ("Esc", true),
-    (" closes the tab", false),
-];
 
 fn hint_job(parts: &[(&str, bool)]) -> LayoutJob {
     let mut job = LayoutJob::default();
@@ -233,7 +193,7 @@ fn empty_text(filter: &str, loaded: bool, noun: &str) -> String {
 
 fn start_label(state: &NewTab, catalog: &Catalog) -> String {
     match state.kind() {
-        Kind::Agent | Kind::Shell | Kind::Resume => state
+        Kind::Agent | Kind::Shell => state
             .selected_entry(catalog)
             .map_or_else(|| "Start".to_owned(), |(profile, _)| format!("Start {}", profile.name)),
     }
@@ -279,7 +239,6 @@ struct Content<'a> {
     level_room: NoteRoom,
     problem: bool,
     has_permission: bool,
-    remote: Option<RemoteOffer>,
     state: &'a NewTab,
 }
 
@@ -295,9 +254,6 @@ impl<'a> Content<'a> {
             },
             problem: !state.name_check(facts).is_fine(),
             has_permission: state.selected_entry(catalog).is_some(),
-            remote: (state.kind() == Kind::Agent)
-                .then(|| state.selected_entry(catalog).map(|(_, agent)| RemoteOffer::of(agent)))
-                .flatten(),
             state,
         }
     }
@@ -317,9 +273,6 @@ impl<'a> Content<'a> {
             );
             above.permission =
                 LABEL_H + CAPTION_GAP + control + DESCRIPTION_GAP + description.size().y + note;
-        }
-        if self.remote.is_some() {
-            above.remote = new_tab_remote::ROW_H;
         }
         above.warnings = self
             .warnings
@@ -345,55 +298,21 @@ pub(crate) fn show(
     state: &mut NewTab,
     catalog: &Catalog,
     facts: Option<&RepoFacts>,
-    resumable: &[ClosedRow],
     keys_free: bool,
 ) -> Option<Out> {
     state.settle(catalog);
     let ctx = ui.ctx().clone();
-    let resuming = state.kind() == Kind::Resume;
-    let mut out = match (keys_free, resuming) {
-        (false, _) => None,
-        (true, true) => resume_keys(&ctx, state, resumable),
-        (true, false) => keys(&ctx, state, catalog, facts),
-    };
+    let mut out = if keys_free { keys(&ctx, state, catalog, facts) } else { None };
     let columns = layout::columns(layout::form_rect(area));
     let mut header_ui = ui.new_child(UiBuilder::new().max_rect(columns.header));
     let mut placed = Placed::default();
-    out = out.or(header(&mut header_ui, state, resumable.len(), &mut placed));
-    if state.kind() == Kind::Resume {
-        out = out.or(resume_list(ui, &columns, state, resumable));
-        ctx.data_mut(|data| data.insert_temp(placed_id(), placed));
-        remember_focus(&ctx);
-        return out;
-    }
+    out = out.or(header(&mut header_ui, state, &mut placed));
     placed.selected_row = lane(ui, columns.lane, state, catalog);
     placed.lane = Some(columns.lane);
     out = out.or(pane(ui, columns.pane, state, catalog, facts, &mut placed));
     ctx.data_mut(|data| data.insert_temp(placed_id(), placed));
     remember_focus(&ctx);
     out
-}
-
-fn resume_list(
-    ui: &mut Ui,
-    columns: &layout::Columns,
-    state: &mut NewTab,
-    rows: &[ClosedRow],
-) -> Option<Out> {
-    let body = columns.lane.union(columns.pane);
-    let hint_h = 24.0;
-    let list = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - hint_h));
-    let picked = closed_view::show(ui, list, rows, state.selected());
-    let galley = ui.painter().layout_job(hint_job(RESUME_HINT));
-    let at = pos2(body.left(), body.bottom() - galley.size().y);
-    ui.painter().galley(at, galley, brand::faint());
-    match picked? {
-        Picked::Select(index) => {
-            state.pick_resume(index, rows.len());
-            None
-        }
-        Picked::Resume(session_id) => Some(Out::Resume(session_id)),
-    }
 }
 
 fn lane(ui: &mut Ui, rect: Rect, state: &mut NewTab, catalog: &Catalog) -> Option<Rect> {
@@ -410,7 +329,7 @@ fn lane(ui: &mut Ui, rect: Rect, state: &mut NewTab, catalog: &Catalog) -> Optio
     out.selected
 }
 
-fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed) -> Option<Out> {
+fn header(ui: &mut Ui, state: &mut NewTab, placed: &mut Placed) -> Option<Out> {
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), layout::HEADER_H), Sense::hover());
     let painter = ui.painter();
@@ -419,24 +338,15 @@ fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed
     let faint = |color: Color32| TextFormat::simple(body(13.0), color);
     job.append("in ", 0.0, faint(brand::muted()));
     job.append(state.label(), 0.0, faint(brand::teal_text()));
-    let tail = if state.kind() == Kind::Resume {
-        ", a closed session back in its worktree"
-    } else if state.makes_a_worktree() {
+    let tail = if state.makes_a_worktree() {
         ", a fresh worktree"
     } else {
         ", no worktree, runs in the folder itself"
     };
     job.append(tail, 0.0, faint(brand::muted()));
     painter.galley(rect.left_top() + vec2(0.0, 27.0), painter.layout_job(job), brand::muted());
-    let resume = resume_label(resumable);
-    let choices: Vec<(&str, &str, Kind)> = [
-        ("Agent", "A", Kind::Agent),
-        ("Shell", "S", Kind::Shell),
-        (resume.as_str(), "R", Kind::Resume),
-    ]
-    .into_iter()
-    .filter(|(_, _, kind)| state.offers(*kind))
-    .collect();
+    let choices: [(&str, &str, Kind); 2] =
+        [("Agent", "A", Kind::Agent), ("Shell", "S", Kind::Shell)];
     let labels: Vec<(&str, &str)> = choices.iter().map(|(label, key, _)| (*label, *key)).collect();
     let active = choices.iter().position(|(_, _, kind)| *kind == state.kind()).unwrap_or(0);
     let shown = segmented::show_keyed(
@@ -454,10 +364,6 @@ fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed
     state.choose(kind).map(Out::Start)
 }
 
-fn resume_label(count: usize) -> String {
-    if count == 0 { "Resume".to_owned() } else { format!("Resume {count}") }
-}
-
 fn pane(
     ui: &mut Ui,
     rect: Rect,
@@ -473,7 +379,6 @@ fn pane(
     let level_note = content.level_note.clone();
     let level_reserved = content.level_room == NoteRoom::OneLine;
     let has_permission = content.has_permission;
-    let remote = content.remote.clone();
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(plan.body));
     ScrollArea::vertical().id_salt("new-tab-pane").auto_shrink([false, false]).show(
         &mut body_ui,
@@ -490,15 +395,6 @@ fn pane(
                 if account(ui, state, catalog) {
                     ui.add_space(SECTION_GAP);
                 }
-            }
-            if let Some(offer) = &remote {
-                let row = new_tab_remote::show(ui, offer, state.remote());
-                placed.remote = Some(row.rect);
-                placed.remote_switch = Some(row.switch);
-                if let Some(on) = row.toggled {
-                    state.set_remote(on);
-                }
-                ui.add_space(SECTION_GAP);
             }
             if !warnings.is_empty() {
                 for warning in &warnings {

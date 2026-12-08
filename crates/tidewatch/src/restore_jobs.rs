@@ -132,8 +132,6 @@ pub(crate) struct ReopenSpec {
     pub(crate) profile: Profile,
     pub(crate) session_id: String,
     pub(crate) fresh: bool,
-    /// The tab had remote control on when it was saved.
-    pub(crate) remote: bool,
     /// The owner picked the level in a tab change: YOLO keeps its flags outside a worktree too.
     pub(crate) yolo_anywhere: bool,
     /// Set when the resume command is typed and waits for Enter instead of running.
@@ -195,7 +193,6 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
         worktree_tab: spec.worktree.is_some(),
         task: "",
         session_id: new_session.clone(),
-        remote: spec.remote,
         path_var: Some(&spec.path_var),
         listener: hooks,
         trust: spec.trust.as_ref(),

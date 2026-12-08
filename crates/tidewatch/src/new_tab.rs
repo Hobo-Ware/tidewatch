@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tidewatch_core::agents::{Agent, Level, Remote};
+use tidewatch_core::agents::{Agent, Level};
 use tidewatch_core::branch_name::{self, Problem};
 use tidewatch_core::names;
 use tidewatch_core::prefs::NewTabPrefs;
@@ -28,7 +28,6 @@ pub(crate) enum Group {
 pub(crate) enum Kind {
     Agent,
     Shell,
-    Resume,
 }
 
 impl Kind {
@@ -36,7 +35,6 @@ impl Kind {
         match self {
             Self::Agent => "New agent",
             Self::Shell => "New shell",
-            Self::Resume => "Resume a session",
         }
     }
 }
@@ -58,8 +56,6 @@ pub(crate) struct AgentRequest {
     /// Given to the agent at launch as its first prompt (`prepare::task_args`); empty starts it idle.
     pub(crate) task: String,
     pub(crate) placement: Placement,
-    /// Start the agent with remote control on. Never set for a CLI that has no flag for it.
-    pub(crate) remote: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,48 +86,6 @@ pub(crate) fn level_hint(level: Level) -> &'static str {
         Level::Edits => "Edits files on its own, asks before running commands.",
         Level::Auto => "Edits files and runs everyday commands without asking.",
         Level::Yolo => "Skips every permission check. Only in an agent worktree.",
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RemoteOffer {
-    /// The switch works; the line says where the session is driven from.
-    Available { line: String },
-    /// The switch is off and disabled; the line says why.
-    Unavailable { line: String },
-}
-
-impl RemoteOffer {
-    pub(crate) fn of(agent: &Agent) -> Self {
-        match agent.remote {
-            Remote::Flag { app, .. } => Self::Available { line: format!("Drive it from {app}") },
-            Remote::Later => {
-                Self::Unavailable { line: format!("Experimental in {}, not yet", agent.name) }
-            }
-            Remote::None => Self::Unavailable { line: format!("Not available for {}", agent.name) },
-        }
-    }
-
-    pub(crate) fn is_available(&self) -> bool {
-        matches!(self, Self::Available { .. })
-    }
-
-    pub(crate) fn line(&self) -> &str {
-        match self {
-            Self::Available { line } | Self::Unavailable { line } => line,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Switch {
-    Off,
-    On,
-}
-
-impl Switch {
-    fn of(on: bool) -> Self {
-        if on { Self::On } else { Self::Off }
     }
 }
 
@@ -189,9 +143,7 @@ pub(crate) struct NewTab {
     last_profile: Option<String>,
     filter: String,
     agent_pick: usize,
-    resume_pick: usize,
     level: Level,
-    remote: Switch,
     defaults: NewTabPrefs,
     running_here: Vec<String>,
     message: String,
@@ -230,9 +182,7 @@ impl NewTab {
             last_profile: last_profile.map(str::to_owned),
             filter: String::new(),
             agent_pick: 0,
-            resume_pick: 0,
             level: Level::Auto,
-            remote: Switch::Off,
             defaults: NewTabPrefs::default(),
             running_here,
             message: String::new(),
@@ -252,7 +202,6 @@ impl NewTab {
 
     /// The form opens with what Settings says new tabs start with.
     pub(crate) fn with_defaults(mut self, defaults: NewTabPrefs) -> Self {
-        self.remote = Switch::of(defaults.remote);
         self.defaults = defaults;
         self
     }
@@ -316,22 +265,7 @@ impl NewTab {
     }
 
     pub(crate) fn selected(&self) -> usize {
-        match self.kind {
-            Kind::Agent | Kind::Shell => self.agent_pick,
-            Kind::Resume => self.resume_pick,
-        }
-    }
-
-    /// Picks the closed session at `index` of the `count` the Resume list shows, held in the list.
-    pub(crate) fn pick_resume(&mut self, index: usize, count: usize) {
-        self.resume_pick = index.min(count.saturating_sub(1));
-    }
-
-    pub(crate) fn offers(&self, kind: Kind) -> bool {
-        match kind {
-            Kind::Agent | Kind::Shell => true,
-            Kind::Resume => self.group == Group::Repo,
-        }
+        self.agent_pick
     }
 
     /// Whether the form has a worktree to name and a branch to start from.
@@ -340,7 +274,7 @@ impl NewTab {
     }
 
     pub(crate) fn shows_name_fields(&self) -> bool {
-        self.makes_a_worktree() && matches!(self.kind, Kind::Agent | Kind::Shell)
+        self.makes_a_worktree()
     }
 
     /// Settles the form on the catalog the first time it is known: the default profile, else the
@@ -369,24 +303,15 @@ impl NewTab {
     }
 
     pub(crate) fn jump(&mut self, preselect: &str, catalog: &Catalog) {
-        if preselect == "resume" {
-            if self.offers(Kind::Resume) {
-                self.enter(Kind::Resume);
-            }
-            return;
-        }
         self.enter(Kind::Agent);
         self.select_id(preselect, catalog);
     }
 
-    /// Shell is a request at once; Agent and Resume switch the form.
+    /// Shell is a request at once; Agent switches the form.
     pub(crate) fn choose(&mut self, kind: Kind) -> Option<Request> {
-        if !self.offers(kind) {
-            return None;
-        }
         match kind {
             Kind::Shell => return Some(Request::Shell),
-            Kind::Agent | Kind::Resume => {
+            Kind::Agent => {
                 if kind != self.kind {
                     self.enter(kind);
                 }
@@ -439,12 +364,7 @@ impl NewTab {
 
     /// The ids of the cards the form shows, in order: what the number keys pick from.
     pub(crate) fn visible(&self, catalog: &Catalog) -> Vec<String> {
-        match self.kind {
-            Kind::Agent | Kind::Shell => {
-                self.agent_groups(catalog).into_iter().flat_map(|(_, ids)| ids).collect()
-            }
-            Kind::Resume => Vec::new(),
-        }
+        self.agent_groups(catalog).into_iter().flat_map(|(_, ids)| ids).collect()
     }
 
     pub(crate) fn selected_id(&self, catalog: &Catalog) -> Option<String> {
@@ -497,10 +417,7 @@ impl NewTab {
 
     /// The agent CLI the form would start: the picked profile's.
     pub(crate) fn selected_agent<'a>(&self, catalog: &'a Catalog) -> Option<&'a Agent> {
-        match self.kind {
-            Kind::Agent | Kind::Shell => self.selected_entry(catalog).map(|(_, agent)| agent),
-            Kind::Resume => None,
-        }
+        self.selected_entry(catalog).map(|(_, agent)| agent)
     }
 
     pub(crate) fn select_id(&mut self, id: &str, catalog: &Catalog) {
@@ -511,10 +428,7 @@ impl NewTab {
 
     pub(crate) fn select(&mut self, index: usize, catalog: &Catalog) {
         if index < self.visible(catalog).len() && index != self.selected() {
-            match self.kind {
-                Kind::Agent | Kind::Shell => self.agent_pick = index,
-                Kind::Resume => self.resume_pick = index,
-            }
+            self.agent_pick = index;
             self.apply_selection(catalog);
         } else {
             self.scroll_to_selected = true;
@@ -547,19 +461,6 @@ impl NewTab {
     /// Why the level the person just tried, or the one the form opened without, is not the pick.
     pub(crate) fn level_note(&self) -> Option<&str> {
         self.level_note.as_deref()
-    }
-
-    pub(crate) fn remote(&self) -> bool {
-        self.remote == Switch::On
-    }
-
-    pub(crate) fn set_remote(&mut self, on: bool) {
-        self.remote = Switch::of(on);
-        self.error = None;
-    }
-
-    pub(crate) fn remote_for(&self, agent: &Agent) -> bool {
-        self.remote() && RemoteOffer::of(agent).is_available()
     }
 
     /// Left and Right: the next open level in that direction, staying put at the end.
@@ -669,7 +570,6 @@ impl NewTab {
         match self.kind {
             Kind::Shell => Ok(Request::Shell),
             Kind::Agent => self.agent_request(catalog, facts),
-            Kind::Resume => Err("Pick a session to resume.".to_owned()),
         }
     }
 
@@ -708,7 +608,6 @@ impl NewTab {
             agent: agent.clone(),
             task: tokens::sendable(self.message.trim()),
             placement: self.placement(facts),
-            remote: self.remote_for(agent),
         })))
     }
 

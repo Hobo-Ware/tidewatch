@@ -258,8 +258,6 @@ pub struct NewTabPrefs {
     /// is refused (Other, an agent with no YOLO flags) the form opens at Auto and says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<Level>,
-    #[serde(default)]
-    pub remote: bool,
     /// Only what the person picked in Settings is stored. Earlier versions wrote `start_from =
     /// "current"` for everyone whenever any setting was saved, so that key is not read: it cannot
     /// say who chose it. Without a choice the default applies.
@@ -969,7 +967,6 @@ mod tests {
             NewTabPrefs {
                 agent: None,
                 permission: None,
-                remote: false,
                 start: None,
                 right_panel: RightPanel::Progress,
             }
@@ -1005,7 +1002,7 @@ mod tests {
                 "permission = \"yolo\"",
                 NewTabPrefs { permission: Some(Level::Yolo), ..NewTabPrefs::default() },
             ),
-            ("remote = true", NewTabPrefs { remote: true, ..NewTabPrefs::default() }),
+            ("remote = true", NewTabPrefs::default()),
             (
                 "start_base = \"current\"",
                 NewTabPrefs { start: Some(StartFrom::Current), ..NewTabPrefs::default() },
@@ -1073,8 +1070,7 @@ mod tests {
         write_prefs(&paths, "[new_tab]\npermission = \"yolo\"\nremote = true\n");
         let new_tab = Prefs::load(&paths).new_tab;
         assert_eq!(new_tab.permission, Some(Level::Yolo));
-        assert!(new_tab.remote, "the rest of the table is kept");
-        Prefs::update(&paths, |p| p.new_tab.remote = false).unwrap();
+        Prefs::update(&paths, |p| p.window.quake = false).unwrap();
         let text = std::fs::read_to_string(paths.prefs_file()).unwrap();
         assert!(text.contains("permission = \"yolo\""), "{text}");
         assert_eq!(Prefs::load(&paths).new_tab.permission, Some(Level::Yolo));
@@ -1087,7 +1083,6 @@ mod tests {
             "permission = \"sudo\"",
             "start_base = \"origin\"",
             "right_panel = \"left\"",
-            "remote = \"yes\"",
             "agent = 3",
         ] {
             write_prefs(&paths, &format!("restore_session = false\n[new_tab]\n{bad}\n"));
@@ -1101,7 +1096,6 @@ mod tests {
         let wanted = NewTabPrefs {
             agent: Some("builder".into()),
             permission: Some(Level::Auto),
-            remote: true,
             start: Some(StartFrom::Current),
             right_panel: RightPanel::History,
         };

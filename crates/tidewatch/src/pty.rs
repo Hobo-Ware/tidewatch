@@ -171,7 +171,6 @@ mod tests {
             env: Vec::new(),
             setup: String::new(),
             notes: Vec::new(),
-            remote: None,
         };
         let line = prepared.typed_line().unwrap();
         assert_eq!(line, "claude --resume abc --settings '{\"a\": 1}'");

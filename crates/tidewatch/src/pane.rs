@@ -12,7 +12,6 @@ use tidewatch_core::worktree::Worktree;
 use crate::agent_run::AgentRun;
 use crate::new_tab::NewTab;
 use crate::reader::Reader;
-use crate::remote_session::RemoteSession;
 use crate::tabs::Tabs;
 
 pub(crate) const CREATING_TITLE: &str = "new worktree";
@@ -36,9 +35,6 @@ pub(crate) struct Launched {
     pub(crate) level: Level,
     /// The id given to the agent's `--session-id`, when its CLI takes one.
     pub(crate) session_id: Option<String>,
-    /// The agent was started with remote control on, and a restart starts it that way again.
-    #[serde(default)]
-    pub(crate) remote: bool,
     /// The folder it runs in, which a tab without a worktree is saved with: a session taken over
     /// from a sibling checkout stays there while its group is the main repo.
     #[serde(default)]
@@ -79,8 +75,6 @@ pub(crate) struct AgentTab {
     pub(crate) resume_sent_at: Option<f64>,
     /// Why the worktree did not start from the fresh remote branch; shown until the user types.
     pub(crate) base_note: Option<String>,
-    /// The agent process runs with remote control on, whatever the saved setting says now.
-    pub(crate) remote: Option<RemoteSession>,
     pub(crate) folder_pick: Option<PathBuf>,
     /// What the agent called its tab with `set_name`: the label until the owner renames the session.
     pub(crate) chosen_name: Option<String>,
@@ -99,7 +93,6 @@ impl AgentTab {
             resume_line: None,
             resume_sent_at: None,
             base_note: None,
-            remote: None,
             folder_pick: None,
             chosen_name: None,
         }
@@ -149,7 +142,6 @@ impl Started {
             profile_id: self.profile_id.clone(),
             level: self.level,
             session_id: self.session_id.clone(),
-            remote: self.prepared.remote.is_some(),
             dir: Some(dir.to_path_buf()),
             account: self.account.clone(),
         }
@@ -282,7 +274,6 @@ pub(crate) fn finish_open<T>(
                         run.resumed(now);
                     }
                     let launched = started.launched(&opened.dir);
-                    let remote = started.prepared.remote.clone().map(RemoteSession::new);
                     let reader = Reader::for_agent(
                         &started.agent_id,
                         started.session_id,
@@ -302,7 +293,6 @@ pub(crate) fn finish_open<T>(
                         resume_line: None,
                         resume_sent_at: None,
                         base_note: None,
-                        remote,
                         folder_pick,
                         chosen_name,
                     }
@@ -381,7 +371,6 @@ mod tests {
                 env: Vec::new(),
                 setup: String::new(),
                 notes: notes.iter().map(|n| (*n).to_owned()).collect(),
-                remote: None,
             },
             account: None,
         })

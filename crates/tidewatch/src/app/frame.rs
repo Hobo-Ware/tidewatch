@@ -46,9 +46,6 @@ impl Tidewatch {
         for workspace in self.workspace_jobs.drain() {
             self.adopt_workspace(workspace, ctx);
         }
-        for done in self.stdusk_jobs.drain() {
-            self.apply_stdusk_done(done, ctx);
-        }
         self.terminal_font.drain(ctx);
         self.me.tick(ctx);
         self.drain_picked(ctx);
@@ -119,7 +116,6 @@ impl Tidewatch {
         self.drive_dev_see();
         self.drive_dev_form_start(ctx);
         self.drive_restore(ctx, now, None);
-        self.drive_closed(ctx);
         self.drive_repo_close(ctx);
         self.drive_dev_leftovers(ctx);
         self.drive_dev_link(ctx);

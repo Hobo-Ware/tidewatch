@@ -345,19 +345,12 @@ impl Tidewatch {
     fn show_status_line(&mut self, ui: &mut egui::Ui, terminal: &mut egui::Rect) {
         let pane = self.tabs.active_pane_mut();
         let Some(shown) = reader_glue::shown(pane) else { return };
-        let (cli_name, available, remote_app) =
-            pane.agent.as_ref().map_or_else(Default::default, |agent| {
-                let cli = self.catalog.agent(&agent.run.agent_id);
-                (
-                    cli.map_or_default(|a| a.name.clone()),
-                    agent.reader.available(),
-                    cli.and_then(|a| a.remote.app()),
-                )
-            });
+        let (cli_name, available) = pane.agent.as_ref().map_or_else(Default::default, |agent| {
+            let cli = self.catalog.agent(&agent.run.agent_id);
+            (cli.map_or_default(|a| a.name.clone()), agent.reader.available())
+        });
         let pane = &self.tabs.items()[self.tabs.active()].pane;
-        let Some(mut line) =
-            agent_status_line::line_of(pane, shown, available, (&cli_name, remote_app))
-        else {
+        let Some(mut line) = agent_status_line::line_of(pane, shown, available, &cli_name) else {
             return;
         };
         if line.label == agent_status_line::PAUSED {
@@ -367,14 +360,11 @@ impl Tidewatch {
         }
         line.facts = self.strip_facts(self.tabs.items()[self.tabs.active()].id);
         let rect = layout::band_above(terminal, agent_status_line::HEIGHT);
-        let out = agent_status_line::show(ui, rect, &line, self.dev_remote_popover);
+        let out = agent_status_line::show(ui, rect, &line);
         if let Some(choice) = out.choice
             && let Some(agent) = self.tabs.active_pane_mut().agent.as_mut()
         {
             agent.reader.set_wants_reader(choice == agent_status_line::Choice::Reader);
-        }
-        if let Some(action) = out.remote {
-            self.apply_remote_action(action, ui.ctx());
         }
         if out.open_review {
             self.open_review();

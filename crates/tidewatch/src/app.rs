@@ -13,7 +13,6 @@ mod broadcast;
 mod budget;
 mod central;
 pub(crate) mod chat_list;
-mod closed;
 mod comments;
 mod dev;
 mod done_check;
@@ -32,7 +31,6 @@ mod parking;
 mod pr;
 mod preview;
 mod progress;
-mod remote;
 mod reopen;
 mod repos;
 mod restart;
@@ -40,7 +38,6 @@ mod review;
 mod services;
 mod settings;
 mod slow;
-mod stdusk;
 pub(crate) mod strip;
 mod subagents;
 mod tabs;
@@ -52,7 +49,7 @@ mod workspaces;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use kelp_ui::avatars::AvatarStore;
 use stdusk_core::config::TerminalConfig;
@@ -90,7 +87,7 @@ use crate::dev_panes::DevPanes;
 use crate::dev_reader::DevReader;
 use crate::dev_screenshot::DevScreenshot;
 use crate::dev_session::DevSession;
-use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView};
+use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView, Popover};
 use crate::dev_worktree::DevWorktree;
 use crate::done_check_glue;
 use crate::due;
@@ -122,7 +119,6 @@ use crate::pr_glue;
 use crate::progress_glue;
 use crate::progress_view;
 use crate::pty::spawn_shell;
-use crate::remote_pill::Popover;
 use crate::repo::Workspace;
 use crate::repo_base::Bases;
 use crate::repo_close::RepoClose;
@@ -146,7 +142,6 @@ use crate::welcome::{Recent, recent_repos};
 use crate::window_chrome;
 use crate::workflow_glue;
 use crate::worktree_jobs::Done;
-use crate::{closed_jobs, closed_state};
 
 const FONT_SIZE: f32 = 13.0;
 const ANIMATION_FRAME_MS: u64 = 40;
@@ -177,9 +172,6 @@ pub(crate) struct Tidewatch {
     folders: Folders,
     workspace_jobs: Jobs<Workspace>,
     group_merge: merge_groups::Host,
-    stdusk_jobs: Jobs<stdusk::Done>,
-    closed: closed_state::State,
-    closed_jobs: Jobs<closed_jobs::Done>,
     picker: Picker,
     open_link: Option<OpenLink>,
     link_jobs: Jobs<LinkDone>,
@@ -246,7 +238,6 @@ pub(crate) struct Tidewatch {
     focus: bool,
     side_fraction: f32,
     status_log: bool,
-    dev_remote_popover: Popover,
     dev_parked_popover: Popover,
     parking: parking::Parking,
     close_enter: CloseEnter,
@@ -286,7 +277,6 @@ impl Tidewatch {
         welcome: bool,
         mut shell: shell::Setup,
         incoming: Option<handoff::Incoming>,
-        from_stdusk: Option<PathBuf>,
     ) -> Self {
         slow::start_dev();
         let prefs = paths.as_ref().map_or_default(Prefs::load);
@@ -458,9 +448,6 @@ impl Tidewatch {
             folders: Folders::new(),
             workspace_jobs: Jobs::new(),
             group_merge: merge_groups::Host::new(),
-            stdusk_jobs: Jobs::new(),
-            closed: closed_state::State::default(),
-            closed_jobs: Jobs::new(),
             picker: Picker::new(),
             open_link: None,
             link_jobs: Jobs::new(),
@@ -532,7 +519,6 @@ impl Tidewatch {
             focus: dev_view.focus || focus,
             side_fraction: dev_view.side.unwrap_or(layout::SIDE_FRACTION),
             status_log: dev_view.status_log,
-            dev_remote_popover: dev_view.remote_popover,
             dev_parked_popover: dev_view.parked_popover,
             parking: parking::Parking::new(park_after),
             close_enter,
@@ -579,9 +565,6 @@ impl Tidewatch {
         }
         if app.dev.is_some() {
             app.open_tab(&cc.egui_ctx, Request::Shell);
-        }
-        if let Some(socket) = from_stdusk {
-            app.adopt_from_stdusk(socket, &cc.egui_ctx);
         }
         app.tell_listener_away();
         app
