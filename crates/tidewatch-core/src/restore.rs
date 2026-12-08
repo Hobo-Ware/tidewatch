@@ -190,7 +190,6 @@ pub struct TabPlan {
     pub worktree: Option<Worktree>,
     pub action: TabAction,
     pub park: Option<SavedPark>,
-    pub taken_over_from: Option<PathBuf>,
 }
 
 impl TabPlan {
@@ -368,7 +367,6 @@ fn plan_tab(
                 worktree,
                 action: TabAction::ShellInstead(Reason::WorktreeBroken),
                 park: None,
-                taken_over_from: None,
             });
         }
     } else if !disk.dir_exists(&dir) {
@@ -378,7 +376,7 @@ fn plan_tab(
         SavedTab::Main | SavedTab::Shell { .. } => TabAction::Shell,
         SavedTab::Agent(agent) => plan_agent(agent, worktree.is_some(), env, disk, claims),
     };
-    Ok(TabPlan { saved: tab.clone(), dir, worktree, action, park: None, taken_over_from: None })
+    Ok(TabPlan { saved: tab.clone(), dir, worktree, action, park: None })
 }
 
 fn plan_agent(

@@ -837,13 +837,6 @@ fn tab_menu(
     let offered = matches!(menu.parking, ParkMenu::Offered { .. });
     resp.context_menu(|ui| {
         style_menu(ui);
-        if menu_item(ui, "Change this tab...", "").clicked() {
-            actions.push(Action::Change(index));
-            ui.close();
-        }
-        if offered || menu.face != AvatarMenu::None {
-            ui.separator();
-        }
         if let ParkMenu::Offered { parkable, keep } = menu.parking {
             let keys = if menu.active { Command::ParkTab.keys() } else { String::new() };
             let park = ui.add_enabled_ui(parkable, |ui| menu_item(ui, "Park", &keys)).inner;

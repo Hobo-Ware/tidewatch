@@ -36,7 +36,6 @@ mod remote;
 mod reopen;
 mod repos;
 mod restart;
-mod retarget;
 mod review;
 mod services;
 mod settings;
@@ -179,7 +178,6 @@ pub(crate) struct Tidewatch {
     workspace_jobs: Jobs<Workspace>,
     group_merge: merge_groups::Host,
     stdusk_jobs: Jobs<stdusk::Done>,
-    retarget: crate::retarget_glue::Host,
     closed: closed_state::State,
     closed_jobs: Jobs<closed_jobs::Done>,
     picker: Picker,
@@ -461,7 +459,6 @@ impl Tidewatch {
             workspace_jobs: Jobs::new(),
             group_merge: merge_groups::Host::new(),
             stdusk_jobs: Jobs::new(),
-            retarget: crate::retarget_glue::Host::from_env(),
             closed: closed_state::State::default(),
             closed_jobs: Jobs::new(),
             picker: Picker::new(),

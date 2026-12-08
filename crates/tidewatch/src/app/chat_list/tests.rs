@@ -979,22 +979,6 @@ fn a_right_click_on_a_row_offers_park_and_never_park_and_the_main_row_offers_nei
 }
 
 #[test]
-fn a_right_click_on_a_shell_row_offers_change_this_tab_and_pressing_it_asks_for_that_tab() {
-    let mut list = List::new();
-    let at = list.center(1);
-    open_menu(&mut list, at);
-    let entry = list.text("Change this tab...").expect("the entry is in the menu").center();
-    list.seen.clear();
-    list.click(entry);
-    assert_eq!(list.seen, [Action::Change(1)]);
-
-    let mut main = List::new();
-    let at = main.center(0);
-    open_menu(&mut main, at);
-    assert!(main.texts.iter().all(|(text, _)| text != "Change this tab..."), "{:?}", main.texts);
-}
-
-#[test]
 fn a_hovered_row_shows_its_close_button_and_a_click_on_it_closes_that_tab() {
     let mut list = List::new();
     let row = list.rects[2];

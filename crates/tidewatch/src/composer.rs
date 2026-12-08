@@ -8,8 +8,8 @@
 use egui::epaint::RectShape;
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    CornerRadius, EventFilter, FontId, Frame, Id, Key, KeyboardShortcut, Modifiers, Rect, RichText,
-    ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
+    Align2, CornerRadius, EventFilter, FontId, Frame, Id, Key, KeyboardShortcut, Modifiers, Rect,
+    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::at_files;
@@ -23,7 +23,7 @@ use crate::emoji_view;
 use crate::reader_chat_view::BODY_PX;
 use crate::reader_view::INSET;
 use crate::recall::Recall;
-use crate::screen_kit::{Size, button_width, primary_button, quiet_button};
+use crate::screen_kit::{Size, body, button_width, primary_button, quiet_button};
 use crate::slash::Entry as SlashEntry;
 use crate::slash_view;
 use crate::token_view;
@@ -197,8 +197,6 @@ pub(crate) struct Outcome {
     pub(crate) sent: Option<String>,
     /// The Stop button, or Esc in an empty box, while the agent works.
     pub(crate) stop: bool,
-    /// The account chip was pressed.
-    pub(crate) account: bool,
     /// Up in an empty box while messages are held: the newest one is to be edited.
     pub(crate) edit_held: bool,
 }
@@ -625,14 +623,13 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
             });
         }
         if let Some(label) = account.filter(|_| measured.account_w > 0.0) {
-            ui.scope_builder(UiBuilder::new().max_rect(account_chip), |ui| {
-                if quiet_button(ui, label, true, Size::Compact)
-                    .on_hover_text("Change this tab")
-                    .clicked()
-                {
-                    outcome.account = true;
-                }
-            });
+            ui.painter().text(
+                account_chip.center(),
+                Align2::CENTER_CENTER,
+                label,
+                body(Size::Compact.font()),
+                brand::muted(),
+            );
         }
         if whole.clicked() || std::mem::take(focus) {
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -902,7 +899,6 @@ mod tests {
     struct Seen {
         sent: Option<String>,
         stop: bool,
-        account: bool,
         edit_held: bool,
         shapes: Vec<Shape>,
         clips: Vec<(Shape, Rect)>,
@@ -1054,7 +1050,6 @@ mod tests {
             Seen {
                 sent: outcome.sent,
                 stop: outcome.stop,
-                account: outcome.account,
                 edit_held: outcome.edit_held,
                 shapes,
                 clips,
@@ -1343,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn the_account_chip_sits_left_of_send_and_a_click_asks_to_change_the_tab() {
+    fn the_account_chip_sits_left_of_stop_inside_the_box() {
         let mut rig = Rig::new();
         assert_eq!(rig.frame(vec![]).text_rows("Claude Code \u{b7} Work").len(), 0);
         rig.account = Some("Claude Code \u{b7} Work");
@@ -1353,17 +1348,6 @@ mod tests {
         let stop = seen.text_rows("Stop")[0];
         assert!(chip.right() < stop.left(), "{chip:?} {stop:?}");
         assert!(seen.box_rect.contains_rect(chip));
-        let at = chip.center();
-        let button = |pressed| Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        rig.frame(vec![Event::PointerMoved(at)]);
-        rig.frame(vec![button(true)]);
-        let clicked = rig.frame(vec![button(false)]);
-        assert!(clicked.account && !clicked.stop);
     }
 
     #[test]

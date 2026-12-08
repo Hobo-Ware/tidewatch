@@ -21,8 +21,6 @@ const NOW_CHARS: usize = 120;
 pub enum Why {
     /// Tidewatch resumed the conversation: after a restart, or in a tab it reopened.
     Resumed,
-    /// The conversation ran outside Tidewatch, in `from`, and Tidewatch took it over.
-    TakenOver { from: PathBuf },
     /// Claude compacted the conversation, so earlier turns are now a summary.
     Compacted,
 }
@@ -97,11 +95,6 @@ fn opening(why: &Why) -> String {
         Why::Resumed => "Tidewatch resumed this conversation, so time has passed and the PR or \
                          notes may have changed."
             .to_owned(),
-        Why::TakenOver { from } => format!(
-            "This conversation moved into Tidewatch from {}: work in the folder below from now \
-             on, and the tidewatch MCP tools ({GET_TOOL}, update_progress, list_notes) now work.",
-            from.display()
-        ),
         Why::Compacted => "Your context was just compacted.".to_owned(),
     }
 }
@@ -202,12 +195,6 @@ mod tests {
                 Why::Resumed,
                 full.clone(),
                 "Tidewatch resumed this conversation, so time has passed and the PR or notes may have changed. You are in /w/brave-otter on branch agent/brave-otter. PR #12: open, draft, checks failing, changes requested (as Tidewatch last checked it). 2 open review notes from the owner: call list_notes. Your saved report says working: \"Fixing the parser\". Call get_progress and carry on from it.",
-            ),
-            (
-                "a take-over names where it came from",
-                Why::TakenOver { from: PathBuf::from("/w/web") },
-                Facts { pr: None, open_notes: 0, ..full.clone() },
-                "This conversation moved into Tidewatch from /w/web: work in the folder below from now on, and the tidewatch MCP tools (get_progress, update_progress, list_notes) now work. You are in /w/brave-otter on branch agent/brave-otter. Your saved report says working: \"Fixing the parser\". Call get_progress and carry on from it.",
             ),
             (
                 "a compaction with nothing saved",

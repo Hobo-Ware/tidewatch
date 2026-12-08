@@ -388,12 +388,7 @@ impl Host {
                         listener: env.listener.clone(),
                         trust: env.trust.clone(),
                         state_key: Some(state_key_of(saved, id)),
-                        resumed_as: tab
-                            .taken_over_from
-                            .clone()
-                            .map_or(context_refresh::Why::Resumed, |from| {
-                                context_refresh::Why::TakenOver { from }
-                            }),
+                        resumed_as: context_refresh::Why::Resumed,
                     },
                 );
                 id

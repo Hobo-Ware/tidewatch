@@ -1,9 +1,9 @@
 //! A backup for hooks that never came: while an agent tab's turn is believed open, ask the process
 //! list every two seconds whether the agent is still there. One `ps` answers for every tab, through
-//! the `System` seam of `elsewhere_scan`, so a fake stands in for it in tests.
+//! the `System` seam of `process_system`, so a fake stands in for it in tests.
 
-use tidewatch_core::elsewhere::{ProcessTable, parse_ps};
-use tidewatch_core::elsewhere_scan::System;
+use tidewatch_core::process_system::System;
+use tidewatch_core::process_table::{ProcessTable, parse_ps};
 
 pub(crate) const EVERY_MS: i64 = 2_000;
 
@@ -87,7 +87,7 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     struct FakeSystem(Option<String>);
 
@@ -95,17 +95,8 @@ mod tests {
         fn ps(&self) -> Option<String> {
             self.0.clone()
         }
-        fn cwd_of(&self, _: u32) -> Option<PathBuf> {
-            None
-        }
-        fn git_root(&self, _: &Path) -> Option<PathBuf> {
-            None
-        }
         fn cwd_holders(&self, _: &Path) -> Option<Vec<u32>> {
             None
-        }
-        fn terminate(&self, _: u32) -> bool {
-            false
         }
         fn alive(&self, _: u32) -> Option<String> {
             None

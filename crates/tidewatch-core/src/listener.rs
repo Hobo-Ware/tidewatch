@@ -1277,17 +1277,13 @@ mod tests {
         let f = fixture();
         let token = f.register(1, "a");
         let cwd = f.paths.root();
-        let from = PathBuf::from("/elsewhere/web");
         let due = |why: Why| {
             f.shared.resumes_due.lock().unwrap().insert(1, why);
         };
-        due(Why::TakenOver { from: from.clone() });
+        due(Why::Resumed);
         let context =
             start_context(&f.send("POST", "/hook/claude", Some(&token), &start("resume", cwd)));
-        assert!(
-            context.starts_with("This conversation moved into Tidewatch from /elsewhere/web"),
-            "{context}"
-        );
+        assert!(context.starts_with("Tidewatch resumed this conversation"), "{context}");
         assert_eq!(f.send("POST", "/hook/claude", Some(&token), &prompt_in(cwd)).body, "{}");
         let again =
             start_context(&f.send("POST", "/hook/claude", Some(&token), &start("resume", cwd)));

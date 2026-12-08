@@ -3,7 +3,7 @@
 
 use super::{Tidewatch, slow};
 use crate::agent_status_line::Fact;
-use crate::top_facts::{self, Facts, Switching};
+use crate::top_facts::{self, Facts};
 
 const NOTE_HINT: &str = "Hover a line and press + to leave a note";
 
@@ -13,20 +13,12 @@ impl Tidewatch {
         Facts {
             awake: self.keep_awake.tip(),
             fetch_failed: self.fetch_failure().filter(|_| workspace_on_show),
-            switching: self
-                .switching_line()
-                .map(|(tab, text)| Switching { text, face: self.tab_face(tab) }),
             slow: slow::line(ctx),
             meters: self.budget_meters(),
         }
     }
 
     pub(super) fn apply_title_clicks(&mut self, clicks: top_facts::Clicks) {
-        if clicks.cancel_switch
-            && let Some((tab, _)) = self.switching_line()
-        {
-            self.cancel_switch(tab);
-        }
         if let Some(id) = clicks.cancel_slow {
             slow::cancel(id);
         }
