@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use super::*;
 
 fn facts() -> Facts {
@@ -103,17 +101,8 @@ impl System for Machine {
     fn ps(&self) -> Option<String> {
         self.ps.clone()
     }
-    fn cwd_of(&self, _: u32) -> Option<PathBuf> {
-        None
-    }
-    fn git_root(&self, _: &Path) -> Option<PathBuf> {
-        None
-    }
     fn cwd_holders(&self, _: &Path) -> Option<Vec<u32>> {
         self.holders.clone()
-    }
-    fn terminate(&self, _: u32) -> bool {
-        false
     }
     fn alive(&self, _: u32) -> Option<String> {
         None

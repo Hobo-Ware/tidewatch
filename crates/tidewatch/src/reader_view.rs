@@ -400,8 +400,6 @@ pub(crate) enum Action {
     Forget(u64),
     /// Read the chat of the sub-agent whose id this is.
     SubAgent(String),
-    /// The account chip was pressed: open Change this tab.
-    ChangeTab,
 }
 
 /// The look of an inline item: a card on the window ground.
@@ -751,9 +749,6 @@ pub(crate) fn show(
     }
     if outcome.stop {
         actions.push(Action::Stop);
-    }
-    if outcome.account {
-        actions.push(Action::ChangeTab);
     }
     if outcome.edit_held
         && let Some(id) = state.line.newest_id()

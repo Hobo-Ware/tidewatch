@@ -592,7 +592,6 @@ pub(crate) fn apply(
             | Action::Due(_)
             | Action::Ledger(_)
             | Action::SubAgent(_)
-            | Action::ChangeTab
             | Action::Reply(_)
             | Action::SendAgain { .. }
             | Action::Forget(_)

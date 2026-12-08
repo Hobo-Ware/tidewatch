@@ -391,18 +391,16 @@ fn token_of(f: &Fixture) -> String {
 
 #[test]
 fn a_resumed_agent_is_told_why_on_its_first_session_start_and_a_fresh_one_is_not() {
-    use tidewatch_core::context_refresh::Why as Refresh;
     let start = r#"{"hook_event_name":"SessionStart","source":"resume","session_id":"s"}"#;
     let prompt = r#"{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"hi"}"#;
     let f = fixture();
     let (listener, _inbox) = Listener::start(f.paths.clone(), Box::new(|| {})).unwrap();
     let listener = Arc::new(listener);
-    let mut spec = reopen_spec(&f, Level::Edits, Some(Arc::clone(&listener)));
-    spec.resumed_as = Refresh::TakenOver { from: PathBuf::from("/old/place") };
+    let spec = reopen_spec(&f, Level::Edits, Some(Arc::clone(&listener)));
     assert!(reopened(spec).result.ok().and_then(|o| o.started).is_some());
     let token = token_of(&f);
     let answer = post_to(&listener.base_url(), "/hook/claude", &token, start);
-    assert!(answer.contains("moved into Tidewatch from /old/place"), "{answer}");
+    assert!(answer.contains("Tidewatch resumed this conversation"), "{answer}");
 
     let mut fresh = reopen_spec(&f, Level::Edits, Some(Arc::clone(&listener)));
     fresh.fresh = true;

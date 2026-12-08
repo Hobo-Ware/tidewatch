@@ -5,8 +5,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use crate::elsewhere_scan::{RealSystem, System};
 use crate::limited;
+use crate::process_system::{RealSystem, System};
 use crate::tools::Tools;
 
 const TERM_GRACE: Duration = Duration::from_secs(2);

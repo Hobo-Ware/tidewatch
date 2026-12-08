@@ -13,7 +13,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use tidewatch_core::agents::reports_by_hooks;
-use tidewatch_core::elsewhere_scan::RealSystem;
 use tidewatch_core::events::{TabEvent, TabMessage};
 use tidewatch_core::panel_counter::{self, Counter, Outcome};
 use tidewatch_core::panel_event::{Event, Fact, PrFacts, Source};
@@ -24,6 +23,7 @@ use tidewatch_core::panel_state::{AnswerSeen, Applied, CheckSeen, MarkSeen, Pane
 use tidewatch_core::panel_store::{self, Writer};
 use tidewatch_core::panel_view::{PanelView, ReportMark};
 use tidewatch_core::paths::panel_log_file_beside;
+use tidewatch_core::process_system::RealSystem;
 use tidewatch_core::progress::State;
 use tidewatch_core::status::{AgentStatus, HookEvent, HookKind, ProgressSignal, TerminalSignal};
 

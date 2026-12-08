@@ -7,7 +7,6 @@ use std::path::Path;
 
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::closed_tabs::{self, Closed};
-use tidewatch_core::elsewhere::age_text;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -91,6 +90,16 @@ impl State {
                 })
             })
             .collect()
+    }
+}
+
+fn age_text(elapsed_ms: i64) -> String {
+    let minutes = elapsed_ms.max(0) / 60_000;
+    match minutes {
+        0 => "just now".to_owned(),
+        1..=59 => format!("{minutes} min ago"),
+        60..=2879 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
     }
 }
 

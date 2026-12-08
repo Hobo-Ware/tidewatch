@@ -85,7 +85,6 @@ pub(crate) enum Target {
     OpenRepo,
     CloseRepo,
     Profile(String),
-    ChangeTab,
     MessageAll,
 }
 
@@ -241,13 +240,6 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         kind: "profile",
         target: Target::Profile(id.clone()),
     });
-    let change = Item {
-        label: "Change this tab...".to_owned(),
-        detail: String::new(),
-        keys: String::new(),
-        kind: "tabs",
-        target: Target::ChangeTab,
-    };
     let message_all = Item {
         label: "Message all agents".to_owned(),
         detail: String::new(),
@@ -259,7 +251,7 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         .chain(tabs)
         .chain(repos)
         .chain(repo_menu)
-        .chain([change, message_all])
+        .chain([message_all])
         .chain(profiles)
         .collect()
 }
@@ -457,7 +449,6 @@ mod tests {
                 "Switch to tab 2: calm-comet",
                 "Switch to tab 3: brave-otter",
                 "Open repo...",
-                "Change this tab...",
                 "Message all agents",
                 "New tab: Builder",
             ]
@@ -471,13 +462,6 @@ mod tests {
         assert!(at.is_some());
         let hits = filter(&items, "message all");
         assert_eq!(hits.first().map(|hit| Some(hit.item) == at), Some(true));
-    }
-
-    #[test]
-    fn change_this_tab_is_always_listed() {
-        let listed =
-            items(&sources(), Platform::Mac).iter().any(|item| item.target == Target::ChangeTab);
-        assert!(listed);
     }
 
     #[test]

@@ -6,9 +6,9 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::elsewhere::{ProcessTable, parse_ps};
-use crate::elsewhere_scan::{RealSystem, ScanEnv, System, newest_session_write};
 use crate::paths::TidewatchPaths;
+use crate::process_system::{RealSystem, ScanEnv, System, newest_session_write};
+use crate::process_table::{ProcessTable, parse_ps};
 
 /// An agent session that wrote in the folder more recently than this keeps the worktree.
 pub const RECENT_SESSION: Duration = Duration::from_hours(24);

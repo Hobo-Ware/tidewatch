@@ -389,10 +389,10 @@ impl Tidewatch {
                     .into_iter()
                     .partition(|action| restart && matches!(action, Action::Resume));
                 if !restarts.is_empty() {
-                    self.restart_agent(active_id, ctx);
-                }
-                if asked.iter().any(|action| matches!(action, Action::ChangeTab)) {
-                    self.open_change_active(ctx);
+                    self.show_toast(
+                        "This tab's shell has ended, so its session cannot resume here",
+                        ctx,
+                    );
                 }
                 let toast =
                     reader_glue::apply(asked, &mut self.tabs, active_id, &mut self.flow, ctx, now);

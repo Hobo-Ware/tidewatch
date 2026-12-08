@@ -22,8 +22,6 @@ pub(crate) const HEIGHT: f32 = CHROME_H;
 const LEFT_PAD: f32 = 10.0;
 const RIGHT_PAD: f32 = 6.0;
 const PILL_GAP: f32 = 10.0;
-const CHIP_PAD: f32 = 10.0;
-const CHEVRON_W: f32 = 12.0;
 const FACT_GAP: f32 = 16.0;
 const FACT_FONT: f32 = 13.0;
 const PR_DOT: f32 = 7.0;
@@ -95,8 +93,6 @@ pub(crate) enum Choice {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Out {
     pub(crate) choice: Option<Choice>,
-    /// The profile chip was pressed: open Change this tab.
-    pub(crate) change: bool,
     pub(crate) remote: Option<remote_pill::Action>,
     pub(crate) open_review: bool,
 }
@@ -212,9 +208,9 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, popover: Popover) -> Ou
     if let Some(note) = &line.note {
         text(&mut x, note, 13.0, brand::muted());
     }
-    let (change, who_right) = who_chip(ui, &painter, pos2(x, y), line, text_right - 8.0);
+    let who_right = who_label(ui, &painter, pos2(x, y), line, text_right - 8.0);
     let open_review = draw_facts(ui, &painter, (who_right, text_right - 8.0), y, &line.facts);
-    Out { choice: switch.clicked.map(|index| choices[index]), change, remote, open_review }
+    Out { choice: switch.clicked.map(|index| choices[index]), remote, open_review }
 }
 
 fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Galley> {
@@ -322,47 +318,26 @@ fn draw_facts(
     open_review
 }
 
-/// Who runs the tab as a chip with a chevron: pressing it opens Change this tab. Returns whether
-/// it was pressed and where the chip ends.
-fn who_chip(
-    ui: &Ui,
-    painter: &egui::Painter,
-    at: egui::Pos2,
-    line: &Line,
-    right: f32,
-) -> (bool, f32) {
+/// Who runs the tab, as plain text with the full line on hover. Returns where it ends.
+fn who_label(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, line: &Line, right: f32) -> f32 {
     let text = if line.profile.is_empty() { &line.who } else { &line.profile };
     if text.is_empty() {
-        return (false, at.x);
+        return at.x;
     }
     let galley = painter.layout_no_wrap(text.to_owned(), body(Size::Compact.font()), brand::soft());
-    let width = (galley.size().x + 2.0 * CHIP_PAD + CHEVRON_W).min((right - at.x).max(0.0));
+    let width = galley.size().x.min((right - at.x).max(0.0));
     let rect = Rect::from_min_size(
         pos2(at.x, at.y - Size::Compact.height() / 2.0),
         egui::vec2(width, Size::Compact.height()),
     );
-    let response = ui
-        .interact(rect, ui.id().with("who-chip"), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("{}\nChange this tab", line.who));
-    let line = if response.hovered() { brand::faint() } else { brand::field_line() };
-    painter.rect_stroke(
-        rect,
-        egui::CornerRadius::same(Size::Compact.radius()),
-        egui::Stroke::new(1.0, line),
-        egui::StrokeKind::Inside,
+    ui.interact(rect, ui.id().with("who-label"), egui::Sense::hover())
+        .on_hover_text(line.who.as_str());
+    painter.galley(
+        pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+        galley,
+        brand::soft(),
     );
-    let ink = if response.hovered() { brand::text() } else { brand::soft() };
-    let text_at = pos2(rect.left() + CHIP_PAD, rect.center().y - galley.size().y / 2.0);
-    painter.galley(text_at, galley, ink);
-    let chevron = pos2(rect.right() - CHIP_PAD - CHEVRON_W / 2.0 + 2.0, rect.center().y);
-    let half = 3.5;
-    let stroke = egui::Stroke::new(1.5, ink);
-    painter
-        .line_segment([chevron + egui::vec2(-half, -1.5), chevron + egui::vec2(0.0, 2.0)], stroke);
-    painter
-        .line_segment([chevron + egui::vec2(0.0, 2.0), chevron + egui::vec2(half, -1.5)], stroke);
-    (response.clicked(), rect.right())
+    rect.right()
 }
 
 #[cfg(test)]

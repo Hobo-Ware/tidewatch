@@ -97,7 +97,6 @@ impl Tidewatch {
             Target::Command(command) => self.run_command(command, ctx),
             Target::Tab(index) => self.dispatch(Action::Select(index), ctx),
             Target::Repo(group) => self.dispatch(Action::ShowGroup(group), ctx),
-            Target::ChangeTab => self.open_change_active(ctx),
             Target::MessageAll => self.open_broadcast(),
             Target::OpenRepo => self.run_repo_command(RepoCommand::Open, ctx),
             Target::CloseRepo => self.run_repo_command(RepoCommand::Close, ctx),

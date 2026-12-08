@@ -44,8 +44,6 @@ pub(crate) enum Action {
     Park(usize),
     ParkActive,
     ToggleKeep(usize),
-    /// Opens the Change this tab popover for a tab.
-    Change(usize),
 }
 
 pub(crate) struct Tabs<T> {
@@ -154,16 +152,6 @@ impl<T> Tabs<T> {
         id
     }
 
-    /// An id for a tab that is made later with `push_reserved`; no other tab takes it.
-    pub(crate) fn reserve_id(&mut self) -> u64 {
-        self.take_id()
-    }
-
-    /// Appends a tab to a group under an id from `reserve_id`, without selecting it.
-    pub(crate) fn push_reserved(&mut self, group: usize, id: u64, title: String, pane: T) {
-        self.items.push(Tab { id, group, title, pinned: false, pane, park: None, keep: false });
-    }
-
     /// Appends a tab to the visible group, selects it and returns its id.
     pub(crate) fn push(&mut self, title: String, pane: T) -> u64 {
         let id = self.push_in(self.active_group(), title, pane);
@@ -200,20 +188,6 @@ impl<T> Tabs<T> {
 
     pub(crate) fn get_mut(&mut self, id: u64) -> Option<&mut Tab<T>> {
         self.items.iter_mut().find(|t| t.id == id)
-    }
-
-    /// Moves a tab into another group; the pinned main tab never moves. A group left showing a tab
-    /// that moved falls back to its main tab.
-    pub(crate) fn move_to_group(&mut self, id: u64, group: usize) {
-        let Some(index) = self.index_of(id) else { return };
-        let old = self.items[index].group;
-        if old == group || group >= self.recent.len() || self.items[index].pinned {
-            return;
-        }
-        self.items[index].group = group;
-        if self.recent[old] == id {
-            self.recent[old] = self.main_id(old).unwrap_or_default();
-        }
     }
 
     pub(crate) fn remove_id(&mut self, id: u64) {
@@ -257,7 +231,6 @@ impl<T> Tabs<T> {
             Action::ParkActive => {
                 self.park_index(self.active, Why::Manual, 0);
             }
-            Action::Change(_) => {}
             Action::ToggleKeep(i) => {
                 if let Some(tab) = self.items.get_mut(i).filter(|tab| !tab.pinned) {
                     tab.keep = !tab.keep;
@@ -370,20 +343,6 @@ mod tests {
 
     fn panes(tabs: &Tabs<u32>) -> Vec<u32> {
         tabs.items().iter().map(|t| t.pane).collect()
-    }
-
-    #[test]
-    fn a_tab_moves_to_another_group_and_the_pinned_main_tab_does_not() {
-        let mut tabs = tabs_with(1);
-        let other = tabs.add_group(9);
-        let moved = tabs.items()[1].id;
-        tabs.move_to_group(moved, other);
-        assert_eq!(tabs.group_of(moved), Some(other));
-        assert_eq!(tabs.in_group(0).count(), 1);
-        tabs.move_to_group(0, other);
-        assert_eq!(tabs.group_of(0), Some(0));
-        tabs.move_to_group(moved, 7);
-        assert_eq!(tabs.group_of(moved), Some(other), "a group that does not exist is ignored");
     }
 
     #[test]

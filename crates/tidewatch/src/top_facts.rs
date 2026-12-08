@@ -8,19 +8,14 @@ use egui::{
     UiBuilder, pos2, vec2,
 };
 
-use crate::agent_avatar::{self, Face};
 use crate::brand;
-use crate::screen_kit::{
-    FACE, Size, TEXT_SECONDARY, TEXT_TAG, body, button_width, mono, quiet_button,
-};
+use crate::screen_kit::{Size, TEXT_SECONDARY, TEXT_TAG, body, button_width, mono, quiet_button};
 use crate::token_budget::Meter;
 
 const GAP: f32 = 18.0;
-const FACE_GAP: f32 = 6.0;
 const FONT: f32 = TEXT_SECONDARY;
 const AWAKE_R: f32 = 5.0;
 const FETCH_FAILED: &str = "Fetch failed";
-const SWITCHING_TITLE_CHARS: usize = 36;
 const METER_GAP: f32 = 14.0;
 const METER_PART_GAP: f32 = 6.0;
 const TRACK_W: f32 = 56.0;
@@ -29,29 +24,12 @@ const TRACK_RADIUS: u8 = 3;
 
 pub(crate) mod slow;
 
-/// What the bar says while a tab change waits for the agent's turn to end.
-pub(crate) fn switching_text(title: &str) -> String {
-    let mut chars = title.chars();
-    let short: String = chars.by_ref().take(SWITCHING_TITLE_CHARS).collect();
-    let cut = if chars.next().is_some() { "..." } else { "" };
-    format!("Switching {short}{cut} when its turn ends")
-}
-
-/// The tab change that waits: its line and the face of the tab it is for, when there is one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Switching {
-    pub(crate) text: String,
-    pub(crate) face: Option<Face>,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Facts {
     /// The tooltip of the mark that shows while the computer is kept awake.
     pub(crate) awake: Option<String>,
     /// The tooltip of `Fetch failed`, which shows after a background fetch of the repo on show failed.
     pub(crate) fetch_failed: Option<String>,
-    /// A tab change that waits for the agent's turn to end, with a Cancel.
-    pub(crate) switching: Option<Switching>,
     /// The oldest git or gh call that has run longer than 10 s, with a Cancel.
     pub(crate) slow: Option<slow::Line>,
     /// The plan limits with a current reading, five-hour first.
@@ -60,14 +38,7 @@ pub(crate) struct Facts {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Clicks {
-    pub(crate) cancel_switch: bool,
     pub(crate) cancel_slow: Option<u64>,
-}
-
-#[derive(Clone, Copy)]
-enum Cancelling {
-    Switch,
-    Slow(u64),
 }
 
 struct MeterLayout<'a> {
@@ -171,23 +142,12 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, facts: &Facts) -> Clicks {
     }
     let cancel_w = button_width(ui, "Cancel", Size::Tag);
     let mut cancels = Vec::new();
-    if let Some(switching) = &facts.switching {
-        if let Some(face) = &switching.face {
-            let plate = Rect::from_center_size(pos2(x + FACE / 2.0, y), vec2(FACE, FACE));
-            agent_avatar::paint_face(ui.ctx(), ui.painter(), plate, face);
-            x += FACE + FACE_GAP;
-        }
-        x += put(pos2(x, y), Align2::LEFT_CENTER, &switching.text, body(FONT), brand::teal_text())
-            + 10.0;
-        cancels.push((Cancelling::Switch, x));
-        x += cancel_w + GAP;
-    }
     if let Some(line) = &facts.slow {
         let galley = ui.painter().layout_no_wrap(line.text.clone(), body(FONT), brand::orange());
         if slow::fits(x, galley.size().x, cancel_w, right) {
             x += put(pos2(x, y), Align2::LEFT_CENTER, &line.text, body(FONT), brand::orange())
                 + 10.0;
-            cancels.push((Cancelling::Slow(line.id), x));
+            cancels.push((line.id, x));
             x += cancel_w + GAP;
         }
     }
@@ -205,10 +165,7 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, facts: &Facts) -> Clicks {
             |ui| quiet_button(ui, "Cancel", true, Size::Tag),
         );
         if cancel.inner.clicked() {
-            match which {
-                Cancelling::Switch => clicks.cancel_switch = true,
-                Cancelling::Slow(id) => clicks.cancel_slow = Some(id),
-            }
+            clicks.cancel_slow = Some(which);
         }
     }
     clicks
@@ -230,8 +187,8 @@ mod tests {
         }
     }
 
-    fn bar(switching: Option<&str>) -> Facts {
-        bar_with(switching, None)
+    fn bar() -> Facts {
+        bar_with(None)
     }
 
     fn slow_line(secs: u64, more: usize) -> slow::Line {
@@ -239,12 +196,8 @@ mod tests {
         slow::Line { id: 5, text }
     }
 
-    fn bar_with(switching: Option<&str>, slow: Option<slow::Line>) -> Facts {
-        Facts {
-            switching: switching.map(|title| Switching { text: switching_text(title), face: None }),
-            slow,
-            ..Facts::default()
-        }
+    fn bar_with(slow: Option<slow::Line>) -> Facts {
+        Facts { slow, ..Facts::default() }
     }
 
     fn frame(ctx: &egui::Context, bar: &Facts, events: Vec<egui::Event>) -> Clicks {
@@ -293,65 +246,6 @@ mod tests {
                 _ => None,
             })
             .collect()
-    }
-
-    #[test]
-    fn a_waiting_switch_wears_the_face_of_its_tab_left_of_the_line() {
-        let ctx = context();
-        let letter_and_line = |face: Option<Face>| {
-            let waiting = Facts {
-                switching: Some(Switching { text: switching_text("fix-ci"), face }),
-                ..bar(None)
-            };
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 120.0))),
-                focused: true,
-                ..egui::RawInput::default()
-            };
-            let out = ctx.run_ui(raw, |ui| {
-                show(ui, Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, HEIGHT)), &waiting);
-            });
-            let mut texts = Vec::new();
-            for clipped in &out.shapes {
-                crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
-            }
-            texts
-        };
-        let line = "Switching fix-ci when its turn ends";
-        let bare = letter_and_line(None);
-        assert!(bare.iter().all(|(text, _)| text != "Z"));
-        let worn = letter_and_line(Some(Face::of("Zed", "claude", None)));
-        let rect = |texts: &[(String, Rect)], wanted: &str| {
-            texts.iter().find(|(text, _)| text == wanted).map(|(_, rect)| *rect).unwrap()
-        };
-        assert!(rect(&worn, "Z").right() < rect(&worn, line).left());
-        assert!(rect(&worn, line).left() > rect(&bare, line).left());
-    }
-
-    #[test]
-    fn the_switch_line_names_the_tab_and_cuts_a_long_title() {
-        assert_eq!(switching_text("fix-ci"), "Switching fix-ci when its turn ends");
-        let long = "x".repeat(60);
-        assert_eq!(
-            switching_text(&long),
-            format!("Switching {}... when its turn ends", "x".repeat(SWITCHING_TITLE_CHARS))
-        );
-    }
-
-    #[test]
-    fn a_waiting_switch_shows_its_line_with_a_cancel_that_reports_its_click() {
-        let ctx = context();
-        let waiting = bar(Some("fix-ci"));
-        let texts = galley_texts(&ctx, &waiting);
-        assert!(texts.iter().any(|t| t == "Switching fix-ci when its turn ends"), "{texts:?}");
-        assert!(texts.iter().any(|t| t == "Cancel"), "{texts:?}");
-        let quiet = galley_texts(&ctx, &bar(None));
-        assert!(!quiet.iter().any(|t| t == "Cancel"), "{quiet:?}");
-
-        assert_eq!(frame(&ctx, &waiting, vec![]), Clicks::default());
-        let _ = frame(&ctx, &waiting, vec![key(egui::Key::Tab)]);
-        let clicks = frame(&ctx, &waiting, vec![key(egui::Key::Enter)]);
-        assert_eq!(clicks, Clicks { cancel_switch: true, ..Clicks::default() });
     }
 
     fn drawn(ctx: &egui::Context, bar: &Facts, width: f32) -> Vec<egui::epaint::ClippedShape> {
@@ -412,7 +306,7 @@ mod tests {
     }
 
     fn meter_bar(meters: Vec<Meter>) -> Facts {
-        Facts { meters, ..bar(None) }
+        Facts { meters, ..bar() }
     }
 
     fn two() -> Facts {
@@ -550,7 +444,7 @@ mod tests {
     #[test]
     fn a_bar_with_no_meters_draws_no_track() {
         let ctx = context();
-        assert_eq!(track_fills(&drawn(&ctx, &bar(None), 1200.0)), Vec::new());
+        assert_eq!(track_fills(&drawn(&ctx, &bar(), 1200.0)), Vec::new());
     }
 
     #[test]
@@ -567,18 +461,6 @@ mod tests {
         assert_eq!((count(&narrow, "week"), count(&narrow, "5h")), (1, 0));
     }
 
-    #[test]
-    fn the_meters_leave_the_slow_and_switch_lines_their_room() {
-        let ctx = context();
-        let busy = Facts {
-            switching: Some(Switching { text: switching_text("fix-ci"), face: None }),
-            ..two()
-        };
-        let texts = galley_texts(&ctx, &busy);
-        assert_eq!(count(&texts, "Switching fix-ci when its turn ends"), 1, "{texts:?}");
-        assert_eq!(count(&texts, "31%"), 1);
-    }
-
     fn count(texts: &[String], want: &str) -> usize {
         texts.iter().filter(|text| text.as_str() == want).count()
     }
@@ -586,57 +468,32 @@ mod tests {
     #[test]
     fn a_slow_call_shows_its_line_with_a_cancel_that_reports_its_id() {
         let ctx = context();
-        let slow = bar_with(None, Some(slow_line(14, 0)));
+        let slow = bar_with(Some(slow_line(14, 0)));
         let texts = galley_texts(&ctx, &slow);
         let line = "git worktree add is taking long \u{b7} 14 s";
         assert_eq!(count(&texts, line), 1, "{texts:?}");
         assert_eq!(count(&texts, "Cancel"), 1, "{texts:?}");
-        let quiet = galley_texts(&ctx, &bar_with(None, None));
+        let quiet = galley_texts(&ctx, &bar_with(None));
         assert_eq!(count(&quiet, "Cancel"), 0, "{quiet:?}");
 
         assert_eq!(frame(&ctx, &slow, vec![]), Clicks::default());
         let _ = frame(&ctx, &slow, vec![key(egui::Key::Tab)]);
         let clicks = frame(&ctx, &slow, vec![key(egui::Key::Enter)]);
-        assert_eq!(clicks, Clicks { cancel_slow: Some(5), ..Clicks::default() });
+        assert_eq!(clicks, Clicks { cancel_slow: Some(5) });
     }
 
     #[test]
     fn a_slow_call_with_others_behind_it_says_how_many() {
         let ctx = context();
-        let texts = galley_texts(&ctx, &bar_with(None, Some(slow_line(61, 2))));
+        let texts = galley_texts(&ctx, &bar_with(Some(slow_line(61, 2))));
         let line = "git worktree add is taking long \u{b7} 1 min 1 s \u{b7} and 2 more";
         assert_eq!(count(&texts, line), 1, "{texts:?}");
     }
 
     #[test]
-    fn both_lines_show_with_their_own_cancel_when_the_bar_is_wide() {
-        let ctx = context();
-        let both = bar_with(Some("fix-ci"), Some(slow_line(14, 0)));
-        let texts = galley_texts_in(&ctx, &both, 1600.0);
-        assert_eq!(count(&texts, "Switching fix-ci when its turn ends"), 1, "{texts:?}");
-        assert_eq!(count(&texts, "git worktree add is taking long \u{b7} 14 s"), 1, "{texts:?}");
-        assert_eq!(count(&texts, "Cancel"), 2, "{texts:?}");
-
-        let _ = frame_in(&ctx, &both, vec![key(egui::Key::Tab)], 1600.0);
-        let _ = frame_in(&ctx, &both, vec![key(egui::Key::Tab)], 1600.0);
-        let clicks = frame_in(&ctx, &both, vec![key(egui::Key::Enter)], 1600.0);
-        assert_eq!(clicks, Clicks { cancel_slow: Some(5), ..Clicks::default() });
-    }
-
-    #[test]
-    fn on_a_narrow_bar_the_switch_line_wins_and_the_slow_line_waits() {
-        let ctx = context();
-        let both = bar_with(Some("fix-ci"), Some(slow_line(14, 0)));
-        let texts = galley_texts_in(&ctx, &both, 450.0);
-        assert_eq!(count(&texts, "Switching fix-ci when its turn ends"), 1, "{texts:?}");
-        assert_eq!(count(&texts, "git worktree add is taking long \u{b7} 14 s"), 0, "{texts:?}");
-        assert_eq!(count(&texts, "Cancel"), 1, "{texts:?}");
-    }
-
-    #[test]
     fn a_cancel_in_the_bar_is_a_tag_tall_button_that_fits_inside_it() {
         let ctx = context();
-        let both = bar_with(Some("fix-ci"), Some(slow_line(14, 0)));
+        let both = bar_with(Some(slow_line(14, 0)));
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 120.0))),
             focused: true,
@@ -654,7 +511,7 @@ mod tests {
                 heights.push(rect.rect.height());
             }
         }
-        assert_eq!(heights, vec![Size::Tag.height(); 2]);
+        assert_eq!(heights, vec![Size::Tag.height()]);
         assert!(Size::Tag.height() < HEIGHT);
     }
 }
