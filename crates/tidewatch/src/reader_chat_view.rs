@@ -62,7 +62,6 @@ fn user_fill() -> Color32 {
 const LIST_SLACK: f32 = 32.0;
 const TEXT_SLACK: f32 = 8.0;
 const NOTE_GAP: f32 = 6.0;
-pub(crate) const JOIN_GAP: f32 = 10.0;
 const ANSWER_QUESTION_PX: f32 = 14.0;
 const ANSWER_HEAD_PX: f32 = 12.0;
 const ANSWER_PX: f32 = crate::screen_kit::TEXT_TITLE;
@@ -82,14 +81,10 @@ pub(crate) struct Scene<'a> {
     pub(crate) now_ms: i64,
     /// Messages stamped at or after this arrived while the tab was open, so their emoji play.
     pub(crate) fresh_after_ms: Option<i64>,
-    /// The agent is mid-turn, so the newest open turn is the one it is still on.
-    pub(crate) running: bool,
     /// A tool call waits for the user's permission.
     pub(crate) waiting: bool,
     /// Set in a sub-agent's chat: who wrote its prompt.
     pub(crate) parent: Option<Parent<'a>>,
-    /// How much of each finished turn shows before the owner opens or closes it.
-    pub(crate) density: tidewatch_core::prefs::Density,
 }
 
 /// Whether a message stamped `at_ms` came in after the tab started (`after_ms`), not from history.
@@ -146,13 +141,6 @@ pub(crate) fn chat_text<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     .inner
 }
 
-/// An agent's message as markdown with every web link clickable (a bare URL, `localhost:5174`, a
-/// URL in inline code) and no other kind of link able to open: a click on a link of another
-/// scheme, whichever way it was written, is dropped before it leaves the frame.
-pub(crate) fn agent_markdown(ui: &mut Ui, text: &str) {
-    web_markdown(ui, text, true);
-}
-
 fn chat_repo_id() -> egui::Id {
     egui::Id::new("tidewatch.chat_repo")
 }
@@ -173,9 +161,10 @@ pub(crate) fn set_chat_repo(ctx: &egui::Context, repo: Option<&str>) {
     });
 }
 
-/// `agent_markdown` for text that is not the agent's: `captions` turns the end block's headings into
-/// captions, which only an agent's message has.
-pub(crate) fn web_markdown(ui: &mut Ui, text: &str, captions: bool) {
+/// An agent's message as markdown with every web link clickable (a bare URL, `localhost:5174`, a
+/// URL in inline code) and no other kind of link able to open: a click on a link of another
+/// scheme, whichever way it was written, is dropped before it leaves the frame.
+pub(crate) fn agent_markdown(ui: &mut Ui, text: &str) {
     let repo = ui.ctx().data(|data| data.get_temp::<Arc<str>>(chat_repo_id()));
     ui.scope(|ui| {
         let ink = ui.visuals().text_color();
@@ -184,7 +173,7 @@ pub(crate) fn web_markdown(ui: &mut Ui, text: &str, captions: bool) {
         visuals.widgets.noninteractive.fg_stroke.color = ink;
         visuals.hyperlink_color = brand::teal_text();
         ui.style_mut().url_in_tooltip = true;
-        reader_markdown::show(ui, &links::markdown(text, repo.as_deref()), captions, Look::agent());
+        reader_markdown::show(ui, &links::markdown(text, repo.as_deref()), Look::agent());
     });
     ui.ctx().output_mut(|out| {
         out.commands.retain(
@@ -407,7 +396,7 @@ fn user_bubble(
                             .layout_job(emoji_text::slot_job(ui.ctx(), measured))
                             .size()
                             .x;
-                        let blocks = reader_markdown::pieces(&markdown, false)
+                        let blocks = reader_markdown::pieces(&markdown)
                             .iter()
                             .filter_map(|piece| match piece {
                                 Piece::Code { text, .. } => {
@@ -419,7 +408,7 @@ fn user_bubble(
                                 Piece::Quote(text) => {
                                     Some(reader_markdown::quote_width(ui.painter(), text))
                                 }
-                                _ => None,
+                                Piece::Markdown(_) => None,
                             })
                             .fold(0.0, f32::max);
                         let text_w =
@@ -438,12 +427,7 @@ fn user_bubble(
                                     ui.push_id(row.seq, |ui| {
                                         let ctx = ui.ctx().clone();
                                         emoji_motion::fresh_scope(&ctx, fresh, || {
-                                            reader_markdown::show(
-                                                ui,
-                                                &markdown,
-                                                false,
-                                                Look::user(),
-                                            );
+                                            reader_markdown::show(ui, &markdown, Look::user());
                                         });
                                         if let Some(number) = token_view::take_clicked(&ctx)
                                             && let Some(picture) = row

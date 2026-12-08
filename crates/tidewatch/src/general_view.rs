@@ -4,8 +4,8 @@
 use egui::Ui;
 use tidewatch_core::guards::GuardPrefs;
 use tidewatch_core::prefs::{
-    ChatPrefs, CloseEnter, Density, DoneCheckPrefs, FETCH_MINUTES, GitPrefs, GithubPrefs,
-    KeepAwakePrefs, NewTabPrefs, ParkAfter, ResumeAgents, TabsPrefs,
+    ChatPrefs, CloseEnter, DoneCheckPrefs, FETCH_MINUTES, GitPrefs, GithubPrefs, KeepAwakePrefs,
+    NewTabPrefs, ParkAfter, ResumeAgents, TabsPrefs,
 };
 
 use crate::font_view;
@@ -109,10 +109,7 @@ pub(crate) fn page(
     .map(Action::NewTab);
     let tabs = tabs_card(ui, general.tabs).map(Action::Tabs);
     let done_check = done_check_card(ui, general.done_check.enabled).map(Action::DoneCheck);
-    let chat = chat_card(ui, general.chat).map(|change| match change {
-        ChatChange::AnimateEmoji(on) => Action::AnimateEmoji(on),
-        ChatChange::Density(density) => Action::ReaderDensity(density),
-    });
+    let chat = chat_card(ui, general.chat).map(Action::AnimateEmoji);
     let keep_awake = keep_awake_card(ui, general.keep_awake.enabled, general.touch_id).map(
         |change| match change {
             KeepAwakeChange::Switch(on) => Action::KeepAwake(on),
@@ -159,13 +156,7 @@ pub(crate) const EMOJI_CREDIT: &str =
 pub(crate) const ICON_CREDIT: &str =
     "Tab icons agents pick are Lucide, used under the ISC license.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChatChange {
-    AnimateEmoji(bool),
-    Density(Density),
-}
-
-fn chat_card(ui: &mut Ui, chat: ChatPrefs) -> Option<ChatChange> {
+fn chat_card(ui: &mut Ui, chat: ChatPrefs) -> Option<bool> {
     let mut changed = None;
     if std::env::var_os("TIDEWATCH_DEV_SCROLL_CHAT").is_some() {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -176,23 +167,6 @@ fn chat_card(ui: &mut Ui, chat: ChatPrefs) -> Option<ChatChange> {
             "Play animated emoji",
             "A new message plays its emoji once, then they rest. Point at one to play it again. It stays still when macOS asks for reduced motion.",
             chat.animate_emoji,
-        )
-        .map(ChatChange::AnimateEmoji);
-        let labels = Density::ALL.map(Density::label);
-        let active = Density::ALL.iter().position(|density| *density == chat.density);
-        settings_ui::row(
-            ui,
-            "Turns",
-            "How much of each agent turn the Reader shows: only the report, the report with its updates, or every step too. A click on a turn's fold row opens or closes that one turn.",
-            Control::new(segmented::inline_width(ui, &labels), segmented::HEIGHT),
-            |ui| {
-                let id = ui.id().with("reader-density");
-                if let Some(index) =
-                    segmented::inline(ui, id, &labels, active.unwrap_or(usize::MAX))
-                {
-                    changed = Some(ChatChange::Density(Density::ALL[index]));
-                }
-            },
         );
     });
     changed
@@ -576,7 +550,7 @@ mod chat_tests {
     use super::*;
 
     fn frame(ctx: &egui::Context, on: bool, events: Vec<Event>) -> Option<bool> {
-        let chat = ChatPrefs { animate_emoji: on, ..ChatPrefs::default() };
+        let chat = ChatPrefs { animate_emoji: on };
         let mut answer = None;
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 300.0))),
@@ -585,10 +559,7 @@ mod chat_tests {
             ..RawInput::default()
         };
         let _ = ctx.run_ui(raw, |ui| {
-            answer = chat_card(ui, chat).and_then(|change| match change {
-                ChatChange::AnimateEmoji(on) => Some(on),
-                ChatChange::Density(_) => None,
-            });
+            answer = chat_card(ui, chat);
         });
         answer
     }
@@ -615,40 +586,6 @@ mod chat_tests {
             }
         }
         found
-    }
-
-    fn density_frame(
-        ctx: &egui::Context,
-        events: Vec<Event>,
-    ) -> (Option<ChatChange>, Vec<(String, Rect)>) {
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 400.0))),
-            focused: true,
-            events,
-            ..RawInput::default()
-        };
-        let mut change = None;
-        let output = ctx.run_ui(raw, |ui| change = chat_card(ui, ChatPrefs::default()));
-        let mut texts = Vec::new();
-        for clipped in &output.shapes {
-            crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
-        }
-        (change, texts)
-    }
-
-    #[test]
-    fn the_chat_card_offers_the_three_turn_densities_and_a_click_picks_one() {
-        let ctx = crate::fonts::test_context();
-        let (_, texts) = density_frame(&ctx, vec![]);
-        let at = |label: &str| {
-            texts.iter().find(|(text, _)| text == label).map(|(_, rect)| rect.center())
-        };
-        assert!(at("Answers").is_some() && at("Updates").is_some(), "{texts:?}");
-        let everything = at("Everything").expect("the third segment");
-        density_frame(&ctx, vec![Event::PointerMoved(everything)]);
-        density_frame(&ctx, vec![press(everything, true)]);
-        let (change, _) = density_frame(&ctx, vec![press(everything, false)]);
-        assert_eq!(change, Some(ChatChange::Density(Density::Everything)));
     }
 
     #[test]

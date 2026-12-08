@@ -15,7 +15,6 @@ use egui::{
 };
 use jiff::tz::TimeZone;
 use tidewatch_core::clock::now_ms;
-use tidewatch_core::prefs::Density;
 use tidewatch_core::question::Reply;
 use tidewatch_core::transcript::Source;
 
@@ -106,13 +105,9 @@ pub(crate) struct ViewState {
     #[cfg(test)]
     settled_at: (f32, f32),
     live: Option<Live>,
-    /// The turns whose fold the owner opened or closed, against the density's default.
+    /// The turns whose work lines the owner opened or closed.
     folds: HashMap<u64, bool>,
-    /// The earlier reports opened in place, by their row.
-    earlier_open: HashSet<u64>,
-    /// The density the folds were set under; a new one starts every turn on its default again.
-    density: Density,
-    /// The branch's changed files and the tab's pull requests, for the newest report's footer.
+    /// The branch's changed files and the tab's pull requests, for the newest turn's footer.
     pub(crate) footer: turn_view::Footer,
     tidewatch_open: HashSet<u64>,
     turns: Option<(u64, usize, reader_turns::Layout)>,
@@ -157,8 +152,6 @@ impl Default for ViewState {
             settled_at: (0.0, 0.0),
             live: None,
             folds: HashMap::new(),
-            earlier_open: HashSet::new(),
-            density: Density::default(),
             footer: turn_view::Footer::default(),
             tidewatch_open: HashSet::new(),
             turns: None,
@@ -190,30 +183,18 @@ impl ViewState {
         self.turns = Some((stamp.0, stamp.1, reader_turns::layout_while(rows, run)));
         let first = rows.iter().next().map_or(0, |row| row.seq);
         self.folds.retain(|key, _| *key >= first);
-        self.earlier_open.retain(|key| *key >= first);
     }
 
-    /// Opens the fold of every turn that has one and every earlier report, as clicks on their rows
-    /// do, and every Tidewatch message unless `notes_only`.
+    /// Opens the work lines of every turn that has some, as a click on them does, and every
+    /// Tidewatch message unless `notes_only`.
     pub(crate) fn open_turns(&mut self, rows: &Rows, notes_only: bool) {
         self.refresh_turns(rows, self.turns_run);
         if let Some((_, _, layout)) = &self.turns {
-            let keys = layout.groups.iter().filter(|group| group.fold_label().is_some());
+            let keys = layout.groups.iter().filter(|group| !group.calls.is_empty());
             self.folds.extend(keys.map(|group| (group.key, true)));
-            let earlier = layout.groups.iter().flat_map(reader_turns::Group::earlier);
-            let seqs: Vec<u64> =
-                earlier.filter_map(|beat| rows.iter().nth(beat.row)).map(|row| row.seq).collect();
-            self.earlier_open.extend(seqs);
         }
         if !notes_only {
             self.tidewatch_open.extend(rows.told_ids());
-        }
-    }
-
-    /// Forgets what the owner opened or closed by hand when the density changed.
-    fn follow_density(&mut self, density: Density) {
-        if std::mem::replace(&mut self.density, density) != density {
-            self.folds.clear();
         }
     }
 
@@ -902,14 +883,11 @@ fn transcript(
     let scroll_down = follow && std::mem::take(&mut state.stick_pending);
     let run = if running { reader_turns::Run::Working } else { reader_turns::Run::Idle };
     state.refresh_turns(rows, run);
-    state.follow_density(turn_view::density(ui.ctx()));
     let ViewState {
         heights,
         pr_heights,
         folds,
-        earlier_open,
         footer,
-        density,
         tidewatch_open,
         turns,
         zone,
@@ -926,17 +904,13 @@ fn transcript(
         zone,
         now_ms: now_ms(),
         fresh_after_ms: *fresh_after_ms,
-        running,
         waiting,
         parent,
-        density: *density,
     };
     let footer_key = layout
         .groups
         .last()
-        .filter(|group| {
-            group.card().is_some() && !(running && !group.closed && group.live().is_some())
-        })
+        .filter(|group| !group.live && !group.texts.is_empty())
         .map(|group| group.key);
     let mut bubbles: Vec<(BubbleAction, String, Option<u64>)> = Vec::new();
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(view));
@@ -966,14 +940,9 @@ fn transcript(
             let cards = pr.map_or(&[][..], |pr| pr.cards());
             let told = rows.timed();
             let in_timeline = |index: usize| {
-                turn_view::in_place(list[index])
-                    && layout.asides.get(&index).is_some_and(|group| {
-                        let group = &layout.groups[*group];
-                        let live = running && !group.closed && group.card().is_none();
-                        !live
-                            && (turn_view::settled(list[index])
-                                || reader_turns::fold_open(folds, scene.density, group))
-                    })
+                layout.asides.get(&index).is_some_and(|group| {
+                    turn_view::in_timeline(list[index], &layout.groups[*group])
+                })
             };
             let gone = |place: &Place| match *place {
                 Place::Row(index) => {
@@ -1035,8 +1004,8 @@ fn transcript(
                                     turn_guess(
                                         &list,
                                         group,
-                                        reader_turns::fold_open(folds, scene.density, group),
-                                        (scene.density, running, w),
+                                        reader_turns::fold_open(folds, group),
+                                        w,
                                     )
                                 }),
                             )
@@ -1069,7 +1038,7 @@ fn transcript(
                                             &scene,
                                             &list,
                                             group,
-                                            &mut turn_view::Open { folds, earlier: earlier_open },
+                                            folds,
                                             (width, shows_footer.then_some(&*footer)),
                                         );
                                     }
@@ -1299,23 +1268,9 @@ fn draw_row(
     Vec::new()
 }
 
-fn turn_guess(
-    list: &[&Row],
-    group: &reader_turns::Group,
-    open: bool,
-    (density, running, width): (Density, bool, f32),
-) -> f32 {
-    let text_of = |index: &usize| list[*index].text.as_str();
-    let answer: Vec<&str> = group.answers().iter().map(text_of).collect();
-    let notes: Vec<&str> = group.notes().iter().map(text_of).collect();
-    let live = running && !group.closed;
-    reader_scroll::estimate_turn(
-        &answer,
-        group.calls.len(),
-        (live, open && density == Density::Everything),
-        (&notes, open),
-        width,
-    )
+fn turn_guess(list: &[&Row], group: &reader_turns::Group, open: bool, width: f32) -> f32 {
+    let texts: Vec<&str> = group.texts.iter().map(|index| list[*index].text.as_str()).collect();
+    reader_scroll::estimate_turn(&texts, group.calls.len(), (group.live, open), width)
 }
 
 fn draw_compaction(ui: &mut Ui, time: Option<&str>) {
@@ -2993,63 +2948,32 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_turn_is_one_fold_row_and_its_report_with_no_line_per_call() {
+    fn a_finished_turn_is_its_text_and_one_quiet_line_of_counts_with_no_line_per_call() {
         let rows = turn_rows();
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Finished);
-        for want in
-            ["All tidy.", "3 steps", " \u{b7} 1 failed", "ran 2 commands, 1 other step", "1m"]
-        {
+        for want in ["All tidy.", " \u{b7} 1 failed", "ran 2 commands, 1 other step"] {
             assert!(frames.at(want).is_some(), "{want}: {:?}", frames.shapes);
         }
         assert!(!drawn(&frames, "git status") && !drawn(&frames, "Bash"));
+        assert!(!drawn(&frames, "steps") && !drawn(&frames, "update"), "{:?}", frames.shapes);
         assert_eq!(frames.state.heights.measured_count(), 2);
     }
 
     #[test]
-    fn a_click_on_the_fold_row_closes_the_timeline_and_a_second_click_opens_it() {
+    fn a_click_on_the_work_line_names_the_steps_and_a_second_click_folds_them() {
         let rows = turn_rows();
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Finished);
-        let row = frames.at("3 steps").unwrap();
-        frames.click(&rows, row);
-        assert!(frames.at("ran 2 commands, 1 other step").is_none(), "{:?}", frames.shapes);
-        assert!(frames.at("All tidy.").is_some(), "the report stays");
-        let again = frames.at("3 steps").unwrap();
-        frames.click(&rows, again);
-        assert!(frames.at("ran 2 commands, 1 other step").is_some());
-    }
-
-    #[test]
-    fn the_density_decides_what_a_finished_turn_shows() {
-        let rows = turn_rows();
-        let mut frames = Frames::new();
-        turn_view::set_density(&frames.ctx, Density::Answers);
-        show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(frames.at("3 steps").is_some() && frames.at("All tidy.").is_some());
-        assert!(!drawn(&frames, "ran 2 commands"), "{:?}", frames.shapes);
-        turn_view::set_density(&frames.ctx, Density::Everything);
-        show_turn(&mut frames, &rows, Turn::Finished);
+        let line = frames.at("ran 2 commands, 1 other step").unwrap();
+        frames.click(&rows, line);
         for step in ["git status", "bun test", "read auth.rs"] {
             assert!(drawn(&frames, step), "{step}: {:?}", frames.shapes);
         }
-        turn_view::set_density(&frames.ctx, Density::Updates);
-        show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(frames.at("ran 2 commands, 1 other step").is_some());
-        assert!(!drawn(&frames, "git status"));
-    }
-
-    #[test]
-    fn a_turn_closed_by_hand_opens_again_on_its_default_when_the_density_changes() {
-        let rows = turn_rows();
-        let mut frames = Frames::new();
-        show_turn(&mut frames, &rows, Turn::Finished);
-        let row = frames.at("3 steps").unwrap();
-        frames.click(&rows, row);
-        assert!(frames.at("ran 2 commands, 1 other step").is_none());
-        turn_view::set_density(&frames.ctx, Density::Everything);
-        show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(drawn(&frames, "git status"), "{:?}", frames.shapes);
+        assert!(frames.at("All tidy.").is_some(), "the text stays");
+        let again = frames.at("ran 2 commands, 1 other step").unwrap();
+        frames.click(&rows, again);
+        assert!(!drawn(&frames, "git status"), "{:?}", frames.shapes);
     }
 
     fn notes_turn(notes: &[&str], answer: &str, running: bool) -> Rows {
@@ -3096,58 +3020,30 @@ mod tests {
         rows
     }
 
-    fn turn_height(frames: &Frames) -> f32 {
-        let (_, _, layout) = frames.state.turns.as_ref().unwrap();
-        frames.state.heights.measured(layout.groups[0].key).unwrap()
-    }
-
     #[test]
-    fn with_answers_a_finished_turn_draws_its_report_and_folds_the_updates_behind_one_row() {
+    fn every_text_of_a_turn_draws_in_full_and_in_order_with_a_work_line_between() {
         let notes = ["Reading the page.", "Wiring the table in now.", "Tests pass (154)."];
-        let long = notes_turn(&notes, "All tidy.", false);
-        let plain = notes_turn(&[], "All tidy.", false);
-        let (mut folded, mut single) = (Frames::new(), Frames::new());
-        turn_view::set_density(&folded.ctx, Density::Answers);
-        turn_view::set_density(&single.ctx, Density::Answers);
-        show_turn(&mut folded, &long, Turn::Finished);
-        show_turn(&mut single, &plain, Turn::Finished);
-        assert!(folded.at("All tidy.").is_some(), "{:?}", folded.shapes);
-        assert!(folded.at("3 updates \u{b7} 4 steps").is_some(), "{:?}", folded.shapes);
-        assert!(single.at("1 step").is_some() && !drawn(&single, "update"));
-        for note in notes {
-            assert!(folded.at(note).is_none(), "{note} must stay folded");
-        }
-        let extra = turn_height(&folded) - turn_height(&single);
-        assert!(extra.abs() < 0.5, "a closed fold is one row whatever it holds: {extra}");
-    }
-
-    #[test]
-    fn the_open_fold_lists_the_updates_in_order_with_the_work_between_and_a_click_folds_them() {
-        let notes = ["Reading the page.", "Wiring the table in now."];
         let rows = notes_turn(&notes, "All tidy.", false);
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Finished);
-        let (first, second) = (frames.at(notes[0]).unwrap(), frames.at(notes[1]).unwrap());
-        assert!(first.y < second.y);
+        let order = [notes[0], notes[1], notes[2], "All tidy."];
+        let ys: Vec<f32> = order
+            .iter()
+            .map(|text| frames.at(text).unwrap_or_else(|| panic!("{text}")).y)
+            .collect();
+        assert!(ys.windows(2).all(|pair| pair[0] < pair[1]), "{ys:?}");
         let work: Vec<f32> = frames
             .shapes
             .iter()
             .filter(|(text, _)| text == "1 step")
             .map(|(_, rect)| rect.center().y)
             .collect();
-        assert_eq!(work.len(), 3, "{:?}", frames.shapes);
-        assert!(work[0] < first.y && first.y < work[1] && work[1] < second.y && second.y < work[2]);
-        let row = frames.at("2 updates \u{b7} 3 steps").unwrap();
-        frames.click(&rows, row);
-        assert!(frames.at(notes[0]).is_none());
+        assert_eq!(work.len(), 4, "{:?}", frames.shapes);
+        assert!(work[0] < ys[0] && ys[0] < work[1] && work[1] < ys[1] && ys[1] < work[2]);
+        assert!(work[2] < ys[2] && ys[2] < work[3] && work[3] < ys[3]);
     }
 
-    fn reply(head: &str) -> String {
-        format!("{head}\n\n**Done**\n- checked\n\n**Needs you**\n- nothing\n\n**Next**\n- wait")
-    }
-
-    /// One turn with three replies, each after real work, and a `**bold**` status update between the
-    /// first two.
+    /// One turn with four texts, each after real work, and a `**bold**` word in the second.
     fn three_replies() -> Rows {
         use tidewatch_core::transcript::{Entry, Role, ToolCall, ToolPhase};
         let at = Some(1_700_000_000_000);
@@ -3175,12 +3071,7 @@ mod tests {
         };
         let mut rows = Rows::default();
         rows.push(say(Role::User, "build it"));
-        let steps = [
-            reply("First reply."),
-            "Checking **the** build.".into(),
-            reply("Second reply."),
-            reply("Nothing new."),
-        ];
+        let steps = ["First reply.", "Checking **the** build.", "Second reply.", "Nothing new."];
         for (n, text) in steps.iter().enumerate() {
             if n > 0 {
                 rows.push(call(&format!("c{n}"), ToolPhase::Call));
@@ -3192,44 +3083,7 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_report_is_on_top_and_an_earlier_one_opens_in_place_from_its_row() {
-        let rows = three_replies();
-        let mut frames = Frames::new();
-        show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(frames.at("Nothing new.").is_some(), "{:?}", frames.shapes);
-        let rows_of = |frames: &Frames| -> Vec<(String, f32)> {
-            let earlier =
-                frames.shapes.iter().filter(|(text, _)| text.starts_with("Earlier report"));
-            earlier.map(|(text, rect)| (text.clone(), rect.center().y)).collect()
-        };
-        let earlier = rows_of(&frames);
-        assert_eq!(earlier.len(), 2, "{:?}", frames.shapes);
-        assert!(earlier[0].0.ends_with("Second reply.") && earlier[1].0.ends_with("First reply."));
-        assert!(frames.at("Nothing new.").unwrap().y < earlier[0].1);
-        assert!(frames.at("Second reply.").is_none());
-        assert!(!drawn(&frames, " of 3"), "the pager is gone");
-        frames.click(&rows, pos2(frames.width / 2.0, earlier[0].1));
-        let shown = frames.at("Second reply.").expect("the earlier report opens");
-        let below = rows_of(&frames);
-        assert!(below[0].1 < shown.y && shown.y < below[1].1, "it opens under its own row");
-        assert!(frames.at("Nothing new.").is_some(), "the newest stays");
-        frames.click(&rows, pos2(frames.width / 2.0, below[0].1));
-        assert!(frames.at("Second reply.").is_none());
-    }
-
-    #[test]
-    fn a_report_draws_its_summary_ticks_and_next_line_and_a_needs_you_box_only_when_it_asks() {
-        let rows = three_replies();
-        let mut frames = Frames::new();
-        show_turn(&mut frames, &rows, Turn::Finished);
-        for want in ["Nothing new.", "checked", "\u{2192} wait"] {
-            assert!(frames.at(want).is_some(), "{want}: {:?}", frames.shapes);
-        }
-        assert!(!drawn(&frames, "Needs you") && !drawn(&frames, "nothing"));
-    }
-
-    #[test]
-    fn expanded_updates_render_as_markdown_with_no_literal_asterisks() {
+    fn texts_render_as_markdown_with_no_literal_asterisks() {
         let rows = three_replies();
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Finished);
@@ -3239,30 +3093,25 @@ mod tests {
     }
 
     #[test]
-    fn the_dev_switch_opens_every_turn_fold_and_every_earlier_report() {
+    fn the_dev_switch_opens_the_work_lines_of_every_turn_that_has_some() {
         let rows = three_replies();
         let mut state = ViewState::default();
         state.open_turns(&rows, true);
         let (_, _, layout) = state.turns.as_ref().unwrap();
         assert_eq!(state.folds.get(&layout.groups[0].key), Some(&true));
-        assert_eq!(state.earlier_open.len(), 2);
     }
 
     #[test]
-    fn a_turn_in_progress_shows_its_latest_text_in_the_live_pill_and_no_card() {
+    fn a_turn_in_progress_shows_every_text_so_far_and_a_live_pill_for_the_call_it_is_on() {
         let rows =
             notes_turn(&["Reading the page.", "Wiring the table in now."], "Tests pass.", true);
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Running);
-        assert!(frames.at("Tests pass.").is_some(), "{:?}", frames.shapes);
+        for text in ["Reading the page.", "Wiring the table in now.", "Tests pass."] {
+            assert!(frames.at(text).is_some(), "{text}: {:?}", frames.shapes);
+        }
         assert!(frames.at("src/auth.rs").is_some(), "the call it is on");
-        assert!(frames.at("2 updates \u{b7} 4 steps").is_some());
         assert!(drawn(&frames, "\u{b7} working"));
-        assert!(
-            frames.at("Reading the page.").is_none()
-                && frames.at("Wiring the table in now.").is_none(),
-            "the fold stays closed while it works"
-        );
     }
 
     #[test]
@@ -3334,7 +3183,7 @@ mod tests {
         rows.push(say(Role::Assistant, "Running the tests first."));
         rows.push(call("a", ToolPhase::Call));
         rows.push(call("a", ToolPhase::Result { error: false }));
-        rows.push(say(Role::Assistant, &reply("Shipped.")));
+        rows.push(say(Role::Assistant, "Shipped."));
         if let Some(later) = later {
             rows.push(call("b", ToolPhase::Call));
             rows.push(call("b", ToolPhase::Result { error: false }));
@@ -3347,45 +3196,45 @@ mod tests {
     }
 
     #[test]
-    fn a_working_turn_draws_no_card_even_when_its_newest_text_is_a_report() {
+    fn a_working_turn_draws_its_newest_text_in_full_and_the_pill_goes_when_it_finishes() {
         let rows = report_turn(false, None);
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Running);
-        assert!(frames.at("Shipped.").is_some(), "the pill names it: {:?}", frames.shapes);
-        assert!(frames.at("checked").is_none() && frames.at("\u{2192} wait").is_none());
+        assert!(frames.at("Shipped.").is_some(), "{:?}", frames.shapes);
+        assert!(frames.at("Running").is_some(), "the pill");
         show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(frames.at("checked").is_some() && frames.at("\u{2192} wait").is_some());
+        assert!(frames.at("Shipped.").is_some());
+        assert!(frames.at("Running").is_none() && !drawn(&frames, "\u{b7} working"));
     }
 
     #[test]
-    fn nothing_above_the_report_moves_when_the_agent_finishes() {
+    fn nothing_above_the_last_text_moves_when_the_agent_finishes() {
         let rows = report_turn(false, None);
         let mut frames = Frames::new();
-        turn_view::set_density(&frames.ctx, Density::Answers);
         show_turn(&mut frames, &rows, Turn::Running);
-        let fold = frames.at("1 update \u{b7} 1 step").unwrap();
         let head = top_of(&frames, "\u{b7} working").unwrap();
-        let pill = top_of(&frames, "Shipped.").unwrap();
+        let first = frames.at("Running the tests first.").unwrap();
+        let last = frames.at("Shipped.").unwrap();
         show_turn(&mut frames, &rows, Turn::Finished);
-        assert_eq!(frames.at("1 update \u{b7} 1 step"), Some(fold), "{:?}", frames.shapes);
+        assert_eq!(frames.at("Running the tests first."), Some(first), "{:?}", frames.shapes);
+        assert_eq!(frames.at("Shipped."), Some(last));
         let (_, rect) = frames.shapes.iter().find(|(text, _)| text.starts_with("Builder")).unwrap();
         assert!((rect.top() - head).abs() < 0.5, "the header stays");
-        let card = top_of(&frames, "Shipped.").unwrap();
-        assert!(card >= pill && card - pill < reader_chat_view::LIVE_H, "{pill} -> {card}");
     }
 
     #[test]
-    fn a_text_after_the_report_is_a_timed_line_under_the_card_not_inside_it() {
+    fn a_text_after_the_last_work_draws_as_a_message_of_its_own_under_the_one_before() {
         let rows = report_turn(true, Some("Pushed the branch."));
         let mut frames = Frames::new();
-        turn_view::set_density(&frames.ctx, Density::Answers);
         show_turn(&mut frames, &rows, Turn::Finished);
-        let next = frames.at("\u{2192} wait").unwrap();
-        let later = frames.shapes.iter().find(|(text, _)| text == "Pushed the branch.");
-        let (_, later) = later.unwrap_or_else(|| panic!("{:?}", frames.shapes));
-        assert!(later.top() > next.y + 10.0, "it draws under the card");
-        let (_, summary) = frames.shapes.iter().find(|(text, _)| text == "Shipped.").unwrap();
-        assert!(later.left() > summary.left(), "a time comes before it");
+        let shipped = frames.at("Shipped.").unwrap();
+        let (_, later) = frames
+            .shapes
+            .iter()
+            .find(|(text, _)| text == "Pushed the branch.")
+            .unwrap_or_else(|| panic!("{:?}", frames.shapes));
+        assert!(later.top() > shipped.y + 10.0, "it draws under the one before");
+        assert!(frames.at("Running the tests first.").unwrap().y < shipped.y);
     }
 
     fn question_turn() -> Rows {
@@ -3427,26 +3276,22 @@ mod tests {
         rows.push(ask(ToolPhase::Call, AskPart::Asked(vec![question])));
         let answer = vec![("Retry or skip?".to_owned(), "Retry".to_owned())];
         rows.push(ask(ToolPhase::Result { error: false }, AskPart::Answered(answer)));
-        rows.push(say(Role::Assistant, &reply("Deployed on the second try.")));
+        rows.push(say(Role::Assistant, "Deployed on the second try."));
         rows.push(say(Role::User, "thanks"));
         rows
     }
 
     #[test]
-    fn a_question_inside_a_turn_draws_in_its_place_in_the_open_timeline() {
+    fn a_question_inside_a_turn_draws_in_its_place_between_the_texts() {
         let rows = question_turn();
         let mut frames = Frames::new();
         show_turn(&mut frames, &rows, Turn::Finished);
         let row = frames.shapes.iter().find(|(text, _)| text.starts_with("Question \u{b7} "));
         let (text, rect) = row.unwrap_or_else(|| panic!("{:?}", frames.shapes));
         assert!(text.ends_with("Retry or skip? \u{b7} you picked Retry"), "{text}");
-        let update = frames.at("The deploy failed once.").unwrap();
-        let card = frames.at("Deployed on the second try.").unwrap();
-        assert!(update.y < rect.center().y && rect.center().y < card.y);
-        turn_view::set_density(&frames.ctx, Density::Answers);
-        show_turn(&mut frames, &rows, Turn::Finished);
-        assert!(!drawn(&frames, "Question \u{b7} "), "{:?}", frames.shapes);
-        assert!(!drawn(&frames, "Retry or skip?"), "an answered question folds with its turn");
+        let before = frames.at("The deploy failed once.").unwrap();
+        let after = frames.at("Deployed on the second try.").unwrap();
+        assert!(before.y < rect.center().y && rect.center().y < after.y);
     }
 
     #[test]
