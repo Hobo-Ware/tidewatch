@@ -64,8 +64,6 @@ pub struct PrepareInput<'a> {
     pub task: &'a str,
     pub session_id: Option<String>,
     pub remote: bool,
-    /// The task of a Meeseeks tab; `None` for any other agent.
-    pub meeseeks: Option<&'a str>,
     pub path_var: Option<&'a OsStr>,
     pub listener: Option<HookListener>,
     /// With consent (D14): the folder-trust entry to add for this worktree before the agent starts.
@@ -166,12 +164,7 @@ fn prepare_with(
     resume: Option<&str>,
     yolo_in_folder: bool,
 ) -> Result<Prepared, PrepareError> {
-    let wanted_style = Profile { house_style: true, ..input.profile.clone() };
-    let profile = if input.meeseeks.is_some() && !input.profile.house_style {
-        &wanted_style
-    } else {
-        input.profile
-    };
+    let profile = input.profile;
     let bare =
         LaunchCtx { worktree_tab: input.worktree_tab, yolo_in_folder, ..LaunchCtx::default() };
     launch_command(input.agent, profile, &bare)?;
@@ -422,10 +415,7 @@ fn write_agent_style(input: &PrepareInput, shared: &Path) -> std::io::Result<Pat
     let mut text = house_style::compose_for_cli(
         &std::fs::read_to_string(shared)?,
         checklist::for_repo(paths, input.repo).as_deref(),
-        input.meeseeks.map_or_else(
-            || house_style::Role::of(input.profile.level, false),
-            house_style::Role::meeseeks_for,
-        ),
+        house_style::Role::of(input.profile.level),
         TurnEnd::of(input.agent.wiring),
         input.worktree_tab.then(|| workflow_detect::profile_for(paths, input.repo)),
         input.presence,
@@ -673,7 +663,6 @@ mod tests {
                 task,
                 session_id: None,
                 remote: false,
-                meeseeks: None,
                 path_var: Some(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
                 listener,
                 trust: None,
@@ -688,79 +677,6 @@ mod tests {
 
     fn env_of<'a>(prepared: &'a Prepared, key: &str) -> Option<&'a str> {
         prepared.env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-    }
-
-    #[test]
-    fn a_meeseeks_reads_its_one_task_block_even_with_the_house_style_off_and_a_plain_agent_never_does()
-     {
-        let fx = Fixture::new();
-        let table = AgentTable::builtin();
-        let mut quiet = profile("claude", Level::Edits);
-        quiet.house_style = false;
-        let style = fx.paths.tab_house_style_file(Path::new("/work/web"), "brave-otter");
-        let input = |meeseeks| PrepareInput {
-            paths: &fx.paths,
-            agent: table.get("claude").unwrap(),
-            profile: &quiet,
-            repo: Path::new("/work/web"),
-            tab: "brave-otter",
-            dir: &fx.dir,
-            worktree_tab: true,
-            task: "rename it",
-            session_id: None,
-            remote: false,
-            meeseeks,
-            path_var: None,
-            listener: None,
-            trust: None,
-            presence: Presence::default(),
-        };
-        prepare(&input(None)).unwrap();
-        assert!(!style.exists(), "a plain agent with the house style off gets no file");
-        let prepared = prepare(&input(Some("rename it"))).unwrap();
-        let text = std::fs::read_to_string(&style).unwrap();
-        assert!(text.contains("## You are a Meeseeks") && text.contains("`meeseeks_done`"));
-        assert!(
-            prepared.launch.args.iter().any(|arg| arg.contains("house-style")),
-            "{:?}",
-            prepared.launch.args
-        );
-        let resumed = prepare_resume(&input(Some("rename it")), SESSION).unwrap();
-        assert!(resumed.launch.args.iter().any(|arg| arg.contains("house-style")));
-    }
-
-    #[test]
-    fn a_meeseeks_whose_task_names_a_pull_request_is_told_to_push_to_it_on_a_fresh_start_and_a_resume()
-     {
-        let fx = Fixture::new();
-        let table = AgentTable::builtin();
-        let quiet = profile("claude", Level::Edits);
-        let style = fx.paths.tab_house_style_file(Path::new("/work/web"), "brave-otter");
-        let input = |task| PrepareInput {
-            paths: &fx.paths,
-            agent: table.get("claude").unwrap(),
-            profile: &quiet,
-            repo: Path::new("/work/web"),
-            tab: "brave-otter",
-            dir: &fx.dir,
-            worktree_tab: true,
-            task: "",
-            session_id: None,
-            remote: false,
-            meeseeks: Some(task),
-            path_var: None,
-            listener: None,
-            trust: None,
-            presence: Presence::default(),
-        };
-        let written = || std::fs::read_to_string(&style).unwrap();
-        prepare(&input("Sensei https://github.com/acme/web/pull/7")).unwrap();
-        assert!(written().contains("open no new pull request"), "{}", written());
-        assert!(!written().contains("opens its own pull request"));
-        prepare(&input("Add a retry")).unwrap();
-        assert!(written().contains("opens its own pull request"));
-        prepare_resume(&input("PR 7 needs a rebase"), SESSION).unwrap();
-        assert!(written().contains("open no new pull request"));
     }
 
     #[test]
@@ -1008,7 +924,6 @@ mod tests {
             task: "",
             session_id: None,
             remote: false,
-            meeseeks: None,
             path_var: None,
             listener: None,
             trust: None,
@@ -1100,7 +1015,6 @@ mod tests {
                 task: "do it",
                 session_id: None,
                 remote: false,
-                meeseeks: None,
                 path_var: None,
                 listener: None,
                 trust: None,
@@ -1412,7 +1326,6 @@ mod tests {
             task: "ignored task",
             session_id: Some("99999999-8888-7777-6666-555555555555".into()),
             remote: false,
-            meeseeks: None,
             path_var: Some(OsStr::new("/opt/homebrew/bin:/usr/bin:/bin")),
             listener,
             trust: None,
@@ -1947,7 +1860,6 @@ mod tests {
                 task: "",
                 session_id: None,
                 remote: false,
-                meeseeks: None,
                 path_var: None,
                 listener: None,
                 trust: None,

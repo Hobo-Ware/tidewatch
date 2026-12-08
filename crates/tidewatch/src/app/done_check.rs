@@ -42,10 +42,9 @@ impl Tidewatch {
             .items()
             .iter()
             .filter_map(|tab| {
-                let agent = tab.pane.agent.as_ref()?;
-                let ordinary = agent.meeseeks.is_none()
-                    && tab.pane.worktree.is_some()
-                    && matches!(tab.pane.body, Body::Shell(_));
+                tab.pane.agent.as_ref()?;
+                let ordinary =
+                    tab.pane.worktree.is_some() && matches!(tab.pane.body, Body::Shell(_));
                 let ordinary = applies(ordinary, self.reported_kind(tab.id));
                 let ledger = self.progress.ledger(tab.id).map(|known| &known.ledger);
                 Some((tab.id, ordinary, claim(ledger)))
@@ -117,10 +116,8 @@ impl Tidewatch {
     }
 
     pub(super) fn done_check_look(&self, tab: u64) -> Option<Look> {
-        let agent = self.tabs.agent(tab)?;
-        applies(agent.meeseeks.is_none(), self.reported_kind(tab))
-            .then(|| self.done_check.look(tab))
-            .flatten()
+        self.tabs.agent(tab)?;
+        applies(true, self.reported_kind(tab)).then(|| self.done_check.look(tab)).flatten()
     }
 
     pub(super) fn done_check_can_ask(&self, tab: u64) -> Result<(), &'static str> {

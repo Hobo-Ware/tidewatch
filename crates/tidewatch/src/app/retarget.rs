@@ -15,9 +15,8 @@ use tidewatch_core::status::AgentStatus;
 
 use super::Tidewatch;
 use crate::catalog::Availability;
-use crate::change_tab::{self, Card, Change, Facts, Goes, Pick, Running};
+use crate::change_tab::{self, Card, Change, Facts, Goes, Pick, Running, builder_entry};
 use crate::change_tab_view::{self, Outcome};
-use crate::new_tab_meeseeks::builder_entry;
 use crate::pane::{Body, Pane};
 use crate::pty::{spawn_agent, spawn_shell_noted, spawn_typed};
 use crate::repo::Workspace;
@@ -49,17 +48,13 @@ fn foreground_busy(pane: &Pane<PtyTerm>) -> bool {
 
 fn is_agent_tab(pane: &Pane<PtyTerm>) -> bool {
     matches!(pane.body, Body::Shell(_))
-        && pane
-            .agent
-            .as_ref()
-            .is_some_and(|agent| agent.launched.is_some() && agent.meeseeks.is_none())
+        && pane.agent.as_ref().is_some_and(|agent| agent.launched.is_some())
 }
 
 fn replaces(body: &Body<PtyTerm>) -> Option<&'static str> {
     match body {
         Body::Draft(_) => Some("The form in this tab is discarded."),
         Body::Failed(_) => Some("The failure is cleared."),
-        Body::Poofed(_) => Some("The summary is replaced."),
         _ => None,
     }
 }
@@ -319,7 +314,6 @@ impl Tidewatch {
             tab: id,
             goes,
             busy: agent.is_none() && found.is_none() && foreground_busy(&tab.pane),
-            meeseeks: agent.is_some_and(|agent| agent.meeseeks.is_some()),
             pinned: tab.pinned,
             replaces: replaces(&tab.pane.body),
             in_worktree: tab.pane.worktree.is_some(),

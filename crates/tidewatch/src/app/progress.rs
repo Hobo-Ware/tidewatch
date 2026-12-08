@@ -160,14 +160,6 @@ impl Tidewatch {
                 Some(job_glue::Facts { id: tab.id, notes_file })
             })
             .collect();
-        let meeseeks: Vec<u64> = self
-            .tabs
-            .items()
-            .iter()
-            .filter(|tab| tab.pane.agent.as_ref().is_some_and(|agent| agent.meeseeks.is_some()))
-            .map(|tab| tab.id)
-            .collect();
-        self.avatar_live.fixed_faces(&meeseeks, ctx);
         self.avatar_live.tick(&facts, ctx);
         self.avatar_redraws.queue_unreadable(&mut self.avatar_live);
         if let Some(listener) = self.hooks.listener() {
@@ -644,9 +636,6 @@ impl Tidewatch {
     }
 
     pub(super) fn progress_arrived(&mut self, tab: u64, ledger: Ledger, ctx: &egui::Context) {
-        if let Some(kind) = ledger.status.kind {
-            self.meeseeks_declared(tab, kind, ctx);
-        }
         let now_ms = wall_ms() as i64;
         let digest = ReportDigest::of(&ledger);
         self.panel.push(

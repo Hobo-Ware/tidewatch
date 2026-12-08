@@ -558,14 +558,6 @@ fn fills(shape: &Shape, out: &mut Vec<egui::Color32>) {
     }
 }
 
-fn strokes(shape: &Shape, out: &mut Vec<egui::Color32>) {
-    match shape {
-        Shape::Rect(rect) if rect.stroke.width > 0.0 => out.push(rect.stroke.color),
-        Shape::Vec(shapes) => shapes.iter().for_each(|shape| strokes(shape, out)),
-        _ => {}
-    }
-}
-
 fn collect_dots(shape: &Shape, found: &mut Vec<(egui::Pos2, f32, egui::Color32)>) {
     match shape {
         Shape::Circle(circle) if circle.fill != egui::Color32::TRANSPARENT => {
@@ -1061,27 +1053,6 @@ fn agent_tabs() -> Tabs<Pane<u32>> {
 }
 
 #[test]
-fn a_struggling_row_has_no_orange_tint_its_outline_says_it() {
-    let tabs = agent_tabs();
-    let orange = brand::orange().gamma_multiply(0.16);
-    let look = |mood| {
-        let shapes = agent_shapes(&tabs, |_| TabExtras { mood, ..TabExtras::default() });
-        let (mut fill, mut line) = (Vec::new(), Vec::new());
-        for clipped in &shapes {
-            fills(&clipped.shape, &mut fill);
-            strokes(&clipped.shape, &mut line);
-        }
-        (fill, line)
-    };
-    let (calm_fills, calm_lines) = look(Mood::default());
-    assert!(!calm_fills.contains(&orange));
-    assert!(!calm_lines.contains(&brand::orange()));
-    let (fills_seen, lines) = look(Mood { struggling: true });
-    assert!(!fills_seen.contains(&orange), "no tint over the row");
-    assert!(lines.contains(&brand::orange()), "the orange outline: {lines:?}");
-}
-
-#[test]
 fn an_agent_row_shows_its_job_ring_in_place_of_the_status_dot() {
     let tabs = agent_tabs();
     let shapes = agent_shapes(&tabs, |_| TabExtras {
@@ -1105,27 +1076,6 @@ fn count_paths(shape: &Shape, out: &mut usize) {
         Shape::Vec(shapes) => shapes.iter().for_each(|shape| count_paths(shape, out)),
         _ => {}
     }
-}
-
-#[test]
-fn a_poofed_row_keeps_its_title_under_a_dimmed_face_and_has_no_status_dot() {
-    use tidewatch_core::civil_date::Date;
-    use tidewatch_core::meeseeks_log::Poofed;
-    let record = Poofed::bare("promo-test", "Done.", None, 60, Date::new(2026, 10, 25).unwrap());
-    let poofed = Pane::<u32> { body: Body::Poofed(Box::new(record)), worktree: None, agent: None };
-    let mut tabs = Tabs::new(Pane::shell(0));
-    tabs.push_in(0, "promo-test".into(), poofed);
-    let shapes = agent_shapes(&tabs, |_| TabExtras::default());
-    let (mut seen, mut texts) = (Vec::new(), Vec::new());
-    for clipped in &shapes {
-        circle_fills(&clipped.shape, &mut seen);
-        painted_text_rects(&clipped.shape, &mut texts);
-    }
-    assert!(seen.contains(&brand::sidebar().gamma_multiply(POOFED_VEIL)), "the dimmed round face");
-    let teal = seen.iter().filter(|fill| **fill == brand::teal()).count();
-    assert_eq!(teal, 1, "only the Today face, no status dot: {seen:?}");
-    assert!(texts.iter().any(|(text, _)| text == "promo-test"), "{texts:?}");
-    assert!(texts.iter().any(|(text, _)| text == "Poofed"), "{texts:?}");
 }
 
 fn titled_list(prepare: impl FnOnce(&mut crate::pane::AgentTab)) -> (Vec<(String, Rect)>, String) {
@@ -1174,45 +1124,15 @@ fn an_agent_row_is_labelled_by_its_work_and_not_by_the_worktree_name() {
 }
 
 #[test]
-fn a_meeseeks_row_is_labelled_by_its_chosen_name_then_a_slug_of_its_task_and_never_its_title() {
-    use tidewatch_core::meeseeks::{Criteria, Meeseeks};
-    let meeseeks = |name: Option<&str>| {
-        Some(Meeseeks {
-            name: name.map(str::to_owned),
-            ..Meeseeks::summon("Open a PR to fix https validation", Criteria::default(), 0)
-        })
-    };
-    let (texts, label) = titled_list(|agent| {
-        agent.run.set_goal(Some("Fix the https validation sentence"));
-        agent.meeseeks = meeseeks(Some("fix-https-validation"));
-    });
-    assert_eq!(label, "fix-https-validation");
-    assert!(texts.iter().any(|(text, _)| text.contains("fix-https-validation")), "{texts:?}");
-    assert!(texts.iter().all(|(text, _)| !text.contains("sentence")), "{texts:?}");
-    let (texts, label) = titled_list(|agent| {
-        agent.run.set_goal(Some("Fix the https validation sentence"));
-        agent.meeseeks = meeseeks(None);
-    });
-    assert_eq!(label, "fix-https-validation");
-    assert!(texts.iter().any(|(text, _)| text.contains("fix-https-validation")), "{texts:?}");
-}
-
-#[test]
-fn the_avatar_menu_is_a_table_of_picture_tool_and_lock() {
+fn the_avatar_menu_is_a_table_of_picture_and_tool() {
     let cases = [
-        (true, true, false, AvatarMenu::Picture),
-        (true, false, false, AvatarMenu::Picture),
-        (false, true, false, AvatarMenu::Letter),
-        (false, false, false, AvatarMenu::None),
-        (true, true, true, AvatarMenu::None),
-        (false, true, true, AvatarMenu::None),
+        (true, true, AvatarMenu::Picture),
+        (true, false, AvatarMenu::Picture),
+        (false, true, AvatarMenu::Letter),
+        (false, false, AvatarMenu::None),
     ];
-    for (picture, can_draw, locked, want) in cases {
-        assert_eq!(
-            avatar_menu(picture, can_draw, locked),
-            want,
-            "picture {picture} can_draw {can_draw} locked {locked}"
-        );
+    for (picture, can_draw, want) in cases {
+        assert_eq!(avatar_menu(picture, can_draw), want, "picture {picture} can_draw {can_draw}");
     }
 }
 

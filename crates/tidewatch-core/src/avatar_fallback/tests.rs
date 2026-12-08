@@ -79,7 +79,7 @@ fn the_rule_waits_two_minutes_after_the_ask_and_never_touches_a_fixed_or_settled
         ("just before the wait ends", ready, at(WAIT_MS - 1), Due::In(1)),
         ("when the wait ends", ready, at(WAIT_MS), Due::Now),
         ("long after", ready, at(60 * MINUTE_MS), Due::Now),
-        ("a Meeseeks", Facts { face: Face::Fixed, ..ready }, at(WAIT_MS), Due::Never),
+        ("a fixed face", Facts { face: Face::Fixed, ..ready }, at(WAIT_MS), Due::Never),
         ("settled", Facts { settled: true, ..ready }, at(WAIT_MS), Due::Never),
         ("an icon is there", Facts { face: Face::Picture, ..ready }, at(WAIT_MS), Due::Later),
         ("no words to pick from", Facts { has_words: false, ..ready }, at(WAIT_MS), Due::Later),
@@ -149,12 +149,12 @@ fn an_icon_the_agent_set_is_never_replaced_and_a_later_one_replaces_the_fallback
 }
 
 #[test]
-fn a_meeseeks_a_settled_tab_a_tab_never_asked_and_a_tab_with_no_goal_get_nothing() {
+fn a_fixed_face_a_settled_tab_a_tab_never_asked_and_a_tab_with_no_goal_get_nothing() {
     let later = ASKED_MS + 5 * WAIT_MS;
 
-    let meeseeks = tab("Fix the crash");
-    ask_at(&meeseeks.notes, ASKED_MS);
-    assert_eq!(apply(&meeseeks.notes, true, later), Outcome::Never);
+    let fixed = tab("Fix the crash");
+    ask_at(&fixed.notes, ASKED_MS);
+    assert_eq!(apply(&fixed.notes, true, later), Outcome::Never);
 
     let letter = tab("Fix the crash");
     ask_at(&letter.notes, ASKED_MS);
@@ -168,7 +168,7 @@ fn a_meeseeks_a_settled_tab_a_tab_never_asked_and_a_tab_with_no_goal_get_nothing
     ask_at(&no_goal.notes, ASKED_MS);
     assert_eq!(apply(&no_goal.notes, false, later), Outcome::Later);
 
-    for tab in [meeseeks, letter, never_asked, no_goal] {
+    for tab in [fixed, letter, never_asked, no_goal] {
         assert!(!avatar_file_beside(&tab.notes).exists());
     }
 }

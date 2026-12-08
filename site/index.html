@@ -98,7 +98,7 @@
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
-      <h3>Pull requests, asked not pushed</h3><p>When the work is ready, the card says how many commits wait and offers Ask Builder to open a PR, sent only when you click it. If the work already has an open pull request on any branch, the agent replies with its link and opens no other. Otherwise the agent pushes and opens the pull request itself, as a draft unless your repo says otherwise; Tidewatch never does. The agent watches its own pull request, checks and reviews included, through an events file Tidewatch fills from GitHub; Tidewatch only tells it, as a plain fact, what it has not picked up after a few minutes. When it merges or closes, the agent hears it from Tidewatch, not from you. A YOLO agent or a Meeseeks needs no approval: it decides and proceeds, product and architecture choices included, and writes each decision in its progress report for you to change later. Only a step that loses data, spends money or cannot be undone reaches you.</p>
+      <h3>Pull requests, asked not pushed</h3><p>When the work is ready, the card says how many commits wait and offers Ask Builder to open a PR, sent only when you click it. If the work already has an open pull request on any branch, the agent replies with its link and opens no other. Otherwise the agent pushes and opens the pull request itself, as a draft unless your repo says otherwise; Tidewatch never does. The agent watches its own pull request, checks and reviews included, through an events file Tidewatch fills from GitHub; Tidewatch only tells it, as a plain fact, what it has not picked up after a few minutes. When it merges or closes, the agent hears it from Tidewatch, not from you. A YOLO agent needs no approval: it decides and proceeds, product and architecture choices included, and writes each decision in its progress report for you to change later. Only a step that loses data, spends money or cannot be undone reaches you.</p>
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg>
@@ -161,10 +161,6 @@
       <h3>Tokens per tab</h3><p>A tab's tooltip and its Overview card say how many tokens the agent has used, how much came from the cache and how many tokens Tidewatch's own messages cost. The line at the top of the chat adds how full a Claude tab's context window is. Claude Code and Codex report tokens; the other two do not.</p>
     </div>
     <div class="card">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/></svg>
-      <h3>Meeseeks: one task, then gone</h3><p>Give the new tab one task per line and each gets its own worktree. When a Meeseeks says it is done, Tidewatch checks the work, ends the agent and keeps the branch. One that struggles turns orange and waits for you.</p>
-    </div>
-    <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
       <h3>One profile editor</h3><p>Agent, effort and permission level are one kind of choice, and a line under each says what the selected value does. Every effort and every level the agent supports is there.</p>
     </div>
@@ -214,10 +210,10 @@
   <div class="row" id="overview">
     <div class="text">
       <h3>Every agent, one list.</h3>
-      <p>Today opens on Needs you now: only what stops an agent now, one row per ask. Under it, Moving: each working or waiting agent is a full-width row with its percent and time left, or its next check, over its steps. Then Coming up, and folded under it the To-dos an agent left for you (Done, Not mine or Snooze), idle agents, Finished today and Poofed today. A badge on the button counts the tabs that need you, so you can look away until one does.</p>
+      <p>Today opens on Needs you now: only what stops an agent now, one row per ask. Under it, Moving: each working or waiting agent is a full-width row with its percent and time left, or its next check, over its steps. Then Coming up, and folded under it the To-dos an agent left for you (Done, Not mine or Snooze), idle agents and Finished today. A badge on the button counts the tabs that need you, so you can look away until one does.</p>
       <ul><li>Working, needs you, done or failed</li><li>The agent's own note, and a Check blocked tag when the done check fails</li><li>What is left on each row: the next steps with their days, so you never ask for a status</li><li>The same ask from several agents is one inbox row, and a lone question answers right there</li><li>Desktop notifications when an agent needs you</li></ul>
     </div>
-    <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview as cards, each titled by its work: a Needs you group with one agent that waits for permission, then the repo's agents (two working, two done and one done with a Check blocked tag), then a Poofed today list of Meeseeks that finished, with the avatar tabs, the Parked pill and the status bar around it"></div>
+    <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview as cards, each titled by its work: a Needs you group with one agent that waits for permission, then the repo's agents (two working, two done and one done with a Check blocked tag), with the avatar tabs, the Parked pill and the status bar around it"></div>
   </div>
 
   <div class="row flip">
@@ -241,10 +237,10 @@
   <div class="row flip">
     <div class="text">
       <h3>Pick the agent and how far it may go.</h3>
-      <p>A new tab is the form itself: an agent, a Meeseeks or a plain shell. Pick a profile and its permission level, from read only up to YOLO, name the worktree and the branch it starts from, and write the first message in the same box as the Reader's, with pictures, files and <span class="mono">@</span> picks. Start, and the agent begins with it. Resume lists the repo's sessions closed in the last two weeks, each under the name its tab had and what it was for, and brings one back in its worktree with its conversation.</p>
+      <p>A new tab is the form itself: an agent or a plain shell. Pick a profile and its permission level, from read only up to YOLO, name the worktree and the branch it starts from, and write the first message in the same box as the Reader's, with pictures, files and <span class="mono">@</span> picks. Start, and the agent begins with it. Resume lists the repo's sessions closed in the last two weeks, each under the name its tab had and what it was for, and brings one back in its worktree with its conversation.</p>
       <ul><li>Claude Code, Codex, Gemini CLI and Copilot CLI</li><li>A fresh worktree and branch for every tab</li><li>Optional remote control, so the Claude app or GitHub mobile can drive the session</li></ul>
     </div>
-    <div class="shot"><img src="shot-newtab.png" width="2200" height="1375" loading="lazy" alt="A new tab as a form: a control to pick Agent, Meeseeks or Shell, agent profiles in a lane on the left with their model and effort, the five permission levels with a line saying what the picked one does, a Remote control switch, the worktree name and start branch, and the first message box with Start Builder under it, with the branch history on the right"></div>
+    <div class="shot"><img src="shot-newtab.png" width="2200" height="1375" loading="lazy" alt="A new tab as a form: a control to pick Agent or Shell, agent profiles in a lane on the left with their model and effort, the five permission levels with a line saying what the picked one does, a Remote control switch, the worktree name and start branch, and the first message box with Start Builder under it, with the branch history on the right"></div>
   </div>
 
   <div class="row">

@@ -45,11 +45,10 @@ impl Tidewatch {
         let job = self.job_live.board(active_id).and_then(|board| {
             crate::job_model::lane_line(board, now_ms, self.job_agent(active_id))
         });
-        let stage = self.progress.ledger(active_id).and_then(|known| {
-            let kind =
-                pane.agent.as_ref().and_then(|agent| agent.meeseeks.as_ref()).map(|m| m.kind);
-            crate::progress_model::step(&known.ledger, kind.unwrap_or_default())
-        });
+        let stage = self
+            .progress
+            .ledger(active_id)
+            .and_then(|known| crate::progress_model::step(&known.ledger, Default::default()));
         [
             stage.map(|step| Fact::Stage(stage_text(&step))),
             job.map(Fact::Job),

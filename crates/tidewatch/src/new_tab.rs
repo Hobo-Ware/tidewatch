@@ -6,14 +6,12 @@ use std::sync::Arc;
 
 use tidewatch_core::agents::{Agent, Level, Remote};
 use tidewatch_core::branch_name::{self, Problem};
-use tidewatch_core::meeseeks::{Criteria, tasks_of};
 use tidewatch_core::names;
 use tidewatch_core::prefs::NewTabPrefs;
 use tidewatch_core::profiles::Profile;
 use tidewatch_core::start_base;
 
 use crate::catalog::{Availability, Catalog};
-use crate::new_tab_meeseeks::{self, TestsOffer, Tick};
 use crate::repo_base::RepoFacts;
 use crate::slash::Entry as SlashEntry;
 use crate::tokens;
@@ -29,7 +27,6 @@ pub(crate) enum Group {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Agent,
-    Meeseeks,
     Shell,
     Resume,
 }
@@ -38,7 +35,6 @@ impl Kind {
     pub(crate) fn title(self) -> &'static str {
         match self {
             Self::Agent => "New agent",
-            Self::Meeseeks => "New Meeseeks",
             Self::Shell => "New shell",
             Self::Resume => "Resume a session",
         }
@@ -64,20 +60,12 @@ pub(crate) struct AgentRequest {
     pub(crate) placement: Placement,
     /// Start the agent with remote control on. Never set for a CLI that has no flag for it.
     pub(crate) remote: bool,
-    pub(crate) meeseeks: Option<Criteria>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MeeseeksRequest {
-    pub(crate) ticks: Criteria,
-    pub(crate) tabs: Vec<AgentRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Request {
     Shell,
     Agent(Box<AgentRequest>),
-    Meeseeks(Box<MeeseeksRequest>),
 }
 
 /// Why `level` cannot be picked for `agent` in `group`, or `None` when it can.
@@ -201,11 +189,9 @@ pub(crate) struct NewTab {
     last_profile: Option<String>,
     filter: String,
     agent_pick: usize,
-    meeseeks_pick: usize,
     resume_pick: usize,
     level: Level,
     remote: Switch,
-    ticks: Criteria,
     defaults: NewTabPrefs,
     running_here: Vec<String>,
     message: String,
@@ -244,11 +230,9 @@ impl NewTab {
             last_profile: last_profile.map(str::to_owned),
             filter: String::new(),
             agent_pick: 0,
-            meeseeks_pick: 0,
             resume_pick: 0,
             level: Level::Auto,
             remote: Switch::Off,
-            ticks: Criteria::default(),
             defaults: NewTabPrefs::default(),
             running_here,
             message: String::new(),
@@ -269,7 +253,6 @@ impl NewTab {
     /// The form opens with what Settings says new tabs start with.
     pub(crate) fn with_defaults(mut self, defaults: NewTabPrefs) -> Self {
         self.remote = Switch::of(defaults.remote);
-        self.ticks = defaults.meeseeks;
         self.defaults = defaults;
         self
     }
@@ -299,7 +282,7 @@ impl NewTab {
     }
 
     pub(crate) fn level(&self) -> Level {
-        if self.kind == Kind::Meeseeks { new_tab_meeseeks::LEVEL } else { self.level }
+        self.level
     }
 
     /// The text the worktree name follows: the first message of an agent.
@@ -334,7 +317,6 @@ impl NewTab {
 
     pub(crate) fn selected(&self) -> usize {
         match self.kind {
-            Kind::Meeseeks => self.meeseeks_pick,
             Kind::Agent | Kind::Shell => self.agent_pick,
             Kind::Resume => self.resume_pick,
         }
@@ -348,7 +330,7 @@ impl NewTab {
     pub(crate) fn offers(&self, kind: Kind) -> bool {
         match kind {
             Kind::Agent | Kind::Shell => true,
-            Kind::Meeseeks | Kind::Resume => self.group == Group::Repo,
+            Kind::Resume => self.group == Group::Repo,
         }
     }
 
@@ -375,11 +357,6 @@ impl NewTab {
             self.select_id(&wanted, catalog);
         }
         self.apply_selection(catalog);
-        if let Some(wanted) = &self.defaults.meeseeks_agent
-            && let Some(index) = catalog.agent_names().iter().position(|(id, _)| id == wanted)
-        {
-            self.meeseeks_pick = index;
-        }
         if let Some(level) = self.defaults.permission
             && !self.set_level(level, catalog)
             && let Some((_, agent)) = self.selected_entry(catalog)
@@ -392,14 +369,9 @@ impl NewTab {
     }
 
     pub(crate) fn jump(&mut self, preselect: &str, catalog: &Catalog) {
-        let kind = match preselect {
-            "meeseeks" => Some(Kind::Meeseeks),
-            "resume" => Some(Kind::Resume),
-            _ => None,
-        };
-        if let Some(kind) = kind {
-            if self.offers(kind) {
-                self.enter(kind);
+        if preselect == "resume" {
+            if self.offers(Kind::Resume) {
+                self.enter(Kind::Resume);
             }
             return;
         }
@@ -407,14 +379,14 @@ impl NewTab {
         self.select_id(preselect, catalog);
     }
 
-    /// Shell is a request at once; Agent and Meeseeks switch the form.
+    /// Shell is a request at once; Agent and Resume switch the form.
     pub(crate) fn choose(&mut self, kind: Kind) -> Option<Request> {
         if !self.offers(kind) {
             return None;
         }
         match kind {
             Kind::Shell => return Some(Request::Shell),
-            Kind::Agent | Kind::Meeseeks | Kind::Resume => {
+            Kind::Agent | Kind::Resume => {
                 if kind != self.kind {
                     self.enter(kind);
                 }
@@ -471,8 +443,6 @@ impl NewTab {
             Kind::Agent | Kind::Shell => {
                 self.agent_groups(catalog).into_iter().flat_map(|(_, ids)| ids).collect()
             }
-            Kind::Meeseeks if !catalog.is_loaded() => Vec::new(),
-            Kind::Meeseeks => catalog.agent_names().into_iter().map(|(id, _)| id).collect(),
             Kind::Resume => Vec::new(),
         }
     }
@@ -525,10 +495,9 @@ impl NewTab {
         catalog.entries().into_iter().find(|(x, _, _)| *x == id).map(|(_, p, a)| (p, a))
     }
 
-    /// The agent CLI the form would start: the picked profile's, or for a Meeseeks the picked CLI.
+    /// The agent CLI the form would start: the picked profile's.
     pub(crate) fn selected_agent<'a>(&self, catalog: &'a Catalog) -> Option<&'a Agent> {
         match self.kind {
-            Kind::Meeseeks => self.selected_id(catalog).and_then(|id| catalog.agent(&id)),
             Kind::Agent | Kind::Shell => self.selected_entry(catalog).map(|(_, agent)| agent),
             Kind::Resume => None,
         }
@@ -543,7 +512,6 @@ impl NewTab {
     pub(crate) fn select(&mut self, index: usize, catalog: &Catalog) {
         if index < self.visible(catalog).len() && index != self.selected() {
             match self.kind {
-                Kind::Meeseeks => self.meeseeks_pick = index,
                 Kind::Agent | Kind::Shell => self.agent_pick = index,
                 Kind::Resume => self.resume_pick = index,
             }
@@ -701,61 +669,8 @@ impl NewTab {
         match self.kind {
             Kind::Shell => Ok(Request::Shell),
             Kind::Agent => self.agent_request(catalog, facts),
-            Kind::Meeseeks => self.meeseeks_request(catalog, facts),
             Kind::Resume => Err("Pick a session to resume.".to_owned()),
         }
-    }
-
-    pub(crate) fn ticks(&self) -> Criteria {
-        self.ticks
-    }
-
-    pub(crate) fn toggle_tick(&mut self, tick: Tick, facts: Option<&RepoFacts>) {
-        self.ticks = new_tab_meeseeks::toggled(self.ticks, tick, &TestsOffer::of(facts));
-        self.error = None;
-    }
-
-    pub(crate) fn tasks(&self) -> Vec<String> {
-        tasks_of(&self.message)
-    }
-
-    fn meeseeks_request(
-        &self,
-        catalog: &Catalog,
-        facts: Option<&RepoFacts>,
-    ) -> Result<Request, String> {
-        let tasks = self.tasks();
-        if tasks.is_empty() {
-            return Err("Write one task per line.".to_owned());
-        }
-        if !catalog.is_loaded() {
-            return Err("Profiles are still loading.".to_owned());
-        }
-        let Some(agent) = self.selected_agent(catalog) else {
-            return Err("No agent CLI to start. Add one in Settings.".to_owned());
-        };
-        if let Some(reason) = level_refusal(self.group, agent, new_tab_meeseeks::LEVEL) {
-            return Err(reason);
-        }
-        let (profile_id, profile) = new_tab_meeseeks::profile_for(&agent.id, &catalog.entries());
-        let criteria = new_tab_meeseeks::criteria(self.ticks, &TestsOffer::of(facts));
-        let words: Vec<String> = tasks.iter().map(|task| tokens::plain(task)).collect();
-        let names = new_tab_meeseeks::names_for(&words, self.seed, |name| is_taken(facts, name));
-        let base = self.base(facts);
-        let tabs = tasks
-            .into_iter()
-            .zip(names)
-            .map(|(task, name)| AgentRequest {
-                profile_id: profile_id.clone(),
-                profile: profile.clone(),
-                agent: agent.clone(),
-                task: tokens::sendable(&task),
-                placement: Placement { name: Some(name), base: base.clone() },
-                remote: false,
-                meeseeks: Some(criteria),
-            })
-            .collect();
-        Ok(Request::Meeseeks(Box::new(MeeseeksRequest { ticks: self.ticks, tabs })))
     }
 
     fn placement(&self, facts: Option<&RepoFacts>) -> Placement {
@@ -794,7 +709,6 @@ impl NewTab {
             task: tokens::sendable(self.message.trim()),
             placement: self.placement(facts),
             remote: self.remote_for(agent),
-            meeseeks: None,
         })))
     }
 

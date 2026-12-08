@@ -15,11 +15,9 @@ use crate::closed_state::Row as ClosedRow;
 use crate::closed_view::{self, Picked};
 use crate::commands::Command;
 use crate::new_tab::{Kind, NameCheck, NewTab, RemoteOffer, Request, level_hint, level_refusal};
-use crate::new_tab_done;
 use crate::new_tab_fields::{self, NameEdit, text_box};
 use crate::new_tab_lane;
 use crate::new_tab_layout::{self as layout, Above, LABEL_GAP, LABEL_H, SECTION_GAP};
-use crate::new_tab_meeseeks::{self, TestsOffer, Tick};
 use crate::new_tab_remote;
 use crate::repo_base::RepoFacts;
 use crate::screen_kit::TEXT_SECONDARY;
@@ -50,14 +48,12 @@ pub(crate) struct Placed {
     pub(crate) lane: Option<Rect>,
     pub(crate) permission: Option<Rect>,
     pub(crate) level_note: Option<Rect>,
-    pub(crate) yolo_line: Option<Rect>,
     pub(crate) remote: Option<Rect>,
     pub(crate) remote_switch: Option<Rect>,
     pub(crate) name: Option<Rect>,
     pub(crate) base: Option<Rect>,
     pub(crate) message: Option<Rect>,
-    pub(crate) kinds: [Option<Rect>; 4],
-    pub(crate) ticks: [Option<Rect>; 3],
+    pub(crate) kinds: [Option<Rect>; 3],
     pub(crate) selected_row: Option<Rect>,
     pub(crate) hints: Option<Rect>,
     pub(crate) start: Option<Rect>,
@@ -143,12 +139,8 @@ fn keys(
     (!popup_open && pressed(ctx, Key::Escape)).then_some(Out::Close)
 }
 
-const KIND_KEYS: [(Key, Kind); 4] = [
-    (Key::A, Kind::Agent),
-    (Key::M, Kind::Meeseeks),
-    (Key::S, Kind::Shell),
-    (Key::R, Kind::Resume),
-];
+const KIND_KEYS: [(Key, Kind); 3] =
+    [(Key::A, Kind::Agent), (Key::S, Kind::Shell), (Key::R, Kind::Resume)];
 
 fn kind_key(ctx: &egui::Context) -> Option<Kind> {
     KIND_KEYS.into_iter().find(|(key, _)| pressed(ctx, *key)).map(|(_, kind)| kind)
@@ -200,28 +192,9 @@ fn hint_job(parts: &[(&str, bool)]) -> LayoutJob {
 type Hint = &'static [(&'static str, bool)];
 
 /// The key hints of the footer, longest first: the first that fits beside Start is shown.
-fn footer_hints(kind: Kind) -> [Hint; 3] {
-    match kind {
-        Kind::Meeseeks => [
-            &[
-                ("1-4 Up Down", true),
-                (" agent \u{b7} ", false),
-                ("Enter", true),
-                (" type \u{b7} ", false),
-                ("Esc", true),
-                (" closes the tab", false),
-            ],
-            &[
-                ("1-4", true),
-                (" agent \u{b7} ", false),
-                ("Enter", true),
-                (" type \u{b7} ", false),
-                ("Esc", true),
-                (" closes", false),
-            ],
-            &[("Enter", true), (" type \u{b7} ", false), ("Esc", true), (" closes", false)],
-        ],
-        Kind::Agent | Kind::Shell | Kind::Resume => [
+fn footer_hints() -> [Hint; 3] {
+    {
+        [
             &[
                 ("1-9 Up Down", true),
                 (" agent \u{b7} ", false),
@@ -243,7 +216,7 @@ fn footer_hints(kind: Kind) -> [Hint; 3] {
                 (" closes", false),
             ],
             &[("Enter", true), (" type \u{b7} ", false), ("Esc", true), (" closes", false)],
-        ],
+        ]
     }
 }
 
@@ -260,7 +233,6 @@ fn empty_text(filter: &str, loaded: bool, noun: &str) -> String {
 
 fn start_label(state: &NewTab, catalog: &Catalog) -> String {
     match state.kind() {
-        Kind::Meeseeks => new_tab_meeseeks::summon_label(state.tasks().len()),
         Kind::Agent | Kind::Shell | Kind::Resume => state
             .selected_entry(catalog)
             .map_or_else(|| "Start".to_owned(), |(profile, _)| format!("Start {}", profile.name)),
@@ -302,13 +274,11 @@ enum NoteRoom {
 
 /// What the pane shows this frame, gathered once so that measuring and drawing agree.
 struct Content<'a> {
-    kind: Kind,
     warnings: Vec<String>,
     level_note: Option<String>,
     level_room: NoteRoom,
     problem: bool,
     has_permission: bool,
-    yolo_line: bool,
     remote: Option<RemoteOffer>,
     state: &'a NewTab,
 }
@@ -316,7 +286,6 @@ struct Content<'a> {
 impl<'a> Content<'a> {
     fn gather(state: &'a NewTab, catalog: &Catalog, facts: Option<&RepoFacts>) -> Self {
         Self {
-            kind: state.kind(),
             warnings: state.warnings(catalog),
             level_note: state.level_note().map(str::to_owned),
             level_room: if any_level_refused(state, catalog) {
@@ -326,7 +295,6 @@ impl<'a> Content<'a> {
             },
             problem: !state.name_check(facts).is_fine(),
             has_permission: state.selected_entry(catalog).is_some(),
-            yolo_line: state.kind() == Kind::Meeseeks,
             remote: (state.kind() == Kind::Agent)
                 .then(|| state.selected_entry(catalog).map(|(_, agent)| RemoteOffer::of(agent)))
                 .flatten(),
@@ -350,10 +318,6 @@ impl<'a> Content<'a> {
             above.permission =
                 LABEL_H + CAPTION_GAP + control + DESCRIPTION_GAP + description.size().y + note;
         }
-        if self.yolo_line {
-            above.permission =
-                wrapped(ui, new_tab_meeseeks::YOLO_LINE, 12.0, brand::muted(), width).size().y;
-        }
         if self.remote.is_some() {
             above.remote = new_tab_remote::ROW_H;
         }
@@ -371,9 +335,6 @@ impl<'a> Content<'a> {
     }
 
     fn hint_height(&self, ui: &Ui, width: f32) -> f32 {
-        if self.kind == Kind::Meeseeks {
-            return HINT_GAP + new_tab_done::height(Tick::ALL.len());
-        }
         HINT_GAP + wrapped(ui, message_hint(self.state), 12.0, brand::faint(), width).size().y
     }
 }
@@ -437,11 +398,7 @@ fn resume_list(
 
 fn lane(ui: &mut Ui, rect: Rect, state: &mut NewTab, catalog: &Catalog) -> Option<Rect> {
     let entries = new_tab_lane::entries(state, catalog);
-    let noun = match state.kind() {
-        Kind::Meeseeks => "agent",
-        Kind::Agent | Kind::Shell | Kind::Resume => "profile",
-    };
-    let empty = empty_text(state.filter(), catalog.is_loaded(), noun);
+    let empty = empty_text(state.filter(), catalog.is_loaded(), "profile");
     let scroll = std::mem::take(&mut state.scroll_to_selected);
     let out = new_tab_lane::show(ui, rect, state, &entries, &empty, scroll);
     if let Some(text) = out.filter {
@@ -464,8 +421,6 @@ fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed
     job.append(state.label(), 0.0, faint(brand::teal_text()));
     let tail = if state.kind() == Kind::Resume {
         ", a closed session back in its worktree"
-    } else if state.kind() == Kind::Meeseeks {
-        ", a fresh worktree for each task"
     } else if state.makes_a_worktree() {
         ", a fresh worktree"
     } else {
@@ -476,7 +431,6 @@ fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed
     let resume = resume_label(resumable);
     let choices: Vec<(&str, &str, Kind)> = [
         ("Agent", "A", Kind::Agent),
-        ("Meeseeks", "M", Kind::Meeseeks),
         ("Shell", "S", Kind::Shell),
         (resume.as_str(), "R", Kind::Resume),
     ]
@@ -519,7 +473,6 @@ fn pane(
     let level_note = content.level_note.clone();
     let level_reserved = content.level_room == NoteRoom::OneLine;
     let has_permission = content.has_permission;
-    let yolo_line = content.yolo_line;
     let remote = content.remote.clone();
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(plan.body));
     ScrollArea::vertical().id_salt("new-tab-pane").auto_shrink([false, false]).show(
@@ -537,10 +490,6 @@ fn pane(
                 if account(ui, state, catalog) {
                     ui.add_space(SECTION_GAP);
                 }
-            }
-            if yolo_line {
-                placed.yolo_line = Some(muted_line(ui, new_tab_meeseeks::YOLO_LINE, width));
-                ui.add_space(SECTION_GAP);
             }
             if let Some(offer) = &remote {
                 let row = new_tab_remote::show(ui, offer, state.remote());
@@ -567,7 +516,7 @@ fn pane(
                 placed.base = Some(base);
                 ui.add_space(SECTION_GAP);
             }
-            placed.message = Some(message(ui, state, facts, plan.message_h, &mut placed.ticks));
+            placed.message = Some(message(ui, state, plan.message_h));
         },
     );
     if plan.scrolls {
@@ -580,29 +529,8 @@ fn pane(
     footer(ui, plan.footer, state, catalog, facts, placed)
 }
 
-fn muted_line(ui: &mut Ui, text: &str, width: f32) -> Rect {
-    let galley = wrapped(ui, text, 12.0, brand::muted(), width);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
-    ui.painter().galley(rect.min, galley, brand::muted());
-    rect
-}
-
-fn message(
-    ui: &mut Ui,
-    state: &mut NewTab,
-    facts: Option<&RepoFacts>,
-    height: f32,
-    ticks: &mut [Option<Rect>; 3],
-) -> Rect {
-    let (title, hint) = match state.kind() {
-        Kind::Meeseeks => (
-            "One task, one line each",
-            "Bump vite to 6.3 and fix the build\nAdd a test for expired promo codes",
-        ),
-        Kind::Agent | Kind::Shell | Kind::Resume => {
-            ("First message", "Optional. Leave it empty to start the agent idle.")
-        }
-    };
+fn message(ui: &mut Ui, state: &mut NewTab, height: f32) -> Rect {
+    let (title, hint) = ("First message", "Optional. Leave it empty to start the agent idle.");
     field_label(ui, title);
     ui.add_space(LABEL_GAP);
     let (rect, text) = text_box(ui, state, height, hint);
@@ -610,18 +538,6 @@ fn message(
         state.set_text(&text);
     }
     ui.add_space(HINT_GAP);
-    if state.kind() == Kind::Meeseeks {
-        let offer = TestsOffer::of(facts);
-        let rows = new_tab_meeseeks::rows(state.ticks(), &offer);
-        let pr_label = new_tab_meeseeks::pr_label(&state.tasks());
-        let tests_tip = new_tab_meeseeks::tests_tip(facts);
-        let shown = new_tab_done::show(ui, &rows, tests_tip.as_deref(), &pr_label);
-        *ticks = shown.rects;
-        if let Some(tick) = shown.clicked {
-            state.toggle_tick(tick, facts);
-        }
-        return rect;
-    }
     let width = ui.available_width();
     let galley = wrapped(ui, message_hint(state), 12.0, brand::faint(), width);
     let (hint_rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
@@ -758,7 +674,7 @@ fn footer(
         let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
         painter.galley(at, galley, brand::red());
     } else {
-        let hints = footer_hints(state.kind());
+        let hints = footer_hints();
         let mut job = hints
             .iter()
             .map(|parts| hint_job(parts))

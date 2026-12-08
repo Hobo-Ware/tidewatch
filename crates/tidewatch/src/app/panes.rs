@@ -21,9 +21,7 @@ use crate::pane_tabs::{self, Pick, Room};
 use crate::panel_blocks::{Blocks, Kept};
 use crate::repo::Workspace;
 use crate::tab_view::ViewSpec;
-use crate::{
-    diff_pane, flow_glue, history_pane, job_model, layout, meeseeks_model, pane_jobs, progress_view,
-};
+use crate::{diff_pane, flow_glue, history_pane, job_model, layout, pane_jobs, progress_view};
 
 impl Tidewatch {
     /// Keeps one view per tab that has panes: only the visible tab's view is loaded and watched.
@@ -129,8 +127,6 @@ impl Tidewatch {
             Some(Action::DoneCheck(action)) => {
                 self.apply_done_check(active_id, action, ctx, ctx.input(|i| i.time));
             }
-            Some(Action::TakeOver) => self.take_over_meeseeks(active_id, ctx),
-            Some(Action::GiveUp) => self.give_up_meeseeks(active_id, ctx),
             Some(Action::Ask { message, .. }) => {
                 let send = Send::by_hand(&message, Reason::StuckJob, because::STUCK_JOB);
                 self.ask_agent(active_id, &send, ctx, ctx.input(|i| i.time));
@@ -187,19 +183,12 @@ impl Tidewatch {
             let silent = self.job_live.background_silent(active_id, now_ms);
             job_model::add_background(&mut cards, &silent, now_ms);
         }
-        let active_tab = &self.tabs.items()[self.tabs.active()];
-        let meeseeks_card = agent.and_then(|agent| {
-            let meeseeks = agent.meeseeks.as_ref()?;
-            let tests = self.meeseeks.test_command(active_id);
-            Some(meeseeks_model::card(meeseeks, &active_tab.title, now_ms, tests))
-        });
         let progress = agent.and_then(|_| {
             let known = self.progress.ledger(active_id);
             let links = self.link_live.board(active_id);
             if known.is_none()
                 && open.is_empty()
                 && cards.is_empty()
-                && meeseeks_card.is_none()
                 && last_turn.is_none()
                 && links.is_none()
             {
@@ -216,12 +205,7 @@ impl Tidewatch {
                 now_ms,
                 time: ctx.input(|i| i.time),
                 animate: ctx.input(|i| i.viewport().focused.unwrap_or(true)),
-                first: if meeseeks_card.is_some() {
-                    progress_view::Side::Progress
-                } else {
-                    self.new_tab_prefs.right_panel.into()
-                },
-                meeseeks: meeseeks_card.as_ref(),
+                first: self.new_tab_prefs.right_panel.into(),
                 last_turn,
                 shown: agent.and_then(|agent| agent.run.reported()),
                 links,

@@ -128,7 +128,6 @@ impl Closed {
             stages: None,
             crashed: false,
             remote: false,
-            meeseeks: None,
             folder_repo: None,
             chosen_name: self.chosen_name.clone(),
             state_key: None,

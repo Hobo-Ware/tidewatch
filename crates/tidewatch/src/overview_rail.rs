@@ -1,5 +1,5 @@
 //! The right rail of the Today screen: Coming up, then the folded sections (what waits on an event,
-//! what is parked, Finished today and Poofed today) under one another, each opening in place.
+//! what is parked, Finished today) under one another, each opening in place.
 //! Running elsewhere is drawn under them by the caller. When the rail stacks under the main column,
 //! the column draws Coming up (`coming_up`) and the rail starts at the folded sections.
 
@@ -8,7 +8,6 @@ use jiff::tz::TimeZone;
 
 use crate::agenda::{self, Day, Item, Mark, Rail};
 use crate::brand;
-use crate::overview::{PoofedRow, poofed_header};
 use crate::overview_agents::Finished;
 use crate::overview_agents_view;
 use crate::overview_view::{
@@ -25,7 +24,6 @@ const DAY_GAP: f32 = 6.0;
 const MONTH_H: f32 = 18.0;
 const MONTH_GAP: f32 = 10.0;
 const ITEM_H: f32 = 44.0;
-const POOFED_ROW_H: f32 = 28.0;
 const DOT: f32 = 6.0;
 const TEXT_X: f32 = 16.0;
 const TAG_GAP: f32 = 6.0;
@@ -37,7 +35,6 @@ pub(crate) struct Lists<'a> {
     pub(crate) dated: &'a [Day],
     pub(crate) rail: &'a Rail,
     pub(crate) finished: &'a [Finished],
-    pub(crate) poofed: &'a [PoofedRow],
 }
 
 pub(crate) fn show(
@@ -76,10 +73,6 @@ pub(crate) fn show(
         if toggled {
             state.toggle(Fold::Finished);
         }
-    }
-    if !lists.poofed.is_empty() {
-        gap(ui);
-        out.poofed = out.poofed.or(poofed_today(ui, width, lists.poofed, state));
     }
 }
 
@@ -226,80 +219,4 @@ fn item_row(ui: &mut Ui, painter: &Painter, rect: Rect, item: &Item) -> bool {
     );
     painter.galley(pos2(right + 6.0, mid - tail.size().y / 2.0), tail, brand::muted());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&item.tip).clicked()
-}
-
-fn poofed_today(ui: &mut Ui, width: f32, rows: &[PoofedRow], state: &mut State) -> Option<usize> {
-    let open = state.is_open(Fold::Poofed);
-    let body_h = if open { HEAD_GAP + rows.len() as f32 * POOFED_ROW_H } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(vec2(width, FOLD_HEAD_H + body_h), Sense::hover());
-    let painter = ui.painter_at(rect);
-    section_frame(&painter, rect, false);
-    if fold_head(ui, &painter, rect, ("Poofed today", ""), open) {
-        state.toggle(Fold::Poofed);
-    }
-    painter.text(
-        pos2(rect.right() - SECTION_PAD, rect.top() + FOLD_HEAD_H / 2.0),
-        Align2::RIGHT_CENTER,
-        poofed_header(rows),
-        FontId::proportional(TEXT_TAG + 1.0),
-        brand::muted(),
-    );
-    if !open {
-        return None;
-    }
-    let mut y = rect.top() + FOLD_HEAD_H + HEAD_GAP - SECTION_PAD;
-    let mut clicked = None;
-    for (index, row) in rows.iter().enumerate() {
-        let line = Rect::from_min_size(
-            pos2(rect.left() + SECTION_PAD - 6.0, y),
-            vec2(width - SECTION_PAD * 2.0 + 12.0, POOFED_ROW_H),
-        );
-        let resp = ui.interact(
-            line,
-            ui.id().with(("poofed-row", row.name.as_str(), index)),
-            Sense::click(),
-        );
-        if resp.hovered() {
-            painter.rect_filled(line, CornerRadius::same(6), brand::item());
-        }
-        let outcome_ink =
-            if row.outcome == "answered" { brand::muted() } else { brand::teal_text() };
-        let took =
-            painter.layout_no_wrap(row.took.clone(), FontId::proportional(12.0), brand::muted());
-        let outcome =
-            painter.layout_no_wrap(row.outcome.clone(), FontId::proportional(12.0), outcome_ink);
-        let right = line.right() - 6.0;
-        painter.galley(
-            pos2(right - took.size().x, line.center().y - took.size().y / 2.0),
-            took.clone(),
-            brand::muted(),
-        );
-        let outcome_x = right - took.size().x - 10.0 - outcome.size().x;
-        painter.galley(
-            pos2(outcome_x, line.center().y - outcome.size().y / 2.0),
-            outcome,
-            outcome_ink,
-        );
-        let name = ellipsized(
-            &painter,
-            &row.name,
-            FontId::proportional(13.0),
-            brand::soft(),
-            (outcome_x - line.left() - 6.0 - 12.0).max(1.0),
-        );
-        painter.galley(
-            pos2(line.left() + 6.0, line.center().y - name.size().y / 2.0),
-            name,
-            brand::soft(),
-        );
-        if resp
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(&row.summary)
-            .clicked()
-        {
-            clicked = Some(row.index);
-        }
-        y += POOFED_ROW_H;
-    }
-    clicked
 }

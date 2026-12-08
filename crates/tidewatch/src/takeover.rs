@@ -649,7 +649,6 @@ pub(crate) fn window_plan(
         stages: None,
         crashed: false,
         remote: false,
-        meeseeks: None,
         folder_repo: None,
         chosen_name: None,
         state_key: None,

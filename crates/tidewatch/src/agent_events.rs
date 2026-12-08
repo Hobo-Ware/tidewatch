@@ -37,7 +37,7 @@ impl Hooks {
         Self {
             problem: Some(format!(
                 "Tidewatch could not start its agent listener ({error}). Agents will not report \
-                 status, progress, questions, findings or Meeseeks results until you restart it."
+                 status, progress, questions or findings until you restart it."
             )),
             ..Self::off()
         }
@@ -233,7 +233,7 @@ mod tests {
         assert!(hooks.listener().is_none());
         let problem = hooks.problem().unwrap();
         assert!(problem.contains("address in use"), "{problem}");
-        assert!(problem.contains("progress") && problem.contains("Meeseeks"), "{problem}");
+        assert!(problem.contains("progress") && problem.contains("findings"), "{problem}");
         assert_eq!(Hooks::off().problem(), None);
     }
 
@@ -261,7 +261,6 @@ mod tests {
             old.listener().unwrap().register_tab(tidewatch_core::listener::TabRegistration {
                 tab_id: 4,
                 agent: "claude".into(),
-                role: tidewatch_core::mcp::TabRole::Agent,
                 repo: "/work/web".into(),
                 tab: "otter".into(),
                 generation: 2,

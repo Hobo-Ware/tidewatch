@@ -11,7 +11,6 @@ use crate::review::plural;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Agent,
-    Meeseeks,
     Other,
 }
 
@@ -145,7 +144,6 @@ mod tests {
             tab(1, Kind::Agent, AgentStatus::Working, false),
             tab(2, Kind::Agent, AgentStatus::Done, true),
             tab(3, Kind::Other, AgentStatus::Shell, false),
-            tab(4, Kind::Meeseeks, AgentStatus::Working, false),
             tab(
                 5,
                 Kind::Agent,

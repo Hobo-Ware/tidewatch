@@ -380,7 +380,6 @@ impl Host {
                         fresh: false,
                         remote: saved.remote,
                         yolo_anywhere: false,
-                        meeseeks: saved.meeseeks.as_deref().cloned(),
                         typed: match how {
                             Resume::Run => None,
                             Resume::TypeOnly(why) => Some(*why),
@@ -398,13 +397,6 @@ impl Host {
                     },
                 );
                 id
-            }
-            TabAction::Summary => {
-                let SavedTab::Poofed(record) = &tab.saved else {
-                    return push_shell(tabs, spawn, (plan, group), tab, None);
-                };
-                let pane = Pane { body: Body::Poofed(record.clone()), worktree: None, agent: None };
-                tabs.push_in(group, record.name.clone(), pane)
             }
         }
     }

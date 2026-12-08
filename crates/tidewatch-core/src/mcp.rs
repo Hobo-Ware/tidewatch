@@ -4,10 +4,9 @@
 //! [`handle_post`] takes the raw request body of an authenticated `/mcp` POST and returns the reply.
 //! It speaks `initialize`, `ping`, `tools/list` and `tools/call` and swallows notifications. The
 //! tools are `report_finding`, `list_notes`, `reply_to_note`, `ask_user`, `update_progress`,
-//! `get_progress`, `get_workflow`, `report_job`, `set_avatar`, `set_name` and `meeseeks_done`, plus
+//! `get_progress`, `get_workflow`, `report_job`, `set_avatar` and `set_name`, plus
 //! the repo service tools of `services_mcp.rs`. A tab is offered the ones its [`Offer`] allows
-//! (`meeseeks_done` only to a Meeseeks, `report_finding` to neither a Meeseeks,
-//! `ask_user` only to a CLI without a question tool Tidewatch reads); a call to one it is not
+//! (`ask_user` only to a CLI without a question tool Tidewatch reads); a call to one it is not
 //! offered is answered with a tool error that says where it works. `set_avatar` is listed and works
 //! whenever it is called. Calls that matter to the app become [`TabEvent`]s through `emit`; the note tools
 //! read and write the tab's `notes.json` through `notes.rs`. `ask_user` holds its reply until the user
@@ -26,7 +25,6 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use kelp_core::review::Comment;
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::agents::asks_by_itself;
@@ -35,7 +33,6 @@ use crate::events::TabEvent;
 use crate::extra_worktree;
 use crate::job_mcp;
 use crate::launch::MCP_SERVER_NAME;
-use crate::meeseeks_mcp;
 use crate::notes::Notes;
 use crate::preview_mcp;
 use crate::progress_mcp;
@@ -83,49 +80,28 @@ pub const REPORT_TOOLS: [&str; 8] = [
     "reply_to_note",
 ];
 
-/// What a tab is, which decides the tools `tools/list` offers it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TabRole {
-    /// An agent in a tab of its own. A credential an older version saved for a workflow stage reads
-    /// back as this.
-    #[default]
-    #[serde(alias = "Workflow")]
-    Agent,
-    /// A Meeseeks: it ends with `meeseeks_done`, and nobody reads findings in a tab that poofs.
-    Meeseeks,
-}
-
 /// What decides the tools `tools/list` offers a tab, and which calls are refused.
 #[derive(Clone, Copy, Debug)]
 pub struct Offer<'a> {
-    pub role: TabRole,
     pub agent: &'a str,
 }
 
 impl Offer<'_> {
     fn offers(self, tool: &str) -> bool {
         match tool {
-            meeseeks_mcp::DONE_TOOL => self.role == TabRole::Meeseeks,
-            "report_finding" => self.role != TabRole::Meeseeks,
             question::TOOL_NAME => !asks_by_itself(self.agent),
             _ => true,
         }
     }
 
-    fn refusal(tool: &str) -> String {
-        match tool {
-            meeseeks_mcp::DONE_TOOL => "`meeseeks_done` is not offered in this tab: only a Meeseeks can call it. Finish with your end-of-turn block.".to_owned(),
-            question::TOOL_NAME => "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.".to_owned(),
-            _ => format!("`{tool}` is not offered to a Meeseeks: nobody reads a finding in a tab that ends with its task. Put what you found in the summary of `meeseeks_done`."),
-        }
-    }
+    const REFUSAL: &'static str =
+        "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.";
 }
 
 /// What one tab's tools act on.
 pub struct ToolCtx<'a> {
     /// The agent id (`claude`, `gemini`, ...). It signs replies in the notes.
     pub agent: &'a str,
-    pub role: TabRole,
     pub notes_file: &'a Path,
     /// Serializes read-modify-write of `notes_file` between concurrent calls.
     pub notes_lock: &'a Mutex<()>,
@@ -138,7 +114,7 @@ pub struct ToolCtx<'a> {
 
 impl ToolCtx<'_> {
     fn offer(&self) -> Offer<'_> {
-        Offer { role: self.role, agent: self.agent }
+        Offer { agent: self.agent }
     }
 }
 
@@ -257,7 +233,7 @@ pub fn tool_definitions_for(offer: Offer<'_>) -> Value {
     Value::Array(offered)
 }
 
-/// Every tool the server has, for any role.
+/// Every tool the server has.
 #[must_use]
 pub fn tool_definitions() -> Value {
     let [update_progress, get_progress] = progress_mcp::tool_definitions();
@@ -308,7 +284,6 @@ pub fn tool_definitions() -> Value {
         job_mcp::tool_definition(),
         avatar_mcp::tool_definition(),
         preview_mcp::tool_definition(),
-        meeseeks_mcp::tool_definition(),
         tab_name::tool_definition(),
         extra_worktree::tool_definition(),
     ]);
@@ -337,7 +312,7 @@ fn call_tool(
         Some(_) => return Err(RpcError::params("arguments must be an object")),
     };
     if !ctx.offer().offers(name) {
-        return Ok(tool_result(&Offer::refusal(name), true));
+        return Ok(tool_result(Offer::REFUSAL, true));
     }
     if name == progress_mcp::UPDATE_TOOL {
         let (text, is_error) = progress_mcp::update(args, ctx.progress_file, emit);
@@ -357,10 +332,6 @@ fn call_tool(
     }
     if name == preview_mcp::SHOW_TOOL {
         let (text, is_error) = preview_mcp::show(args, emit);
-        return Ok(tool_result(&text, is_error));
-    }
-    if name == meeseeks_mcp::DONE_TOOL {
-        let (text, is_error) = meeseeks_mcp::done(args, emit);
         return Ok(tool_result(&text, is_error));
     }
     if name == extra_worktree::TOOL {
@@ -563,22 +534,16 @@ mod tests {
         dir: tempfile::TempDir,
         lock: Mutex<()>,
         events: RefCell<Vec<TabEvent>>,
-        role: TabRole,
         agent: &'static str,
         workflow: Workflow,
     }
 
     impl Harness {
         fn new() -> Self {
-            Self::of(TabRole::Agent)
-        }
-
-        fn of(role: TabRole) -> Self {
             Self {
                 dir: tempfile::tempdir().unwrap(),
                 lock: Mutex::new(()),
                 events: RefCell::new(vec![]),
-                role,
                 agent: "claude",
                 workflow: Workflow::default(),
             }
@@ -603,7 +568,6 @@ mod tests {
             let workflow = || self.workflow;
             let ctx = ToolCtx {
                 agent: self.agent,
-                role: self.role,
                 notes_file: &notes_file,
                 notes_lock: &self.lock,
                 progress_file: &progress_file,
@@ -692,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn the_server_has_eighteen_tools_with_object_schemas_and_required_fields() {
+    fn the_server_has_seventeen_tools_with_object_schemas_and_required_fields() {
         let all = tool_definitions();
         let tools = all.as_array().unwrap();
         let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -709,7 +673,6 @@ mod tests {
                 "report_job",
                 "set_avatar",
                 "show_preview",
-                "meeseeks_done",
                 "set_name",
                 "add_worktree",
                 "list_services",
@@ -740,7 +703,6 @@ mod tests {
                 vec!["name"],
                 vec!["reason"],
                 vec!["target"],
-                vec!["summary"],
                 vec!["name"],
                 vec!["repo", "branch"],
                 vec![],
@@ -762,12 +724,8 @@ mod tests {
         tools.iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect()
     }
 
-    fn offered(role: TabRole) -> Vec<String> {
-        offered_by(&Harness::of(role))
-    }
-
     #[test]
-    fn a_tab_is_offered_only_the_tools_its_role_can_use() {
+    fn a_tab_is_offered_every_tool_but_ask_user_on_a_cli_with_its_own_question_tool() {
         let shared = [
             "list_notes",
             "reply_to_note",
@@ -785,19 +743,12 @@ mod tests {
             "stop_service",
             "service_log",
         ];
-        let with = |extra: &[&str]| -> Vec<String> {
-            let mut names: Vec<String> = extra.iter().map(|s| (*s).to_owned()).collect();
-            names.extend(shared.iter().map(|s| (*s).to_owned()));
-            names.sort();
-            names
-        };
-        let sorted = |role| {
-            let mut names = offered(role);
-            names.sort();
-            names
-        };
-        assert_eq!(sorted(TabRole::Agent), with(&["report_finding"]));
-        assert_eq!(sorted(TabRole::Meeseeks), with(&["meeseeks_done"]));
+        let mut want: Vec<String> =
+            ["report_finding"].iter().chain(&shared).map(|s| (*s).to_owned()).collect();
+        want.sort();
+        let mut offered = offered_by(&Harness::new());
+        offered.sort();
+        assert_eq!(offered, want);
     }
 
     #[test]
@@ -828,16 +779,14 @@ mod tests {
     #[test]
     fn set_avatar_is_listed_and_a_fresh_tab_with_no_click_can_call_it() {
         let args = json!({"svg": "<svg viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#2dd4bf\"/></svg>", "reason": "a dot"});
-        for role in [TabRole::Agent, TabRole::Meeseeks] {
-            assert!(offered(role).iter().any(|name| name == "set_avatar"), "{role:?}");
-        }
         let h = Harness::new();
+        assert!(offered_by(&h).iter().any(|name| name == "set_avatar"));
         assert_eq!(h.call("set_avatar", &args)["result"]["isError"], false);
         assert_eq!(h.events.borrow().len(), 1);
     }
 
     #[test]
-    fn get_workflow_gives_back_the_repos_profile_to_every_role() {
+    fn get_workflow_gives_back_the_repos_profile() {
         use crate::workflow_profile::{CatchUp, Fixes, PullRequests};
         let workflow = Workflow {
             catch_up: CatchUp::Merge,
@@ -845,42 +794,15 @@ mod tests {
             pull_requests: PullRequests::Ready,
             ..Workflow::default()
         };
-        for role in [TabRole::Agent, TabRole::Meeseeks] {
-            let h = Harness { workflow, ..Harness::of(role) };
-            let reply = h.call("get_workflow", &json!({}));
-            assert_eq!(reply["result"]["isError"], false, "{role:?}");
-            let profile: Value = serde_json::from_str(text_of(&reply)).unwrap();
-            assert_eq!(
-                (&profile["catch_up"], &profile["fixes"], &profile["pull_requests"]),
-                (&json!("merge"), &json!("new-commits"), &json!("ready")),
-                "{role:?}"
-            );
-            assert_eq!(profile["rules"], json!(workflow.launch_lines()), "{role:?}");
-        }
-    }
-
-    #[test]
-    fn a_call_to_a_tool_the_tab_is_not_offered_is_a_tool_error_that_says_where_it_works() {
-        let cases = [
-            (TabRole::Agent, "meeseeks_done", json!({"summary": "x"}), "only a Meeseeks"),
-            (
-                TabRole::Meeseeks,
-                "report_finding",
-                json!({"file": "a", "line": 1, "blocking": false, "text": "t"}),
-                "not offered to a Meeseeks",
-            ),
-        ];
-        for (role, tool, args, says) in cases {
-            let h = Harness::of(role);
-            let reply = h.call(tool, &args);
-            assert_eq!(reply["result"]["isError"], true, "{role:?} {tool}");
-            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-            assert!(
-                text.contains(&format!("`{tool}` is not offered")) && text.contains(says),
-                "{text}"
-            );
-            assert_eq!(h.events.borrow().len(), 0, "{role:?} {tool}");
-        }
+        let h = Harness { workflow, ..Harness::new() };
+        let reply = h.call("get_workflow", &json!({}));
+        assert_eq!(reply["result"]["isError"], false);
+        let profile: Value = serde_json::from_str(text_of(&reply)).unwrap();
+        assert_eq!(
+            (&profile["catch_up"], &profile["fixes"], &profile["pull_requests"]),
+            (&json!("merge"), &json!("new-commits"), &json!("ready"))
+        );
+        assert_eq!(profile["rules"], json!(workflow.launch_lines()));
     }
 
     const LEDGER: &str = "# Goal\nAdd search\n\n## Status\nphase: 2\nstate: working\nnote: wiring\n\n## Checklist\n### 1. Plan\n- [x] a\n### 2. Build\n- [x] b\n- [~] c\n- [ ] d\n\n## Scheduled\n- [ ] you -- Pick a name\n";
@@ -1067,7 +989,6 @@ mod tests {
         let alive = || true;
         let ctx = ToolCtx {
             agent: "claude",
-            role: TabRole::Agent,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: &progress_file,
@@ -1098,35 +1019,18 @@ mod tests {
     }
 
     #[test]
-    fn meeseeks_done_over_rpc_tells_the_tab_and_a_bad_call_is_a_tool_error() {
-        let h = Harness::of(TabRole::Meeseeks);
-        let reply = h.call("meeseeks_done", &json!({"summary": "Renamed the helper"}));
+    fn set_name_over_rpc_tells_the_tab_and_a_bad_name_is_a_tool_error() {
+        let h = Harness::new();
+        let reply = h.call("set_name", &json!({"name": "fix-https-validation"}));
         assert_eq!(reply["result"]["isError"], false, "{reply}");
         let events = h.events.borrow();
-        assert_eq!(*events, [TabEvent::MeeseeksDone { summary: "Renamed the helper".into() }]);
+        assert_eq!(*events, [TabEvent::TabName { name: "fix-https-validation".into() }]);
         drop(events);
-        for bad in [json!({}), json!({"summary": 4}), json!({"summary": "x", "pr": 1})] {
-            let reply = h.call("meeseeks_done", &bad);
+        for bad in [json!({}), json!({"name": "Fix Login"}), json!({"name": "login"})] {
+            let reply = h.call("set_name", &bad);
             assert_eq!(reply["result"]["isError"], true, "{bad}");
         }
         assert_eq!(h.events.borrow().len(), 1);
-    }
-
-    #[test]
-    fn set_name_over_rpc_tells_the_tab_of_any_role_and_a_bad_name_is_a_tool_error() {
-        for role in [TabRole::Agent, TabRole::Meeseeks] {
-            let h = Harness::of(role);
-            let reply = h.call("set_name", &json!({"name": "fix-https-validation"}));
-            assert_eq!(reply["result"]["isError"], false, "{role:?} {reply}");
-            let events = h.events.borrow();
-            assert_eq!(*events, [TabEvent::TabName { name: "fix-https-validation".into() }]);
-            drop(events);
-            for bad in [json!({}), json!({"name": "Fix Login"}), json!({"name": "login"})] {
-                let reply = h.call("set_name", &bad);
-                assert_eq!(reply["result"]["isError"], true, "{role:?} {bad}");
-            }
-            assert_eq!(h.events.borrow().len(), 1, "{role:?}");
-        }
     }
 
     #[test]
@@ -1223,7 +1127,6 @@ mod tests {
         let notes_file = h.notes_file();
         let ctx = ToolCtx {
             agent: "codex",
-            role: TabRole::Agent,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
@@ -1347,7 +1250,6 @@ mod tests {
         let alive = || true;
         let ctx = ToolCtx {
             agent: "codex",
-            role: TabRole::Agent,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
@@ -1400,7 +1302,7 @@ mod tests {
 
     #[test]
     fn bad_arguments_are_invalid_params_and_emit_nothing() {
-        let h = Harness::of(TabRole::Agent);
+        let h = Harness::new();
         let long = "x".repeat(MAX_TEXT_CHARS + 1);
         let cases: Vec<(&str, Value)> = vec![
             ("report_finding", json!({})),
@@ -1568,7 +1470,6 @@ mod tests {
             b"\xff\xfe\x00",
             &ToolCtx {
                 agent: "a",
-                role: TabRole::Agent,
                 notes_file: Path::new("/none"),
                 notes_lock: &h.lock,
                 progress_file: Path::new("/none/progress.json"),
@@ -1611,8 +1512,7 @@ mod tests {
                     let alive = || true;
                     let ctx = ToolCtx {
                         agent: "claude",
-                        role: TabRole::Agent,
-                        notes_file,
+                                    notes_file,
                         notes_lock: lock,
                         progress_file: Path::new("/none/progress.json"),
                         ask: test_wait(&alive),

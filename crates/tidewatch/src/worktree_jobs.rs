@@ -5,19 +5,14 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tidewatch_core::clock::now_ms;
 use tidewatch_core::extra_worktree;
 use tidewatch_core::listener::{Listener, TabRegistration};
-use tidewatch_core::mcp::TabRole;
-use tidewatch_core::meeseeks::Meeseeks;
-use tidewatch_core::meeseeks_check;
 use tidewatch_core::paths::{TidewatchPaths, new_folder_tab_key};
 use tidewatch_core::prepare::{PrepareInput, prepare};
 use tidewatch_core::session_id;
 use tidewatch_core::setup_recipe::{self, Recipe};
 use tidewatch_core::start_base;
 use tidewatch_core::strays;
-use tidewatch_core::tools::Tools;
 use tidewatch_core::trust_apply::Grant;
 use tidewatch_core::worktree::{self, BranchOutcome, Leftover, Terms, Worktree};
 use tidewatch_core::worktree_safety::{Owner, Safety, Watch, with_machine};
@@ -83,19 +78,12 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
         listener.register_tab(TabRegistration {
             tab_id: spec.tab,
             agent: request.agent.id.clone(),
-            role: if request.meeseeks.is_some() { TabRole::Meeseeks } else { TabRole::Agent },
             repo: repo.clone(),
             tab: tab_key.clone(),
             generation: 0,
         })
     });
     let session_id = request.agent.session_id_flag.is_some().then(session_id::new);
-    let meeseeks = request.meeseeks.map(|criteria| Meeseeks {
-        start_head: worktree
-            .as_ref()
-            .and_then(|made| meeseeks_check::head(&Tools::system(), &made.path)),
-        ..Meeseeks::summon(&request.task, criteria, now_ms())
-    });
     let prepared = prepare(&PrepareInput {
         paths: &spec.paths,
         agent: &request.agent,
@@ -107,7 +95,6 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
         task: &request.task,
         session_id: session_id.clone(),
         remote: request.remote,
-        meeseeks: meeseeks.as_ref().map(|found| found.task.as_str()),
         path_var: Some(&spec.path_var),
         listener: hooks,
         trust: spec.trust.as_ref(),
@@ -139,7 +126,6 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
                 awaiting_prompt: request.task.trim().is_empty(),
                 resumed: false,
                 prepared,
-                meeseeks,
                 account: request.profile.account.clone(),
             })),
         }),
@@ -305,7 +291,6 @@ mod tests {
             task: task.into(),
             placement: Placement::default(),
             remote: false,
-            meeseeks: None,
         })
     }
 

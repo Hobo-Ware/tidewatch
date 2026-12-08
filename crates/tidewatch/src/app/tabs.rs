@@ -10,7 +10,7 @@ use tidewatch_core::worktree_safety::Owner;
 use super::Tidewatch;
 use crate::close_dialog::{self, Answer, Choice, Closing};
 use crate::dev_worktree::DevWorktree;
-use crate::new_tab::{Group, MeeseeksRequest, NewTab, Request};
+use crate::new_tab::{Group, NewTab, Request};
 use crate::pane::{
     Body, CREATING_TITLE, ClosePolicy, Pane, STARTING_TITLE, agent_tabs_in_folder, finish_open,
 };
@@ -79,15 +79,6 @@ impl Tidewatch {
     pub(super) fn start_draft(&mut self, ctx: &egui::Context, tab: u64, request: Request) {
         match &request {
             Request::Agent(agent) => self.last_profile = Some(agent.profile_id.clone()),
-            Request::Meeseeks(_) if self.budget.saving() => {
-                self.show_toast(tidewatch_core::save_mode::MEESEEKS_HELD, ctx);
-                return;
-            }
-            Request::Meeseeks(request) => {
-                let agent = request.tabs.first().map(|tab| tab.agent.id.clone());
-                self.remember_meeseeks(request.ticks, agent);
-                self.show_toast("Caaan do!", ctx);
-            }
             Request::Shell => self.discard_draft_files(tab),
         }
         self.open_tab_in(ctx, request, Some(tab));
@@ -101,30 +92,6 @@ impl Tidewatch {
             return;
         };
         remove_staged(&paths.draft_dir(form.draft_key()));
-    }
-
-    fn remember_meeseeks(
-        &mut self,
-        ticks: tidewatch_core::meeseeks::Criteria,
-        agent: Option<String>,
-    ) {
-        self.new_tab_prefs.meeseeks = ticks;
-        self.new_tab_prefs.meeseeks_agent.clone_from(&agent);
-        if let Some(paths) = self.paths.as_ref().filter(|_| self.screenshot.is_none())
-            && let Err(e) = tidewatch_core::prefs::Prefs::update(paths, |p| {
-                p.new_tab.meeseeks = ticks;
-                p.new_tab.meeseeks_agent = agent;
-            })
-        {
-            eprintln!("tidewatch: cannot save the Meeseeks choices: {e}");
-        }
-    }
-
-    fn summon(&mut self, ctx: &egui::Context, request: MeeseeksRequest, into: Option<u64>) {
-        let mut draft = into;
-        for agent in request.tabs {
-            self.open_tab_in(ctx, Request::Agent(Box::new(agent)), draft.take());
-        }
     }
 
     pub(super) fn open_tab(&mut self, ctx: &egui::Context, request: Request) {
@@ -152,10 +119,6 @@ impl Tidewatch {
         let agent = match request {
             Request::Shell => None,
             Request::Agent(agent) => Some(agent),
-            Request::Meeseeks(request) => {
-                self.summon(ctx, *request, into);
-                return;
-            }
         };
         let now = ctx.input(|i| i.time);
         let pane = match &agent {
@@ -235,7 +198,6 @@ impl Tidewatch {
         self.flow.forget(id);
         self.pr.forget(id);
         self.comments.forget(id);
-        self.meeseeks.forget(id);
         self.done_check.forget(id);
         self.main_splits.remove(&id);
     }

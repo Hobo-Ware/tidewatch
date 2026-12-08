@@ -111,19 +111,6 @@ pub(crate) fn fake_face(n: usize) -> Option<Arc<Avatar>> {
     clean(svg, reason).ok().filter(|avatar| avatar_check::check(&avatar.svg).is_ok()).map(Arc::new)
 }
 
-pub(crate) const MEESEEKS_SVG: &str = include_str!("../../../assets/meeseeks.svg");
-
-pub(crate) fn meeseeks_avatar() -> Arc<Avatar> {
-    static FACE: std::sync::OnceLock<Arc<Avatar>> = std::sync::OnceLock::new();
-    FACE.get_or_init(|| {
-        Arc::new(Avatar {
-            svg: MEESEEKS_SVG.to_owned(),
-            reason: "Caaan do! Every Meeseeks wears this face.".to_owned(),
-        })
-    })
-    .clone()
-}
-
 pub(crate) enum Done {
     Loaded { tab: u64, avatar: Option<Box<Avatar>> },
     Unreadable { tab: u64 },
@@ -149,7 +136,6 @@ pub(crate) struct Host {
     writable: bool,
     fake: bool,
     fake_next: usize,
-    fixed: Vec<u64>,
     unreadable: Vec<u64>,
     checks: HashMap<u64, Check>,
 }
@@ -162,7 +148,6 @@ impl Host {
             writable: writable && !fake,
             fake,
             fake_next: 0,
-            fixed: Vec::new(),
             unreadable: Vec::new(),
             checks: HashMap::new(),
         }
@@ -177,20 +162,6 @@ impl Host {
             Slot::Known(avatar) => avatar.as_ref(),
             Slot::Loading => None,
         }
-    }
-
-    pub(crate) fn fixed_faces(&mut self, meeseeks: &[u64], ctx: &egui::Context) {
-        for gone in self.fixed.iter().filter(|id| !meeseeks.contains(id)) {
-            self.tabs.remove(gone);
-        }
-        self.fixed.retain(|id| meeseeks.contains(id));
-        for id in meeseeks {
-            if !self.fixed.contains(id) {
-                self.fixed.push(*id);
-            }
-            self.tabs.insert(*id, Slot::Known(Some(meeseeks_avatar())));
-        }
-        crate::agent_avatar::lock(ctx, self.fixed.clone());
     }
 
     pub(crate) fn tick(&mut self, tabs: &[Facts<'_>], ctx: &egui::Context) {
@@ -252,7 +223,7 @@ impl Host {
                 Some(Check::At(at)) => now < *at,
                 None => false,
             };
-            if !on_letter || waiting || self.fixed.contains(&facts.id) {
+            if !on_letter || waiting {
                 continue;
             }
             let (tab, notes) = (facts.id, facts.notes_file.to_path_buf());
@@ -293,15 +264,15 @@ impl Host {
 
     /// The agent called `set_avatar`; the file is saved already.
     pub(crate) fn arrived(&mut self, tab: u64, avatar: Avatar) {
-        if self.tabs.contains_key(&tab) && !self.fixed.contains(&tab) {
+        if self.tabs.contains_key(&tab) {
             self.tabs.insert(tab, Slot::Known(Some(Arc::new(avatar))));
         }
     }
 
-    /// The tabs whose prompts must not carry the avatar ask: a Meeseeks wears a fixed face, and a
-    /// host that writes nothing (screenshot runs, fake avatars) leaves no marker.
+    /// The tabs whose prompts must not carry the avatar ask: all of them in a host that writes
+    /// nothing (screenshot runs, fake avatars), which leaves no marker.
     pub(crate) fn exempt_from_ask(&self, tabs: &[Facts<'_>]) -> Vec<u64> {
-        if self.writable { self.fixed.clone() } else { tabs.iter().map(|facts| facts.id).collect() }
+        if self.writable { Vec::new() } else { tabs.iter().map(|facts| facts.id).collect() }
     }
 
     /// Draw avatar went out: the tab's state folder remembers it, so the prompt that follows does
@@ -319,7 +290,7 @@ impl Host {
 
     /// Use letter: the avatar goes, from the tab and from disk, and no fallback icon replaces it.
     pub(crate) fn clear(&mut self, tab: u64, notes_file: &std::path::Path, ctx: &egui::Context) {
-        if !self.tabs.contains_key(&tab) || self.fixed.contains(&tab) {
+        if !self.tabs.contains_key(&tab) {
             return;
         }
         self.tabs.insert(tab, Slot::Known(None));

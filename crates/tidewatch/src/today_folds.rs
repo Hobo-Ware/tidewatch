@@ -12,7 +12,6 @@ pub(crate) enum Fold {
     /// Working agents past the first six.
     Working,
     Idle,
-    Poofed,
     Finished,
     Events,
     Parked,
@@ -23,10 +22,9 @@ pub(crate) enum Fold {
 }
 
 impl Fold {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 8] = [
         Self::Working,
         Self::Idle,
-        Self::Poofed,
         Self::Finished,
         Self::Events,
         Self::Parked,
@@ -40,7 +38,6 @@ impl Fold {
         match self {
             Self::Working => "working",
             Self::Idle => "idle",
-            Self::Poofed => "poofed",
             Self::Finished => "finished",
             Self::Events => "events",
             Self::Parked => "parked",
@@ -140,7 +137,7 @@ mod tests {
     fn a_restore_reads_the_saved_names_and_never_undoes_a_fold_made_since_launch() {
         type Case = (Option<Vec<Fold>>, &'static [&'static str], Vec<Fold>);
         let cases: [Case; 5] = [
-            (None, &["todos", "poofed"], vec![Fold::Todos, Fold::Poofed]),
+            (None, &["todos", "finished"], vec![Fold::Todos, Fold::Finished]),
             (None, &["todos", "unknown"], vec![Fold::Todos]),
             (None, &[], vec![]),
             (Some(vec![Fold::Idle]), &["todos"], vec![Fold::Idle]),

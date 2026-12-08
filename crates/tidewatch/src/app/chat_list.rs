@@ -18,7 +18,6 @@ use super::frame::FrameIntent;
 use super::repos::RepoCommand;
 use super::{Tidewatch, wall_ms};
 use crate::agent_avatar::{self, Face};
-use crate::avatar_glue::meeseeks_avatar;
 use crate::brand;
 use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
@@ -55,7 +54,6 @@ const CARET: f32 = 4.0;
 const HEAD_PX: f32 = 12.0;
 const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
-const POOFED_VEIL: f32 = 0.6;
 const FOOTER_H: f32 = 64.0;
 /// The band above New agent the Parked row takes while it shows or a row is dragged.
 const PILL_SLOT: f32 = pill::PILL_H + 8.0;
@@ -79,16 +77,10 @@ pub(crate) struct TabExtras<'a> {
     pub(crate) tip: Option<Box<dyn Fn() -> TabTip + 'a>>,
     pub(crate) avatar: Option<Arc<Avatar>>,
     pub(crate) can_draw: bool,
-    pub(crate) mood: Mood,
     /// The line under the title: the lead job's `21% · 1h 52m`, else the status in words.
     pub(crate) line: String,
     /// The lead job's share done and whether it stalled, drawn as a ring at the row's end.
     pub(crate) ring: Option<(f32, bool)>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Mood {
-    pub(crate) struggling: bool,
 }
 
 /// One repo's section: its group, its head and whether it is folded.
@@ -244,8 +236,6 @@ impl Tidewatch {
         let can_draw = agent
             .and_then(|agent| table.get(&agent.run.agent_id))
             .is_some_and(|agent| tidewatch_core::avatar_ask::can_draw(agent.wiring));
-        let meeseeks = agent.and_then(|agent| agent.meeseeks.as_ref());
-        let mood = Mood { struggling: meeseeks.is_some_and(|m| m.struggle(now_ms).is_some()) };
         let board = self.job_live.board(id);
         let job_agent = self.job_agent(id);
         let job = board.and_then(|board| tab_job(board, now_ms, job_agent));
@@ -268,7 +258,6 @@ impl Tidewatch {
             })),
             avatar: self.avatar_live.get(id).cloned(),
             can_draw,
-            mood,
             line,
             ring: job.map(|job| (job.fraction, job.stalled)),
         }
@@ -289,9 +278,6 @@ impl Tidewatch {
                         &agent.run.agent_id,
                         self.avatar_live.get(tab.id).cloned(),
                     ),
-                    None if matches!(tab.pane.body, Body::Poofed(_)) => {
-                        Face::Picture(meeseeks_avatar())
-                    }
                     None => Face::of(&tab.title, "", None),
                 };
                 let line = self.parking.fake_line(tab.id).unwrap_or_else(|| {
@@ -518,17 +504,14 @@ where
     let tab = &inputs.tabs.items()[index];
     let agent = tab.pane.agent.as_ref();
     let draft = matches!(tab.pane.body, Body::Draft(_));
-    let poofed = matches!(tab.pane.body, Body::Poofed(_));
-    let TabExtras { tip, avatar, can_draw, mood, line, ring } =
+    let TabExtras { tip, avatar, can_draw, line, ring } =
         agent.map_or_default(|_| (inputs.extras)(tab.id));
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let resp = ui.interact(rect, Id::new(("chat-row", tab.id)), Sense::click_and_drag());
     let hovered = resp.contains_pointer();
     let painter = ui.painter().clone();
-    row_look(&painter, rect, selected, hovered, mood.struggling);
-    let face = agent
-        .map(|agent| Face::of(&agent.profile_name, &agent.run.agent_id, avatar))
-        .or_else(|| poofed.then(|| Face::Picture(meeseeks_avatar())));
+    row_look(&painter, rect, selected, hovered);
+    let face = agent.map(|agent| Face::of(&agent.profile_name, &agent.run.agent_id, avatar));
     let face_rect = face_rect(rect);
     match &face {
         Some(face) => {
@@ -536,13 +519,6 @@ where
                 && let Some(avatar) = face.avatar()
             {
                 agent_avatar::hover(ui, face_rect, tab.id, avatar);
-            }
-            if poofed {
-                painter.circle_filled(
-                    face_rect.center(),
-                    face_rect.width() / 2.0,
-                    brand::sidebar().gamma_multiply(POOFED_VEIL),
-                );
             }
         }
         None => main_row::paint_glyph(&painter, face_rect, brand::soft()),
@@ -552,7 +528,6 @@ where
     let second = match (&tab.pane.body, agent) {
         (_, Some(_)) => line,
         (Body::Draft(_), _) => "New tab, nothing starts until Start".to_owned(),
-        (Body::Poofed(_), _) => "Poofed".to_owned(),
         _ if cmd == CmdState::Running => "Running a command".to_owned(),
         _ => "Shell".to_owned(),
     };
@@ -590,11 +565,7 @@ where
             ParkMenu::Offered { parkable: !needs_you(&tab.pane), keep: tab.keep }
         },
         active: index == inputs.tabs.active(),
-        face: avatar_menu(
-            face.as_ref().is_some_and(|face| face.avatar().is_some()),
-            can_draw,
-            poofed || agent_avatar::is_locked(ui.ctx(), tab.id),
-        ),
+        face: avatar_menu(face.as_ref().is_some_and(|face| face.avatar().is_some()), can_draw),
     };
     tab_menu(&resp, index, tab.id, &menu, actions);
     let number = inputs
@@ -613,9 +584,6 @@ where
             ui.set_max_width(ui.spacing().tooltip_width);
             ui.add(egui::Label::new(tip));
         })
-    } else if let Body::Poofed(record) = &tab.pane.body {
-        let second = crate::tab_title::task_line(&record.task).unwrap_or_else(|| tab.title.clone());
-        resp.on_hover_text(format!("{}\nPoofed", tab_tip(&label, &second, number, None)))
     } else {
         resp.on_hover_text(tab_tip(&label, &label, number, None))
     };
@@ -640,9 +608,8 @@ fn face_rect(row: Rect) -> Rect {
     )
 }
 
-/// Fills the selected row with the teal of the nav and a hovered one with the item grey; the
-/// struggling Meeseeks gets an orange outline instead of a tint.
-fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool, struggling: bool) {
+/// Fills the selected row with the teal of the nav and a hovered one with the item grey.
+fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) {
     let fill = if selected {
         Some(brand::teal_nav())
     } else if hovered {
@@ -652,14 +619,6 @@ fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool, 
     };
     if let Some(fill) = fill {
         painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), fill);
-    }
-    if struggling {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(ROW_RADIUS),
-            Stroke::new(1.0, brand::orange()),
-            StrokeKind::Inside,
-        );
     }
 }
 
@@ -711,7 +670,7 @@ fn paint_ring(painter: &egui::Painter, center: egui::Pos2, fraction: f32, stalle
 fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let painter = ui.painter().clone();
-    row_look(&painter, rect, today.on, resp.hovered(), false);
+    row_look(&painter, rect, today.on, resp.hovered());
     let face = face_rect(rect);
     overview_view::paint_today_face(&painter, face);
     let right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
@@ -815,7 +774,7 @@ fn footer(ui: &mut egui::Ui, full: Rect) -> bool {
         ui.vertical_centered(|ui| {
             pressed =
                 primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
-                    .on_hover_text("A new tab: agent, Meeseeks, shell or resume")
+                    .on_hover_text("A new tab: agent, shell or resume")
                     .clicked();
         });
     });
@@ -835,11 +794,11 @@ enum AvatarMenu {
     Letter,
 }
 
-fn avatar_menu(has_picture: bool, can_draw: bool, locked: bool) -> AvatarMenu {
-    match (locked, has_picture, can_draw) {
-        (true, _, _) | (false, false, false) => AvatarMenu::None,
-        (false, true, _) => AvatarMenu::Picture,
-        (false, false, true) => AvatarMenu::Letter,
+fn avatar_menu(has_picture: bool, can_draw: bool) -> AvatarMenu {
+    match (has_picture, can_draw) {
+        (false, false) => AvatarMenu::None,
+        (true, _) => AvatarMenu::Picture,
+        (false, true) => AvatarMenu::Letter,
     }
 }
 

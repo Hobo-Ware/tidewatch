@@ -117,7 +117,6 @@ impl Tidewatch {
                 self.link_live.arrived(tab, &links);
                 ctx.request_repaint();
             }
-            Follow::MeeseeksDone { tab, summary } => self.meeseeks_said(tab, summary, ctx),
             Follow::Preview { tab, source } => self.open_preview(tab, source, ctx),
             Follow::Avatar { tab, avatar } => {
                 self.avatar_live.arrived(tab, *avatar);

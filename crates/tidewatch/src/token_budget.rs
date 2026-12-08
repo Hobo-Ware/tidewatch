@@ -12,7 +12,7 @@ const FIVE_HOUR: &str = "5h";
 const WEEK: &str = "week";
 const WIDEST_COUNTDOWN: &str = "4h 59m";
 const MIN_COST_USD: f64 = 0.005;
-const SAVING_TIP: &str = "Save mode is on: Auto sends, reminders and new Meeseeks wait until the limit resets. Turn it off in Settings, General.";
+const SAVING_TIP: &str = "Save mode is on: Auto sends and reminders wait until the limit resets. Turn it off in Settings, General.";
 const SAVE_OFF_TIP: &str =
     "Save mode is off, so Tidewatch keeps sending. Turn it on in Settings, General.";
 

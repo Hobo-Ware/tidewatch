@@ -464,7 +464,6 @@ mod tests {
                 vec![("Turn off the comment guard for this tab", Click::TurnOff(Switch::Comments))],
             ),
             (record_of(Reason::LedgerGuard, because::LEDGER_STOP, false), Vec::new()),
-            (record_of(Reason::MeeseeksCheck, because::MEESEEKS, false), Vec::new()),
         ];
         for (record, want) in table {
             assert_eq!(buttons_of(&record), want, "{:?}", record.reason);

@@ -10,8 +10,6 @@ use std::sync::Arc;
 use tidewatch_core::agents::Agent;
 use tidewatch_core::context_refresh;
 use tidewatch_core::listener::{Listener, TabRegistration};
-use tidewatch_core::mcp::TabRole;
-use tidewatch_core::meeseeks::Meeseeks;
 use tidewatch_core::paths::{TidewatchPaths, new_folder_tab_key};
 use tidewatch_core::prefs::{Prefs, ResumeAgents};
 use tidewatch_core::prepare::{
@@ -138,7 +136,6 @@ pub(crate) struct ReopenSpec {
     pub(crate) remote: bool,
     /// The owner picked the level in a tab change: YOLO keeps its flags outside a worktree too.
     pub(crate) yolo_anywhere: bool,
-    pub(crate) meeseeks: Option<Meeseeks>,
     /// Set when the resume command is typed and waits for Enter instead of running.
     pub(crate) typed: Option<Why>,
     pub(crate) path_var: OsString,
@@ -173,7 +170,6 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
         listener.register_tab(TabRegistration {
             tab_id: spec.tab,
             agent: spec.agent.id.clone(),
-            role: if spec.meeseeks.is_some() { TabRole::Meeseeks } else { TabRole::Agent },
             repo: spec.repo.clone(),
             tab: tab_key.clone(),
             generation: 0,
@@ -200,7 +196,6 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
         task: "",
         session_id: new_session.clone(),
         remote: spec.remote,
-        meeseeks: spec.meeseeks.as_ref().map(|found| found.task.as_str()),
         path_var: Some(&spec.path_var),
         listener: hooks,
         trust: spec.trust.as_ref(),
@@ -219,7 +214,6 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
                 awaiting_prompt: spec.fresh,
                 resumed: !spec.fresh,
                 prepared,
-                meeseeks: spec.meeseeks.clone(),
                 account: spec.profile.account.clone(),
             };
             (Some(Box::new(started)), None)

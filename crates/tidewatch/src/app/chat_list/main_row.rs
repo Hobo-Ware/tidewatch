@@ -52,7 +52,7 @@ pub(super) fn draw(
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let resp = ui.interact(rect, ui.id().with(("chat-main", index)), Sense::click());
     let painter = ui.painter().clone();
-    row_look(&painter, rect, selected, resp.hovered(), false);
+    row_look(&painter, rect, selected, resp.hovered());
     let face = face_rect(rect);
     let ink = if selected { brand::teal_text() } else { brand::soft() };
     paint_glyph(&painter, face, ink);

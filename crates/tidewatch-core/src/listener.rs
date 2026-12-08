@@ -36,7 +36,7 @@ use crate::context_refresh::{self, Why};
 use crate::events::{Repaint, RepoMessage, TabEvent, TabMessage};
 use crate::github_hooks::{self, Answer, GithubHooks, RepoHook};
 use crate::launch::HookListener;
-use crate::mcp::{AskWait, McpReply, TabRole, ToolCtx, handle_post};
+use crate::mcp::{AskWait, McpReply, ToolCtx, handle_post};
 use crate::paths::{
     TidewatchPaths, avatar_asked_file_beside, avatar_file_beside, progress_file_beside,
 };
@@ -69,8 +69,6 @@ pub struct TabRegistration {
     pub tab_id: u64,
     /// The agent id (`claude`, `gemini`, ...). Signs the agent's replies in the notes.
     pub agent: String,
-    /// Which Tidewatch tools the tab is offered.
-    pub role: TabRole,
     /// The repository the tab belongs to, and the tab's state name: together they pick `notes.json`.
     pub repo: PathBuf,
     pub tab: String,
@@ -88,9 +86,6 @@ pub struct Credential {
     pub token: String,
     pub generation: u64,
     pub agent: String,
-    /// Missing in a credential an older version saved: such a tab is offered the plain agent's tools.
-    #[serde(default)]
-    pub role: TabRole,
     pub notes_file: PathBuf,
     /// Missing in a credential an older version saved: `get_workflow` then reads the defaults.
     #[serde(default)]
@@ -101,7 +96,6 @@ struct Entry {
     tab_id: u64,
     generation: u64,
     agent: String,
-    role: TabRole,
     notes_file: PathBuf,
     repo: PathBuf,
 }
@@ -210,8 +204,7 @@ impl Listener {
         self.shared.away.load(Ordering::SeqCst)
     }
 
-    /// The tabs whose prompts never carry the avatar ask: a Meeseeks wears a fixed face, and a
-    /// host that writes nothing must not leave a marker. Replaces the earlier list.
+    /// The tabs whose prompts never carry the avatar ask: a host that writes nothing must not leave a marker. Replaces the earlier list.
     pub fn exempt_from_avatar_ask(&self, tabs: &[u64]) {
         let mut exempt =
             self.shared.avatar_ask_exempt.lock().unwrap_or_else(PoisonError::into_inner);
@@ -297,7 +290,6 @@ impl Listener {
             tab_id: registration.tab_id,
             generation: registration.generation,
             agent: registration.agent,
-            role: registration.role,
             notes_file: self.paths.notes_file(&registration.repo, &registration.tab),
             repo: registration.repo,
         });
@@ -315,7 +307,6 @@ impl Listener {
             token: token.clone(),
             generation: entry.generation,
             agent: entry.agent.clone(),
-            role: entry.role,
             notes_file: entry.notes_file.clone(),
             repo: entry.repo.clone(),
         })
@@ -328,7 +319,6 @@ impl Listener {
             tab_id,
             generation: credential.generation,
             agent: credential.agent.clone(),
-            role: credential.role,
             notes_file: credential.notes_file.clone(),
             repo: credential.repo.clone(),
         });
@@ -734,7 +724,6 @@ fn mcp_route(shared: &Shared, entry: &Entry, request: &Request, stream: &TcpStre
     let workflow = || workflow_detect::profile_for(&shared.paths, &entry.repo);
     let ctx = ToolCtx {
         agent: &entry.agent,
-        role: entry.role,
         notes_file: &entry.notes_file,
         notes_lock: &shared.notes_lock,
         progress_file: &progress_file,
@@ -1041,7 +1030,6 @@ mod tests {
                 tab_id,
                 generation: 0,
                 agent: "claude".into(),
-                role: TabRole::default(),
                 notes_file: self.paths.notes_file(Path::new("/work/web"), tab),
                 repo: PathBuf::from("/work/web"),
             });
@@ -1085,22 +1073,14 @@ mod tests {
     const CALM: &str = "# Goal\nShip\n\n## Status\nstate: working\n";
 
     #[test]
-    fn a_credential_saved_before_roles_existed_reads_as_a_plain_agent() {
-        let old = r#"{"token":"t","generation":1,"agent":"claude","notes_file":"/n.json"}"#;
-        let credential: Credential = serde_json::from_str(old).unwrap();
-        assert_eq!(credential.role, TabRole::Agent);
-        let kept: Credential = serde_json::from_str(
-            &serde_json::to_string(&Credential { role: TabRole::Meeseeks, ..credential }).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(kept.role, TabRole::Meeseeks);
-    }
-
-    #[test]
-    fn a_credential_saved_for_a_workflow_stage_reads_as_a_plain_agent() {
-        let old = r#"{"token":"t","generation":1,"agent":"claude","role":"Workflow","notes_file":"/n.json"}"#;
-        let credential: Credential = serde_json::from_str(old).unwrap();
-        assert_eq!(credential.role, TabRole::Agent);
+    fn a_credential_saved_with_a_role_still_loads() {
+        for role in ["Agent", "Workflow", "Meeseeks"] {
+            let old = format!(
+                r#"{{"token":"t","generation":1,"agent":"claude","role":"{role}","notes_file":"/n.json"}}"#
+            );
+            let credential: Credential = serde_json::from_str(&old).unwrap();
+            assert_eq!((credential.token.as_str(), credential.generation), ("t", 1), "{role}");
+        }
     }
 
     fn context_of(response: &Response) -> String {

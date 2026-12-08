@@ -248,7 +248,7 @@ impl Tidewatch {
                     }
                 }
             }
-            Body::Draft(_) | Body::Poofed(_) => {}
+            Body::Draft(_) => {}
             Body::Creating => {
                 status_message(ui, area, "Creating worktree...", brand::muted());
             }

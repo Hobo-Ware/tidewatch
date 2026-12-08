@@ -46,7 +46,7 @@ mod tests {
     #[test]
     fn any_one_fact_against_it_means_no_ask() {
         let cases = [
-            ("a Meeseeks", Facts { face: Face::Fixed, ..READY }),
+            ("a host that writes nothing", Facts { face: Face::Fixed, ..READY }),
             ("a tab with a picture", Facts { face: Face::Picture, ..READY }),
             ("a tab asked before", Facts { asked: true, ..READY }),
         ];

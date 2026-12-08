@@ -50,7 +50,6 @@ pub(crate) fn saved_window(
         stages: None,
         crashed: false,
         remote: false,
-        meeseeks: None,
         folder_repo: None,
         chosen_name: None,
         state_key: None,

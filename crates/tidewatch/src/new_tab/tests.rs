@@ -7,7 +7,6 @@ use tidewatch_core::profiles::Profiles;
 use tidewatch_core::prefs::{NewTabPrefs, StartFrom};
 
 use super::*;
-use crate::new_tab_meeseeks::Tick;
 
 fn catalog_with(profiles: Profiles) -> Catalog {
     let mut catalog = Catalog::new(OsString::from("/usr/bin"));
@@ -54,19 +53,8 @@ fn the_form_opens_on_an_agent_and_a_shell_is_a_request_at_once() {
 
 #[test]
 fn each_kind_labels_its_tab() {
-    let titles = [Kind::Agent, Kind::Meeseeks, Kind::Shell].map(Kind::title);
-    assert_eq!(titles, ["New agent", "New Meeseeks", "New shell"]);
-}
-
-#[test]
-fn a_meeseeks_is_offered_in_a_repo_only() {
-    assert!(open(Group::Repo, None).offers(Kind::Meeseeks));
-    let mut other = open(Group::Other, None);
-    assert!(!other.offers(Kind::Meeseeks));
-    assert!(other.offers(Kind::Agent) && other.offers(Kind::Shell));
-    assert_eq!(other.choose(Kind::Meeseeks), None);
-    assert_eq!(other.kind(), Kind::Agent);
-    assert!(!other.makes_a_worktree());
+    let titles = [Kind::Agent, Kind::Shell].map(Kind::title);
+    assert_eq!(titles, ["New agent", "New shell"]);
 }
 
 #[test]
@@ -273,19 +261,6 @@ fn every_level_has_a_hint() {
     for level in Level::ALL {
         assert!(level_hint(level).ends_with('.'), "{level:?}");
     }
-}
-
-#[test]
-fn each_kind_keeps_its_own_pick() {
-    let catalog = catalog();
-    let mut state = in_agent_form(Group::Repo, &catalog, None);
-    state.select(1, &catalog);
-    state.choose(Kind::Meeseeks);
-    state.select(2, &catalog);
-    state.choose(Kind::Agent);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("reviewer"));
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.selected(), 2);
 }
 
 #[test]
@@ -697,230 +672,6 @@ fn start_from_follows_the_default_until_a_branch_is_picked() {
     assert_eq!(state.base(None), None);
 }
 
-fn in_meeseeks_form(catalog: &Catalog) -> NewTab {
-    let mut state = in_agent_form(Group::Repo, catalog, None);
-    assert_eq!(state.choose(Kind::Meeseeks), None);
-    state
-}
-
-fn with_tests(command: Option<&str>) -> RepoFacts {
-    RepoFacts { test_command: command.map(str::to_owned), ..facts(Some("main"), &["main"], &[]) }
-}
-
-fn summoned(state: &NewTab, catalog: &Catalog, facts: &RepoFacts) -> MeeseeksRequest {
-    match state.start_request(catalog, Some(facts)) {
-        Ok(Request::Meeseeks(request)) => *request,
-        other => panic!("a Meeseeks request, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_meeseeks_form_is_offered_in_a_repo_only_and_titles_its_tab() {
-    let catalog = catalog();
-    assert_eq!(in_meeseeks_form(&catalog).title(), "New Meeseeks");
-    let mut other = open(Group::Other, None);
-    assert!(!other.offers(Kind::Meeseeks));
-    assert_eq!(other.choose(Kind::Meeseeks), None);
-    assert_eq!(other.kind(), Kind::Agent);
-    other.jump("meeseeks", &catalog);
-    assert_eq!(other.kind(), Kind::Agent);
-    let mut repo = in_agent_form(Group::Repo, &catalog, None);
-    repo.jump("meeseeks", &catalog);
-    assert_eq!(repo.kind(), Kind::Meeseeks);
-}
-
-#[test]
-fn the_meeseeks_lane_lists_the_clis_and_keeps_the_agent_pick_apart() {
-    let catalog = catalog();
-    let mut state = in_agent_form(Group::Repo, &catalog, Some("reviewer"));
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.visible(&catalog), ["claude", "codex", "gemini", "copilot"]);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("claude"));
-    assert!(!state.focus_message);
-    assert!(!state.shows_name_fields());
-    assert_eq!(state.name_check(None), NameCheck::Fine);
-    state.select(2, &catalog);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("gemini"));
-    state.set_text("one\ntwo");
-    state.choose(Kind::Agent);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("reviewer"), "the agent pick stays");
-    assert_eq!(state.text(), "one\ntwo", "the box is shared with the agent form");
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("gemini"), "so does the CLI pick");
-}
-
-#[test]
-fn the_number_keys_reach_four_clis_and_no_further() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    for (index, want) in ["claude", "codex", "gemini", "copilot"].into_iter().enumerate() {
-        state.select(index, &catalog);
-        assert_eq!(state.selected_id(&catalog).as_deref(), Some(want));
-    }
-    state.select(4, &catalog);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("copilot"));
-}
-
-#[test]
-fn the_last_meeseeks_cli_opens_the_form_on_it_without_touching_the_agent_default() {
-    let catalog = catalog();
-    let prefs = defaults(|p| {
-        p.meeseeks_agent = Some("gemini".into());
-        p.agent = Some("reviewer".into());
-    });
-    let mut state = opened_with(prefs, None, &catalog);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("reviewer"));
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("gemini"));
-    let unknown = defaults(|p| p.meeseeks_agent = Some("vanished".into()));
-    let mut state = opened_with(unknown, None, &catalog);
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("claude"));
-}
-
-#[test]
-fn each_line_of_the_box_becomes_one_request_with_its_own_name_and_the_same_profile_and_level() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    state.set_text("  Bump vite to 6.3 and fix the build \n\nAdd a test for expired promo codes\nBump vite to 6.3 and fix the build\n");
-    let request = summoned(&state, &catalog, &with_tests(Some("npm test")));
-    let tasks: Vec<&str> = request.tabs.iter().map(|tab| tab.task.as_str()).collect();
-    assert_eq!(
-        tasks,
-        [
-            "Bump vite to 6.3 and fix the build",
-            "Add a test for expired promo codes",
-            "Bump vite to 6.3 and fix the build",
-        ]
-    );
-    let names: Vec<_> =
-        request.tabs.iter().map(|tab| tab.placement.name.clone().unwrap()).collect();
-    assert_eq!(names, ["bump-vite-fix-build", "add-test-expired-promo", "bump-vite-fix-build-2"]);
-    for tab in &request.tabs {
-        assert_eq!(tab.profile_id, "builder");
-        assert_eq!(tab.profile.level, Level::Yolo);
-        assert_eq!(tab.agent.id, "claude");
-        assert!(!tab.remote);
-        assert_eq!(tab.placement.base.as_deref(), Some("main"));
-        assert_eq!(tab.meeseeks, Some(Criteria::default()));
-    }
-}
-
-#[test]
-fn a_name_the_repo_has_taken_moves_a_line_to_the_next_free_one() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    state.set_text("Rename getUserData to loadProfile");
-    let taken = RepoFacts {
-        taken: ["rename-getuserdata-loadprofile".to_owned()].into(),
-        ..with_tests(None)
-    };
-    let request = summoned(&state, &catalog, &taken);
-    assert_eq!(request.tabs[0].placement.name.as_deref(), Some("rename-getuserdata-loadprofile-2"));
-}
-
-#[test]
-fn an_empty_box_cannot_summon_and_says_what_to_write() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    assert_eq!(
-        state.start_request(&catalog, Some(&with_tests(None))),
-        Err("Write one task per line.".to_owned())
-    );
-    state.set_text(" \n  \n");
-    assert_eq!(state.tasks().len(), 0);
-    assert_eq!(state.start_request(&catalog, None), Err("Write one task per line.".to_owned()));
-}
-
-#[test]
-fn the_ticks_start_from_settings_flip_on_a_click_and_ride_along_in_the_request() {
-    let catalog = catalog();
-    let remembered = Criteria { tests: true, committed: false, pr: true };
-    let mut state = in_agent_form(Group::Repo, &catalog, None)
-        .with_defaults(defaults(|prefs| prefs.meeseeks = remembered));
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.ticks(), remembered);
-    let facts = with_tests(Some("npm test"));
-    state.toggle_tick(Tick::Pr, Some(&facts));
-    state.toggle_tick(Tick::Committed, Some(&facts));
-    state.set_text("one task");
-    let request = summoned(&state, &catalog, &facts);
-    let want = Criteria { tests: true, committed: true, pr: false };
-    assert_eq!(request.ticks, want);
-    assert_eq!(request.tabs[0].meeseeks, Some(want));
-}
-
-#[test]
-fn without_a_test_command_the_tests_tick_is_off_for_the_tabs_but_stays_as_the_user_left_it() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    state.set_text("one task");
-    let none = with_tests(None);
-    state.toggle_tick(Tick::Tests, Some(&none));
-    assert!(state.ticks().tests, "a disabled row cannot be toggled");
-    let request = summoned(&state, &catalog, &none);
-    assert!(request.ticks.tests, "what the form remembers");
-    assert_eq!(request.tabs[0].meeseeks, Some(Criteria { tests: false, ..Criteria::default() }));
-    let found = summoned(&state, &catalog, &with_tests(Some("make test")));
-    assert_eq!(found.tabs[0].meeseeks, Some(Criteria::default()));
-    let unknown = state.start_request(&catalog, None);
-    let Ok(Request::Meeseeks(unknown)) = unknown else { panic!("{unknown:?}") };
-    assert_eq!(unknown.tabs[0].meeseeks, Some(Criteria::default()), "not looked at yet");
-}
-
-#[test]
-fn a_meeseeks_is_always_yolo_whatever_the_agent_form_was_set_to() {
-    let catalog = catalog();
-    let mut state = in_agent_form(Group::Repo, &catalog, Some("reviewer"));
-    assert_eq!(state.level(), Level::Plan);
-    state.choose(Kind::Meeseeks);
-    assert_eq!(state.level(), Level::Yolo);
-    assert!(!state.set_level(Level::Auto, &catalog), "there is no level to pick");
-    assert!(!state.step_level(false, &catalog));
-    assert_eq!(state.level(), Level::Yolo);
-    state.set_text("one task");
-    let request = summoned(&state, &catalog, &with_tests(None));
-    assert_eq!(request.tabs[0].profile.level, Level::Yolo);
-    state.choose(Kind::Agent);
-    assert_eq!(state.level(), Level::Plan, "the agent form keeps its own level");
-}
-
-#[test]
-fn a_meeseeks_never_reaches_the_other_group_where_yolo_is_refused() {
-    let catalog = catalog();
-    let other = open(Group::Other, None);
-    assert!(!other.offers(Kind::Meeseeks));
-    assert!(
-        level_refusal(Group::Other, &catalog.agent("claude").unwrap().clone(), Level::Yolo)
-            .is_some()
-    );
-}
-
-#[test]
-fn a_meeseeks_takes_the_builder_of_the_picked_cli_and_the_cli_defaults_when_it_has_no_profile() {
-    let catalog = catalog_with(Profiles::seeded(&["claude".to_owned()]));
-    let mut state = in_meeseeks_form(&catalog);
-    state.set_text("one task");
-    let facts = with_tests(None);
-    let claude = summoned(&state, &catalog, &facts);
-    assert_eq!(claude.tabs[0].profile_id, "builder");
-    assert_eq!(claude.tabs[0].profile.model.as_deref(), Some("opus"));
-    state.select(1, &catalog);
-    let codex = summoned(&state, &catalog, &facts);
-    let tab = &codex.tabs[0];
-    assert_eq!((tab.profile_id.as_str(), tab.agent.id.as_str()), (Profile::DEFAULTS_ID, "codex"));
-    assert_eq!((tab.profile.model.clone(), tab.profile.level), (None, Level::Yolo));
-}
-
-#[test]
-fn a_meeseeks_on_a_cli_that_is_not_installed_still_warns_like_an_agent() {
-    let mut catalog = catalog();
-    catalog.set_availability("codex", Availability::Missing);
-    let mut state = in_meeseeks_form(&catalog);
-    state.select(1, &catalog);
-    assert!(state.warnings(&catalog).iter().any(|w| w.contains("not found on PATH")));
-}
-
 #[test]
 fn level_refusal_table() {
     let catalog = custom_catalog();
@@ -1050,20 +801,6 @@ fn files_alone_start_the_agent_with_them_and_none_changes_nothing() {
         panic!("agent request")
     };
     assert_eq!(request.task, "");
-}
-
-#[test]
-fn a_meeseeks_task_gets_the_file_put_in_its_line_and_the_names_still_follow_the_words() {
-    let catalog = catalog();
-    let mut state = in_meeseeks_form(&catalog);
-    state.set_text("Bump vite\nAdd a test");
-    state.insert_files(&egui::Context::default(), vec![PathBuf::from("/tmp/shot.png")]);
-    let request = summoned(&state, &catalog, &with_tests(None));
-    let tasks: Vec<&str> = request.tabs.iter().map(|tab| tab.task.as_str()).collect();
-    assert_eq!(tasks, ["Bump vite", "Add a test /tmp/shot.png"]);
-    let names: Vec<_> = request.tabs.iter().map(|tab| tab.placement.name.clone()).collect();
-    assert_eq!(names, [Some("bump-vite".to_owned()), Some("add-test".to_owned())]);
-    assert_eq!(state.tasks().len(), 2, "the count counts lines, not files");
 }
 
 #[test]
