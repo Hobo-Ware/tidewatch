@@ -4,11 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use tidewatch_core::checklist;
+use tidewatch_core::checklist::{self, checklist_path};
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::progress::checklist_phases;
 use tidewatch_core::stages::Stage;
-use tidewatch_core::test_command::checklist_path;
 
 use crate::jobs::Jobs;
 

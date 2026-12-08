@@ -137,10 +137,6 @@
       <h3>Progress in the agent's own stages</h3><p>Every agent keeps a progress report in two to five stages it names for the task, with its own steps under each. The Progress panel draws it calmly: one status line, one amber box for what only you can do, a Now card with every running job once, and the Plan, Done, Decisions and Links behind tabs.</p>
     </div>
     <div class="card">
-      <svg viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/><circle cx="12" cy="12" r="9"/></svg>
-      <h3>A done check</h3><p>When an agent says it is done, Tidewatch looks at what is there: committed, pushed, pull request open, nothing left unverified, and the repo's tests, which it runs itself in the worktree. A failed check says so, and Ask agent to fix sends it back with the end of the output.</p>
-    </div>
-    <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#fda4af" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9 10l6 4M15 10l-6 4"/></svg>
       <h3>Closing a tab your way</h3><p>Settings, General, Tabs sets which button Enter presses when you close a tab: delete the branch or keep it. A worktree with uncommitted changes always waits for a click. A second repository an agent needs gets its worktree inside the tab's own folder, never next to your checkouts, and goes with the tab unless it holds unpushed work. Dev servers the agent left running stop with the tab.</p>
     </div>
@@ -207,7 +203,7 @@
     <div class="text">
       <h3>Every agent, one list.</h3>
       <p>Today opens on Needs you now: only what stops an agent now, one row per ask. Under it, Moving: each working or waiting agent is a full-width row with its percent and time left, or its next check, over its steps. Then Coming up, and folded under it the To-dos an agent left for you (Done, Not mine or Snooze), idle agents and Finished today. A badge on the button counts the tabs that need you, so you can look away until one does.</p>
-      <ul><li>Working, needs you, done or failed</li><li>The agent's own note, and a Check blocked tag when the done check fails</li><li>What is left on each row: the next steps with their days, so you never ask for a status</li><li>The same ask from several agents is one inbox row, and a lone question answers right there</li><li>Desktop notifications when an agent needs you</li></ul>
+      <ul><li>Working, needs you, done or failed</li><li>The agent's own note</li><li>What is left on each row: the next steps with their days, so you never ask for a status</li><li>The same ask from several agents is one inbox row, and a lone question answers right there</li><li>Desktop notifications when an agent needs you</li></ul>
     </div>
     <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview as cards, each titled by its work: a Needs you group with one agent that waits for permission, then the repo's agents (two working, two done and one done with a Check blocked tag), with the avatar tabs, the Parked pill and the status bar around it"></div>
   </div>

@@ -312,9 +312,6 @@ mod tests {
         let line = started.prepared.launch.shell_line();
         assert!(line.starts_with("claude --permission-mode acceptEdits"), "{line}");
         assert!(line.ends_with("-- 'write a haiku'"), "{line}");
-        let env = &started.prepared.env;
-        let path = &env.iter().find(|(k, _)| k == "PATH").unwrap().1;
-        assert!(path.starts_with(&paths.guard_bin_dir().display().to_string()), "{path}");
         assert!(paths.house_style_file().is_file());
     }
 

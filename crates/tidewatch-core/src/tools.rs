@@ -62,8 +62,7 @@ impl Tools {
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .env("NO_COLOR", "1")
-            .env_remove(crate::guard_run::CONFIG_ENV);
+            .env("NO_COLOR", "1");
         if let Some(path) = &self.path {
             command.env("PATH", path);
         }
@@ -186,17 +185,6 @@ mod tests {
         let failure = tools.git_stdout(dir.path(), &["no-such-subcommand"]).unwrap_err();
         assert_eq!(failure, failure.trim());
         assert_ne!(failure, "");
-    }
-
-    #[test]
-    fn tidewatch_own_commands_never_carry_the_agent_guard_setting() {
-        let tools = Tools::with_path("/usr/bin");
-        for command in [tools.git(Path::new("/w")), tools.gh(Path::new("/w"))] {
-            let removed = command
-                .get_envs()
-                .find(|(key, _)| *key == std::ffi::OsStr::new(crate::guard_run::CONFIG_ENV));
-            assert_eq!(removed, Some((std::ffi::OsStr::new(crate::guard_run::CONFIG_ENV), None)));
-        }
     }
 
     #[test]

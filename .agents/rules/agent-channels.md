@@ -58,8 +58,6 @@ Kept current by the test in `tidewatch-core/src/sent.rs`.
 - `pull request`: the owner asked for a push or a PR from a card, or the PR was merged or closed.
 - `due today`: a report item is due today (the owner clicked Ask, or the tab runs on its own).
 - `report check`: the turn ended with the progress report not saved.
-- `comment guard`: new code comments on the branch broke the repo's comment rule.
-- `done check`: what the done check found (commits not pushed, checks failing).
 - `avatar`: the tab has a goal and no icon yet, or the owner asked for a new avatar.
 - `workflow`: the owner ran Build workflow from the session.
 - `resume`: the tab's agent was resumed after a restart or crash.

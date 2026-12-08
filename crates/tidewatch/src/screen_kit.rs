@@ -225,21 +225,6 @@ pub(crate) fn tag_width(painter: &Painter, text: &str) -> f32 {
         + 2.0 * Size::Tag.pad()
 }
 
-/// The frame of a popover that lists things: the card fill and line, 12 px corners, a soft shadow.
-pub(crate) fn popover_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(brand::card())
-        .stroke(Stroke::new(1.0, brand::card_line()))
-        .corner_radius(12)
-        .shadow(Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        })
-        .inner_margin(Margin::same(6))
-}
-
 const CHIP_PAD_LEFT: f32 = 10.0;
 const CHIP_PAD_RIGHT: f32 = 12.0;
 const CHIP_DOT: f32 = 7.0;

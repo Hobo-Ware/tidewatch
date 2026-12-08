@@ -7,13 +7,11 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
-use tidewatch_core::guard_shim::GuardCtx;
+use tidewatch_core::guard_ledger::LedgerCtx;
 use tidewatch_core::launch::claude_settings;
-use tidewatch_core::paths::TidewatchPaths;
 
 struct Lab {
     root: tempfile::TempDir,
-    paths: TidewatchPaths,
     repo: PathBuf,
 }
 
@@ -29,12 +27,10 @@ fn text(bytes: &[u8]) -> String {
 impl Lab {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let paths = TidewatchPaths::new(&root.path().join("home"));
         let repo = root.path().join("web");
         std::fs::create_dir_all(&repo).unwrap();
-        std::fs::create_dir_all(paths.config_dir()).unwrap();
         std::fs::create_dir_all(root.path().join("tab")).unwrap();
-        Self { root, paths, repo }
+        Self { root, repo }
     }
 
     fn tab_dir(&self) -> PathBuf {
@@ -45,14 +41,8 @@ impl Lab {
         self.tab_dir().join("progress.json")
     }
 
-    fn ctx(&self) -> GuardCtx {
-        GuardCtx {
-            bin: PathBuf::from(env!("CARGO_BIN_EXE_tidewatch")),
-            config: self.paths.prefs_file(),
-            repo: self.repo.clone(),
-            cache_dir: self.root.path().join("cache"),
-            tab_dir: self.tab_dir(),
-        }
+    fn ctx(&self) -> LedgerCtx {
+        LedgerCtx { bin: PathBuf::from(env!("CARGO_BIN_EXE_tidewatch")), tab_dir: self.tab_dir() }
     }
 
     fn command(&self, which: &str, tail: &str) -> String {
@@ -75,7 +65,7 @@ impl Lab {
             .current_dir(&self.repo)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
-            .envs(self.ctx().env(Path::new("/guard-bin")))
+            .envs([self.ctx().env()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

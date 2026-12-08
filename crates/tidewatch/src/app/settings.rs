@@ -1,9 +1,7 @@
 //! Settings: the page, saving profiles, window preferences and shell events.
 
 use tidewatch_core::house_style;
-use tidewatch_core::prefs::{
-    DoneCheckPrefs, KeepAwakePrefs, NewTabPrefs, Prefs, TabsPrefs, WindowPrefs,
-};
+use tidewatch_core::prefs::{KeepAwakePrefs, NewTabPrefs, Prefs, TabsPrefs, WindowPrefs};
 use tidewatch_core::setup_recipe::{Recipe, Store};
 use tidewatch_core::ui_zoom::{self, Direction};
 
@@ -11,7 +9,6 @@ use super::{Tidewatch, wall_ms};
 use crate::agent_jobs;
 use crate::font_view;
 use crate::general_view::{BudgetState, General};
-use crate::guards_view;
 use crate::login_item;
 use crate::macos;
 use crate::new_tab_prefs_view::ProfileOption;
@@ -132,11 +129,9 @@ impl Tidewatch {
         self.new_tab_prefs = prefs.new_tab;
         self.parking.set_after(prefs.tabs.park_after);
         self.close_enter = prefs.tabs.close_enter;
-        self.done_check.set_enabled(prefs.done_check.enabled);
         self.chat_prefs = prefs.chat;
         self.keep_awake.set_enabled(prefs.keep_awake.enabled);
         self.budget.set_enabled(prefs.budget.save_mode);
-        self.guards = prefs.guards;
         self.pr.set_default(prefs.github);
         self.terminal_prefs = prefs.terminal.clone();
         self.terminal_font.choose(ctx, None, prefs.terminal.font);
@@ -180,13 +175,6 @@ impl Tidewatch {
         }
     }
 
-    pub(super) fn set_done_check(&mut self, enabled: bool) {
-        self.done_check.set_enabled(enabled);
-        if let Some(paths) = self.paths.clone() {
-            update_in_background(paths, move |p| p.done_check.enabled = enabled);
-        }
-    }
-
     fn set_animate_emoji(&mut self, enabled: bool) {
         self.chat_prefs.animate_emoji = enabled;
         if let Some(paths) = self.paths.clone() {
@@ -216,14 +204,6 @@ impl Tidewatch {
         }
     }
 
-    fn set_guards(&mut self, change: &guards_view::Change) {
-        change.apply(&mut self.guards);
-        if let Some(paths) = self.paths.clone() {
-            let change = change.clone();
-            update_in_background(paths, move |p| change.apply(&mut p.guards));
-        }
-    }
-
     fn set_new_tab_prefs(&mut self, prefs: NewTabPrefs) {
         self.new_tab_prefs = prefs.clone();
         if let Some(paths) = self.paths.clone() {
@@ -239,12 +219,6 @@ impl Tidewatch {
         let esc_closes = self.settings_owns_escape();
         let default_branch =
             self.bases.facts(self.workspace().dir()).and_then(|facts| facts.remote_default.clone());
-        let guards_repo = match self.workspace() {
-            Workspace::Repo(repo) => {
-                Some(guards_view::Repo { path: repo.root.clone(), label: repo.label.clone() })
-            }
-            Workspace::Other { .. } => None,
-        };
         let checklist = self.checklist.of(self.workspace().dir()).cloned();
         let workflow = self.workflow_view();
         let account_facts = self.account_facts(ui.ctx());
@@ -269,9 +243,6 @@ impl Tidewatch {
             new_tab: self.new_tab_prefs.clone(),
             tabs: TabsPrefs { park_after: self.parking.after(), close_enter: self.close_enter },
             git: self.autofetch.prefs(),
-            guards: self.guards.clone(),
-            guards_repo,
-            done_check: DoneCheckPrefs { enabled: self.done_check.enabled() },
             chat: self.chat_prefs,
             keep_awake: KeepAwakePrefs {
                 enabled: self.keep_awake.enabled(),
@@ -408,7 +379,6 @@ impl Tidewatch {
             Some(settings_view::Action::NewTab(prefs)) => self.set_new_tab_prefs(prefs),
             Some(settings_view::Action::Tabs(prefs)) => self.set_tabs_prefs(prefs),
             Some(settings_view::Action::Git(prefs)) => self.set_git_prefs(prefs),
-            Some(settings_view::Action::DoneCheck(on)) => self.set_done_check(on),
             Some(settings_view::Action::AnimateEmoji(on)) => self.set_animate_emoji(on),
             Some(settings_view::Action::KeepAwake(on)) => self.set_keep_awake(on),
             Some(settings_view::Action::SaveMode(on)) => self.set_save_mode(on),
@@ -416,7 +386,6 @@ impl Tidewatch {
                 self.amphetamine.change_touch_id(click, ctx);
             }
             Some(settings_view::Action::Github(prefs)) => self.set_github_default(prefs),
-            Some(settings_view::Action::Guards(change)) => self.set_guards(&change),
             Some(settings_view::Action::TerminalFont(choice)) => {
                 self.terminal_font.choose(ctx, self.paths.as_ref(), choice);
             }

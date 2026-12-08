@@ -383,7 +383,7 @@ mod tests {
     const TAB: u64 = 4;
 
     fn sweep() -> Send {
-        Send::auto("note", Reason::CommentGuard, "the branch has new comments")
+        Send::auto("note", Reason::LedgerGuard, "the report was not saved")
     }
 
     fn offer(outbox: &mut Outbox, send: &Send, status: &AgentStatus, now: f64) -> Offer {
@@ -509,8 +509,6 @@ mod tests {
             Reason::PullRequest,
             Reason::DueToday,
             Reason::LedgerGuard,
-            Reason::CommentGuard,
-            Reason::DoneCheck,
             Reason::BackgroundJob,
             Reason::KeepGoing,
         ];
@@ -567,7 +565,7 @@ mod tests {
     #[test]
     fn hand_sends_and_untold_sends_spend_nothing() {
         let mut outbox = Outbox::default();
-        let by_hand = Send::by_hand("x", Reason::DoneCheck, "you asked");
+        let by_hand = Send::by_hand("x", Reason::PullRequest, "you asked");
         let untold = Send::untold("x", Origin::Auto);
         let reply = Send::reply("x");
         for turn in 0..2 * SUPERVISED_BUDGET {
@@ -763,8 +761,6 @@ mod tests {
             Reason::AutoFix,
             Reason::DueToday,
             Reason::LedgerGuard,
-            Reason::CommentGuard,
-            Reason::DoneCheck,
             Reason::StuckJob,
             Reason::BackgroundJob,
             Reason::Avatar,
@@ -778,7 +774,7 @@ mod tests {
             );
         }
         let goes = [
-            ("a hand send", Send::by_hand("x", Reason::DoneCheck, "you asked")),
+            ("a hand send", Send::by_hand("x", Reason::PullRequest, "you asked")),
             ("an untold review", Send::untold("x", Origin::Auto)),
         ];
         for (what, send) in goes {
@@ -793,7 +789,8 @@ mod tests {
     fn save_mode_empties_the_line_of_automatic_sends_but_keeps_the_owners() {
         let mut outbox = Outbox::default();
         assert_eq!(
-            outbox.enqueue(TAB, Send::auto("auto", Reason::CommentGuard, "new comments")),
+            outbox
+                .enqueue(TAB, Send::auto("auto", Reason::LedgerGuard, "the report was not saved")),
             Ok(())
         );
         assert_eq!(outbox.enqueue(TAB, Send::untold("review", Origin::Auto)), Ok(()));

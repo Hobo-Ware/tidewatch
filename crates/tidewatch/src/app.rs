@@ -13,9 +13,7 @@ mod broadcast;
 mod budget;
 mod central;
 pub(crate) mod chat_list;
-mod comments;
 mod dev;
-mod done_check;
 mod draft;
 mod flow;
 mod frame;
@@ -32,6 +30,7 @@ mod pr;
 mod preview;
 mod progress;
 mod reopen;
+mod report_reminder;
 mod repos;
 mod restart;
 mod review;
@@ -56,7 +55,6 @@ use stdusk_core::config::TerminalConfig;
 use stdusk_core::terminal::PtyTerm;
 use stdusk_egui::colors;
 use stdusk_egui::ui::BellFlash;
-use tidewatch_core::guards::GuardPrefs;
 use tidewatch_core::notes::NotesWriter;
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::prefs::{ChatPrefs, CloseEnter, NewTabPrefs, Prefs, TerminalPrefs};
@@ -79,7 +77,6 @@ use crate::brand;
 use crate::budget_glue;
 use crate::catalog::Catalog;
 use crate::close_dialog::Closing;
-use crate::comment_glue;
 use crate::dev_agent::{DevAgent, DevDraft};
 use crate::dev_flow::DevFlow;
 use crate::dev_link::DevLink;
@@ -89,7 +86,6 @@ use crate::dev_screenshot::DevScreenshot;
 use crate::dev_session::DevSession;
 use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView, Popover};
 use crate::dev_worktree::DevWorktree;
-use crate::done_check_glue;
 use crate::due;
 use crate::emoji_motion;
 use crate::flow::Flow;
@@ -189,14 +185,13 @@ pub(crate) struct Tidewatch {
     dev_broadcast: Option<String>,
     last_profile: Option<String>,
     new_tab_prefs: NewTabPrefs,
-    guards: GuardPrefs,
     welcome: Option<Vec<Recent>>,
     bases: Bases,
     hooks: Hooks,
     flow: Flow,
     pr: pr_glue::Host,
     github_events: tidewatch_core::github_events::Host,
-    comments: comment_glue::Host,
+    report_reminder: crate::report_reminder::Host,
     progress: progress_glue::Host,
     job_live: job_glue::Host,
     panel: panel_host::Host,
@@ -209,7 +204,6 @@ pub(crate) struct Tidewatch {
     me: me_glue::Host,
     avatar_live: avatar_glue::Host,
     avatar_redraws: crate::avatar_redraw::Waiting,
-    done_check: done_check_glue::Host,
     keep_awake: keep_awake_glue::Host<RealHold>,
     budget: budget_glue::Host,
     accounts: crate::accounts_glue::Host,
@@ -334,7 +328,6 @@ impl Tidewatch {
         let loaded = paths.as_ref().map_or_default(Prefs::load);
         let (new_tab_prefs, park_after, close_enter) =
             (loaded.new_tab, loaded.tabs.park_after, loaded.tabs.close_enter);
-        let guards = loaded.guards;
         let dev_flow = DevFlow::from_env();
         let flow = Flow::new(Tools::with_path(dev_flow.tool_path(agent_path.clone())));
         let pr = pr_glue::Host::new(
@@ -364,7 +357,6 @@ impl Tidewatch {
             flow.tools(),
             screenshot.is_some() || shell.env.background,
         );
-        let done_check = done_check_glue::Host::from_env(loaded.done_check.enabled);
         let keep_awake = keep_awake_glue::Host::new(
             RealHold::default(),
             loaded.keep_awake.enabled,
@@ -465,13 +457,12 @@ impl Tidewatch {
             dev_broadcast: std::env::var("TIDEWATCH_DEV_BROADCAST").ok(),
             last_profile: None,
             new_tab_prefs: new_tab_prefs.clone(),
-            guards,
             welcome: recent,
             bases: Bases::new(),
             hooks,
             flow,
             pr,
-            comments: comment_glue::Host::new(),
+            report_reminder: crate::report_reminder::Host::new(),
             progress,
             job_live,
             panel,
@@ -488,7 +479,6 @@ impl Tidewatch {
             me,
             avatar_live,
             avatar_redraws: crate::avatar_redraw::Waiting::default(),
-            done_check,
             keep_awake,
             budget,
             accounts: crate::accounts_glue::Host::new(),

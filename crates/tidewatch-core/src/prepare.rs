@@ -2,7 +2,7 @@
 //! the environment, and the one shell line that runs setup and then the agent.
 //!
 //! Blocks on disk and one `git` call, so run it off the UI thread. Missing extras (house style, the
-//! guard helper, Gemini settings) never stop a launch; each one adds a note the UI can show. Only
+//! Gemini settings) never stop a launch; each one adds a note the UI can show. Only
 //! what `launch_command` refuses stops it.
 
 use std::ffi::{OsStr, OsString};
@@ -13,12 +13,10 @@ use std::process::Command;
 use crate::agents::{Agent, Wiring};
 use crate::checklist;
 use crate::claude_memory::memory_dir;
-use crate::comment_flags::TabFiles;
 use crate::extra_worktree;
 use crate::fsutil::{write_atomic, write_private_atomic};
 use crate::github_feed::EVENTS_ENV;
-use crate::guard_shim::{GuardCtx, ensure_shims};
-use crate::guards::Rule;
+use crate::guard_ledger::LedgerCtx;
 use crate::house_style::{self, Presence};
 use crate::launch::{
     GEMINI_SYSTEM_DEFAULTS_ENV, GEMINI_SYSTEM_SETTINGS_ENV, GeminiSettingsFiles, HookListener,
@@ -26,9 +24,8 @@ use crate::launch::{
     gemini_system_settings, hook_header_line, launch_command, mcp_config_json,
 };
 use crate::limited;
-use crate::own_hooks::{own_comment_guard, own_status_line};
+use crate::own_hooks::own_status_line;
 use crate::paths::TidewatchPaths;
-use crate::prefs::Prefs;
 use crate::profiles::Profile;
 use crate::progress_prompt::TurnEnd;
 use crate::restore::{ResumeError, resume_command};
@@ -201,14 +198,6 @@ fn prepare_with(
                 .and_then(|text| house_style::sync_copilot_instructions(&dir, &text));
             soft("Copilot instructions", synced)
         });
-    let guard_bin_dir = input
-        .worktree_tab
-        .then(|| {
-            let dir = paths.guard_bin_dir();
-            soft("guard helpers", ensure_shims(&dir).map(|()| dir))
-        })
-        .flatten();
-
     let mcp_path = paths.tab_state_dir(input.repo, input.tab).join(MCP_CONFIG_FILE);
     let mcp_config =
         input.listener.as_ref().and_then(|listener| match mcp_config_json(wiring, listener) {
@@ -232,7 +221,7 @@ fn prepare_with(
     let events_env = soft("GitHub events feed", touch(&events).map(|()| events.clone()))
         .map(|file| (EVENTS_ENV.to_owned(), file.display().to_string()));
 
-    let mut ctx = context(input, house_style, copilot_instructions_dir, guard_bin_dir, mcp_config);
+    let mut ctx = context(input, house_style, copilot_instructions_dir, mcp_config);
     ctx.copilot_plugin_dir = copilot_plugin_dir;
     ctx.yolo_in_folder = yolo_in_folder;
     if let Some(listener) = input.listener.as_ref().filter(|_| wiring == Wiring::Claude) {
@@ -248,12 +237,6 @@ fn prepare_with(
         let file = paths.tab_state_dir(input.repo, input.tab).join(CLAUDE_SETTINGS_FILE);
         ctx.settings_file =
             soft("Claude settings", write_private_atomic(&file, &json).map(|()| file));
-    }
-    if wiring == Wiring::Claude && input.worktree_tab {
-        let files = TabFiles::new(&paths.tab_state_dir(input.repo, input.tab));
-        if let Err(e) = files.set_yours(ctx.own_comment_guard.as_deref()) {
-            eprintln!("tidewatch: cannot note the comment guard of {}: {e}", input.tab);
-        }
     }
     let mut gemini_note = None;
     if wiring == Wiring::Gemini && input.worktree_tab {
@@ -332,7 +315,6 @@ fn context(
     input: &PrepareInput,
     house_style: Option<PathBuf>,
     copilot_instructions_dir: Option<PathBuf>,
-    guard_bin_dir: Option<PathBuf>,
     mcp_config: Option<PathBuf>,
 ) -> LaunchCtx {
     LaunchCtx {
@@ -346,25 +328,18 @@ fn context(
         memory_dir: (input.worktree_tab && input.agent.wiring == Wiring::Claude)
             .then(|| repo_memory_dir(input.paths, input.repo))
             .flatten(),
-        own_comment_guard: (input.worktree_tab && input.agent.wiring == Wiring::Claude)
-            .then(|| own_comment_guard(input.paths.claude_dir(), input.dir))
-            .flatten(),
         status_line: (input.agent.wiring == Wiring::Claude)
             .then(|| status_line_ctx(input))
             .flatten(),
         hook_header_file: None,
-        trailers_guard: input.worktree_tab
-            && input.agent.wiring == Wiring::Claude
-            && Prefs::load_file(&input.paths.prefs_file())
-                .guards
-                .rules_for(input.repo)
-                .is_on(Rule::Trailers),
         house_style,
         copilot_instructions_dir,
         copilot_plugin_dir: None,
         gemini_settings: None,
-        guard_bin_dir,
-        guards: input.worktree_tab.then(|| guard_ctx(input.paths, input.repo, input.tab)).flatten(),
+        ledger: input
+            .worktree_tab
+            .then(|| ledger_ctx(input.paths, input.repo, input.tab))
+            .flatten(),
         env: input
             .path_var
             .map_or_default(|path| vec![("PATH".to_owned(), path.to_string_lossy().into_owned())]),
@@ -386,14 +361,8 @@ fn repo_memory_dir(paths: &TidewatchPaths, repo: &Path) -> Option<PathBuf> {
     memory_dir(paths.claude_dir(), &repo)
 }
 
-fn guard_ctx(paths: &TidewatchPaths, repo: &Path, tab: &str) -> Option<GuardCtx> {
-    Some(GuardCtx {
-        bin: std::env::current_exe().ok()?,
-        config: paths.prefs_file(),
-        repo: repo.to_path_buf(),
-        cache_dir: paths.guard_cache_dir(),
-        tab_dir: paths.tab_state_dir(repo, tab),
-    })
+fn ledger_ctx(paths: &TidewatchPaths, repo: &Path, tab: &str) -> Option<LedgerCtx> {
+    Some(LedgerCtx { bin: std::env::current_exe().ok()?, tab_dir: paths.tab_state_dir(repo, tab) })
 }
 
 /// The house style this agent reads: the user's file with the launch text, the repo's workflow and
@@ -432,12 +401,11 @@ pub fn preview(input: &PrepareInput) -> Result<Launch, LaunchError> {
         input.profile.house_style.then(|| paths.tab_house_style_file(input.repo, input.tab));
     let copilot_dir = (house_style.is_some() && wiring == Wiring::Copilot)
         .then(|| paths.tab_copilot_instructions_dir(input.repo, input.tab));
-    let guard = input.worktree_tab.then(|| paths.guard_bin_dir());
     let mcp = input
         .listener
         .as_ref()
         .map(|_| paths.tab_state_dir(input.repo, input.tab).join(MCP_CONFIG_FILE));
-    let mut ctx = context(input, house_style, copilot_dir, guard, mcp);
+    let mut ctx = context(input, house_style, copilot_dir, mcp);
     ctx.copilot_plugin_dir = (wiring == Wiring::Copilot && input.listener.is_some())
         .then(|| paths.tab_copilot_plugin_dir(input.repo, input.tab));
     ctx.gemini_settings = (wiring == Wiring::Gemini
@@ -735,33 +703,23 @@ mod tests {
     }
 
     #[test]
-    fn the_outbound_shims_are_written_and_path_puts_them_first_in_front_of_the_given_path() {
+    fn a_worktree_tab_names_its_state_folder_for_the_report_check_and_keeps_the_given_path() {
         let fx = Fixture::new();
         let prepared = fx.run("claude", &profile("claude", Level::Edits), true, "", None).unwrap();
-        let dir = fx.paths.guard_bin_dir();
-        assert!(dir.join("git").is_file() && dir.join("gh").is_file());
+        let tab_dir = fx.paths.tab_state_dir(Path::new("/work/web"), "brave-otter");
         assert_eq!(
-            env_of(&prepared, "PATH"),
-            Some(format!("{}:/opt/homebrew/bin:/usr/bin:/bin", dir.display()).as_str())
+            env_of(&prepared, crate::guard_ledger::TAB_ENV),
+            Some(tab_dir.display().to_string().as_str())
         );
-        assert_eq!(
-            env_of(&prepared, crate::guard_run::CONFIG_ENV),
-            Some(fx.paths.prefs_file().display().to_string().as_str())
-        );
-        assert_eq!(env_of(&prepared, crate::guard_run::REPO_ENV), Some("/work/web"));
-        assert_eq!(
-            env_of(&prepared, crate::guard_run::DIR_ENV),
-            Some(dir.display().to_string().as_str())
-        );
+        assert_eq!(env_of(&prepared, "PATH"), Some("/opt/homebrew/bin:/usr/bin:/bin"));
     }
 
     #[test]
-    fn outside_a_worktree_there_is_no_guard_and_path_is_the_given_one() {
+    fn outside_a_worktree_there_is_no_report_check_and_path_is_the_given_one() {
         let fx = Fixture::new();
         let other = fx.run("claude", &profile("claude", Level::Edits), false, "", None).unwrap();
         assert_eq!(env_of(&other, "PATH"), Some("/opt/homebrew/bin:/usr/bin:/bin"));
-        assert_eq!(env_of(&other, crate::guard_run::CONFIG_ENV), None);
-        assert!(!fx.paths.guard_bin_dir().exists());
+        assert_eq!(env_of(&other, crate::guard_ledger::TAB_ENV), None);
     }
 
     #[test]
@@ -1041,7 +999,7 @@ mod tests {
         )
         .unwrap();
         assert!(settings["hooks"]["SessionStart"].is_null(), "no status hooks without a listener");
-        assert_eq!(settings["hooks"]["PostToolUse"][0]["hooks"][0]["type"], "command");
+        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["type"], "command");
 
         let wired =
             fx.run("claude", &profile("claude", Level::Edits), true, "", Some(listener())).unwrap();
@@ -1382,15 +1340,13 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_worktree_tab_shares_the_repos_memory_and_leaves_out_attribution() {
+    fn a_claude_worktree_tab_shares_the_repos_memory() {
         let fx = Fixture::new();
         let claude = profile("claude", Level::Edits);
         fx.run("claude", &claude, true, "", Some(listener())).unwrap();
         let settings = saved_claude_settings(&fx);
         let memory = fx.paths.claude_dir().join("projects").join("-work-web").join("memory");
         assert_eq!(settings["autoMemoryDirectory"], memory.display().to_string());
-        assert_eq!(settings["attribution"]["commit"], "");
-        assert_eq!(settings["attribution"]["pr"], "");
         assert!(!fx.paths.claude_dir().exists(), "nothing is written under the Claude folder");
     }
 
@@ -1404,51 +1360,19 @@ mod tests {
             .collect()
     }
 
-    const OWN_HOOK: &str = r#"{"hooks":{"PostToolUse":[{"matcher":"Write|Edit","hooks":[{"type":"command","command":"python3 ~/.claude/hooks/comment-guard.py"}]}]}}"#;
-
     #[test]
-    fn the_owners_own_comment_guard_keeps_tidewatchs_comment_hooks_out_of_the_tab() {
+    fn only_a_claude_worktree_tab_gets_the_report_check_hooks() {
         let fx = Fixture::new();
-        std::fs::create_dir_all(fx.paths.claude_dir()).unwrap();
-        std::fs::write(fx.paths.claude_dir().join("settings.json"), OWN_HOOK).unwrap();
         let claude = profile("claude", Level::Edits);
         fx.run("claude", &claude, true, "", Some(listener())).unwrap();
         let settings = saved_claude_settings(&fx);
-        let post = command_hooks(&settings, "PostToolUse");
         let stop = command_hooks(&settings, "Stop");
-        assert!(post.iter().all(|command| !command.ends_with("--guard comments")), "{post:?}");
-        assert!(stop.iter().all(|command| !command.contains("--guard comments")), "{stop:?}");
         assert!(stop.iter().any(|command| command.ends_with("--guard ledger --stop")), "{stop:?}");
-        let files = TabFiles::new(&fx.paths.tab_state_dir(Path::new("/work/web"), "brave-otter"));
-        assert_eq!(files.yours(), Some("comment-guard.py".to_owned()));
-    }
-
-    #[test]
-    fn without_one_tidewatchs_comment_hooks_stay_and_the_note_is_cleared() {
-        let fx = Fixture::new();
-        let state = fx.paths.tab_state_dir(Path::new("/work/web"), "brave-otter");
-        let files = TabFiles::new(&state);
-        files.set_yours(Some("comment-guard.py")).unwrap();
-        let claude = profile("claude", Level::Edits);
-        fx.run("claude", &claude, true, "", Some(listener())).unwrap();
-        let settings = saved_claude_settings(&fx);
-        assert!(
-            command_hooks(&settings, "PostToolUse")
-                .iter()
-                .any(|command| command.ends_with("--guard comments"))
-        );
-        assert_eq!(files.yours(), None);
-    }
-
-    #[test]
-    fn the_owners_guard_is_only_looked_for_in_claude_worktree_tabs() {
-        let fx = Fixture::new();
-        std::fs::create_dir_all(fx.paths.claude_dir()).unwrap();
-        std::fs::write(fx.paths.claude_dir().join("settings.json"), OWN_HOOK).unwrap();
-        let claude = profile("claude", Level::Edits);
+        let prompt = command_hooks(&settings, "UserPromptSubmit");
+        assert!(prompt.iter().any(|command| command.ends_with("--guard ledger")), "{prompt:?}");
         fx.run("claude", &claude, false, "", Some(listener())).unwrap();
-        let files = TabFiles::new(&fx.paths.tab_state_dir(Path::new("/work/web"), "brave-otter"));
-        assert_eq!(files.yours(), None);
+        let settings = saved_claude_settings(&fx);
+        assert!(command_hooks(&settings, "Stop").is_empty());
     }
 
     #[test]
@@ -1463,21 +1387,7 @@ mod tests {
     }
 
     #[test]
-    fn the_trailers_switch_decides_the_attribution_keys_for_the_repo() {
-        let fx = Fixture::new();
-        let claude = profile("claude", Level::Edits);
-        std::fs::create_dir_all(fx.paths.config_dir()).unwrap();
-        std::fs::write(fx.paths.prefs_file(), "[guards]\ntrailers = false\n").unwrap();
-        fx.run("claude", &claude, true, "", Some(listener())).unwrap();
-        let settings = saved_claude_settings(&fx);
-        assert!(settings["attribution"].is_null());
-        assert!(settings["autoMemoryDirectory"].is_string());
-        let pre = settings["hooks"]["PreToolUse"].as_array().unwrap();
-        assert!(pre.iter().all(|group| group["hooks"][0]["type"] == "http"), "{pre:?}");
-    }
-
-    #[test]
-    fn only_a_claude_worktree_tab_gets_the_memory_folder_and_attribution_keys() {
+    fn only_a_claude_worktree_tab_gets_the_memory_folder() {
         let fx = Fixture::new();
         let claude = profile("claude", Level::Edits);
         fx.run("claude", &claude, false, "", None).unwrap();

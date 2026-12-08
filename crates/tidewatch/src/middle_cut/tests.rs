@@ -85,20 +85,6 @@ fn the_cut_never_exceeds_the_room_over_every_width() {
 }
 
 #[test]
-fn keeps_name_tells_a_whole_file_name_from_one_cut_in_its_own_middle() {
-    let cases = [
-        (LONG, LONG, true),
-        ("projects/…/SeasonRecapDrawerHost.svelte:58", LONG, true),
-        ("SeasonRec….svelte:58", LONG, false),
-        ("…", LONG, false),
-        ("a.rs:3", "a.rs:3", true),
-    ];
-    for (cut, original, want) in cases {
-        assert_eq!(keeps_name(cut, original), want, "{cut}");
-    }
-}
-
-#[test]
 fn a_path_that_fits_keeps_its_start() {
     assert_eq!(start_cut("~/Git/Hoboware/kelp", 19.0, &chars), "~/Git/Hoboware/kelp");
 }

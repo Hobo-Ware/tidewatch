@@ -5,7 +5,6 @@ use std::path::Path;
 
 use crate::folder_repos::tilde;
 use crate::paths::TidewatchPaths;
-use crate::prefs::Prefs;
 use crate::text::squash;
 use crate::workflow_profile::{CatchUp, Fixes, PullRequests, Store, Workflow};
 
@@ -30,7 +29,6 @@ pub struct Document {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Found { quote: String, file: String },
-    Setting { what: &'static str },
     Default { why: &'static str },
 }
 
@@ -39,7 +37,6 @@ impl Source {
     pub fn line(&self) -> String {
         match self {
             Self::Found { quote, file } => format!("found: \"{quote}\" in {file}"),
-            Self::Setting { what } => format!("found: {what}"),
             Self::Default { why } => format!("nothing found: {why}"),
         }
     }
@@ -95,7 +92,7 @@ impl<T> Hit<T> {
 /// Repo files beat the owner's file only on a line that names the method; a hint such as a
 /// force-push rule never beats a line that names it.
 #[must_use]
-pub fn detect(documents: &[Document], draft_guard: bool) -> Detected {
+pub fn detect(documents: &[Document]) -> Detected {
     let catch_up = choose(documents, scan_catch_up).unwrap_or(Pick {
         value: CatchUp::Rebase,
         source: Source::Default {
@@ -108,19 +105,10 @@ pub fn detect(documents: &[Document], draft_guard: bool) -> Detected {
             why: "a fixup keeps each commit whole, so a reviewer reads one change per commit",
         },
     });
-    let pull_requests = if draft_guard {
-        Pick {
-            value: PullRequests::Draft,
-            source: Source::Setting { what: "the Draft PRs guard is on for this repo" },
-        }
-    } else {
-        choose(documents, scan_pull_requests).unwrap_or(Pick {
-            value: PullRequests::Draft,
-            source: Source::Default {
-                why: "Tidewatch has always asked for drafts, and the Draft PRs guard (off by default) only refuses a pull request that is not one",
-            },
-        })
-    };
+    let pull_requests = choose(documents, scan_pull_requests).unwrap_or(Pick {
+        value: PullRequests::Draft,
+        source: Source::Default { why: "Tidewatch has always asked for drafts" },
+    });
     Detected { catch_up, fixes, pull_requests }
 }
 
@@ -158,11 +146,10 @@ pub fn gather(paths: &TidewatchPaths, repo: &Path) -> Vec<Document> {
     documents
 }
 
-/// [`gather`] and [`detect`] for `repo`, with the repo's Draft PRs guard answer. Blocks on disk.
+/// [`gather`] and [`detect`] for `repo`. Blocks on disk.
 #[must_use]
 pub fn detect_repo(paths: &TidewatchPaths, repo: &Path) -> Detected {
-    let draft_guard = Prefs::load(paths).guards.rules_for(repo).draft_prs;
-    detect(&gather(paths, repo), draft_guard)
+    detect(&gather(paths, repo))
 }
 
 /// What an agent's launch text says about `repo`: the confirmed profile, else what detection

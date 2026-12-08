@@ -3,11 +3,14 @@
 //! names. Optional: with neither, an agent plans its own steps under the four stages.
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+use serde::Deserialize;
 
 use crate::fsutil::write_atomic;
 use crate::paths::TidewatchPaths;
-use crate::test_command::checklist_path;
+
+const REPO_CONFIG: &str = ".tidewatch.toml";
 
 /// Largest template text that goes in front of an agent, in bytes.
 const MAX_TEMPLATE_BYTES: usize = 16 * 1024;
@@ -112,6 +115,24 @@ pub fn must_dos(file: &Path) -> Option<String> {
     (!items.is_empty() && items != PREVIOUS_DEFAULT.trim()).then(|| format!("{items}\n"))
 }
 
+#[derive(Deserialize)]
+struct RepoConfig {
+    checklist: Option<String>,
+}
+
+/// The checklist template file `.tidewatch.toml` names, inside `repo`. A path that is absolute or
+/// climbs out of the repo is ignored.
+#[must_use]
+pub fn checklist_path(repo: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(repo.join(REPO_CONFIG)).ok()?;
+    let relative = PathBuf::from(toml::from_str::<RepoConfig>(&text).ok()?.checklist?.trim());
+    let inside = !relative.as_os_str().is_empty()
+        && relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+    inside.then(|| repo.join(relative))
+}
+
 /// The must-do items for `repo`: the file its `.tidewatch.toml` names, else `checklist.md`. A file
 /// that has none falls through to the next; `None` when neither has any.
 #[must_use]
@@ -125,6 +146,33 @@ pub fn for_repo(paths: &TidewatchPaths, repo: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use crate::progress::{Mark, checklist_phases};
+
+    #[test]
+    fn the_checklist_is_a_path_inside_the_repo() {
+        let cases = [
+            ("checklist = \"docs/checklist.md\"\n", Some("docs/checklist.md")),
+            ("checklist = \" docs/checklist.md \"\n", Some("docs/checklist.md")),
+            ("test = \"make check\"\nchecklist = \"c.md\"\n", Some("c.md")),
+            ("checklist = \"./c.md\"\n", Some("./c.md")),
+            ("checklist = \"/etc/passwd\"\n", None),
+            ("checklist = \"../c.md\"\n", None),
+            ("checklist = \"a/../../c.md\"\n", None),
+            ("checklist = \"\"\n", None),
+            ("checklist = 3\n", None),
+            ("test = \"x\"\n", None),
+            ("[[", None),
+        ];
+        for (text, want) in cases {
+            let repo = tempfile::tempdir().unwrap();
+            std::fs::write(repo.path().join(REPO_CONFIG), text).unwrap();
+            assert_eq!(
+                checklist_path(repo.path()),
+                want.map(|path| repo.path().join(path)),
+                "{text:?}"
+            );
+        }
+        assert_eq!(checklist_path(tempfile::tempdir().unwrap().path()), None);
+    }
 
     fn paths() -> (tempfile::TempDir, TidewatchPaths) {
         let home = tempfile::tempdir().unwrap();

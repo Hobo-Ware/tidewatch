@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::agents::{Agent, Level, Wiring};
-use crate::guard_shim::GuardCtx;
+use crate::guard_ledger::LedgerCtx;
 use crate::listener::ASK_TIMEOUT;
 use crate::profiles::Profile;
 use crate::statusline_run::STATUSLINE_FLAG;
@@ -125,12 +125,6 @@ pub struct LaunchCtx {
     /// The repo's own auto-memory folder (Claude). A worktree tab files its memory there, through
     /// `autoMemoryDirectory` in the settings file, instead of in a folder named after the worktree.
     pub memory_dir: Option<PathBuf>,
-    /// The Trailers guard is on for this tab's repo (Claude): the settings file turns off Claude
-    /// Code's own commit and PR attribution and adds the hook that checks `gh` text.
-    pub trailers_guard: bool,
-    /// The owner's own comment-guard hook is in the Claude settings (see `own_hooks`): the settings
-    /// file leaves out Tidewatch's comment hooks, so a comment is checked once.
-    pub own_comment_guard: Option<String>,
     /// Claude only: the status line command that saves the plan limits, see `statusline_run`.
     pub status_line: Option<StatusLineCtx>,
     /// Claude only: the private file holding the listener's `Authorization` header, which the
@@ -143,11 +137,9 @@ pub struct LaunchCtx {
     /// The plugin directory holding the tab's status hooks (Copilot), see `copilot_plugin_files`.
     pub copilot_plugin_dir: Option<PathBuf>,
     pub gemini_settings: Option<GeminiSettingsFiles>,
-    /// Directory holding the `git` and `gh` shims, put first on `PATH`.
-    pub guard_bin_dir: Option<PathBuf>,
-    /// Wakes the `git` and `gh` shims in `guard_bin_dir`, see `guard_shim`.
-    pub guards: Option<GuardCtx>,
-    /// The environment the agent would otherwise get. Read for `GIT_CONFIG_COUNT` and `PATH`.
+    /// Wakes the report check's hooks (Claude, worktree tabs), see `guard_ledger`.
+    pub ledger: Option<LedgerCtx>,
+    /// The environment the agent would otherwise get.
     pub env: Vec<(String, String)>,
 }
 
@@ -236,18 +228,9 @@ pub fn launch_command(
         Wiring::Custom => {}
     }
     if ctx.worktree_tab
-        && let (Some(guards), Some(dir)) = (&ctx.guards, ctx.guard_bin_dir.as_deref())
+        && let Some(ledger) = &ctx.ledger
     {
-        env.extend(guards.env(dir));
-        if !env.iter().any(|(k, _)| k == "PATH") {
-            let inherited = std::env::var("PATH").map(|path| vec![("PATH".to_owned(), path)]);
-            let base = if ctx.env.iter().any(|(k, _)| k == "PATH") {
-                ctx.env.clone()
-            } else {
-                inherited.unwrap_or_default()
-            };
-            env.extend(path_with_first(&base, dir));
-        }
+        env.push(ledger.env());
     }
     args.extend(profile.extra_args.iter().cloned());
 
@@ -382,22 +365,19 @@ pub fn hook_header_line(listener: &HookListener) -> String {
     format!("Authorization: {}\n", listener.bearer())
 }
 
-/// The JSON the Claude tab's `--settings` file holds, for the hooks, the comment guard, the shared
-/// memory folder and the trailers guard that `ctx` asks for. `None` when none applies, and then
-/// `ctx.settings_file` stays unset.
+/// The JSON the Claude tab's `--settings` file holds, for the hooks, the report check and the shared
+/// memory folder that `ctx` asks for. `None` when none applies, and then `ctx.settings_file` stays
+/// unset.
 #[must_use]
 pub fn claude_settings_json(ctx: &LaunchCtx) -> Option<String> {
-    let guard_bin =
-        ctx.guards.as_ref().filter(|_| ctx.worktree_tab).map(|guards| guards.bin.as_path());
+    let ledger_bin =
+        ctx.ledger.as_ref().filter(|_| ctx.worktree_tab).map(|ledger| ledger.bin.as_path());
     let extras = Extras {
-        trailer_hook: guard_bin.filter(|_| ctx.trailers_guard),
-        no_attribution: ctx.trailers_guard,
         memory_dir: ctx.memory_dir.as_deref().filter(|_| ctx.worktree_tab),
-        own_comment_guard: ctx.own_comment_guard.is_some(),
         status_line: ctx.status_line.as_ref(),
         hook_header_file: ctx.hook_header_file.as_deref(),
     };
-    claude_settings_with(ctx.hooks.as_ref(), guard_bin, &extras)
+    claude_settings_with(ctx.hooks.as_ref(), ledger_bin, &extras)
 }
 
 /// The settings JSON for Claude: http hooks for the events the status layer reads (D5).
@@ -407,35 +387,26 @@ pub fn claude_hook_settings(listener: &HookListener) -> String {
 }
 
 /// The settings JSON for Claude: the http hooks of the status layer when there is a `listener`,
-/// and, when `comment_guard` names the Tidewatch binary, the guards' command hooks beside them: the
-/// comment guard's PostToolUse after Write, Edit and MultiEdit and Stop sweep of the branch diff, and
-/// the ledger guard's UserPromptSubmit note and Stop check. `None`
-/// when neither applies.
+/// and, when `ledger_bin` names the Tidewatch binary, the report check's command hooks beside them:
+/// the ledger guard's UserPromptSubmit note and Stop check. `None` when neither applies.
 #[must_use]
 pub fn claude_settings(
     listener: Option<&HookListener>,
-    comment_guard: Option<&Path>,
+    ledger_bin: Option<&Path>,
 ) -> Option<String> {
-    claude_settings_with(listener, comment_guard, &Extras::default())
+    claude_settings_with(listener, ledger_bin, &Extras::default())
 }
 
 #[derive(Default)]
 struct Extras<'a> {
-    /// The Tidewatch binary, for the PreToolUse hook that checks `gh` text.
-    trailer_hook: Option<&'a Path>,
     memory_dir: Option<&'a Path>,
-    /// Empty `attribution.commit` and `attribution.pr`, and no session link: the Claude Code keys
-    /// that hide the Co-Authored-By trailer and the PR footer (`includeCoAuthoredBy` is deprecated).
-    no_attribution: bool,
-    /// The owner's own comment guard runs, so Tidewatch's comment hooks stay out.
-    own_comment_guard: bool,
     status_line: Option<&'a StatusLineCtx>,
     hook_header_file: Option<&'a Path>,
 }
 
 fn claude_settings_with(
     listener: Option<&HookListener>,
-    comment_guard: Option<&Path>,
+    ledger_bin: Option<&Path>,
     extras: &Extras,
 ) -> Option<String> {
     let mut settings = serde_json::Map::new();
@@ -466,19 +437,9 @@ fn claude_settings_with(
             groups.push(group);
         }
     };
-    if let Some(bin) = comment_guard {
-        if !extras.own_comment_guard {
-            push(
-                "PostToolUse",
-                json!({ "matcher": "Write|Edit|MultiEdit", "hooks": [command(bin, "comments")] }),
-            );
-            push("Stop", json!({ "hooks": [command(bin, "comments --stop")] }));
-        }
+    if let Some(bin) = ledger_bin {
         push("UserPromptSubmit", json!({ "hooks": [command(bin, "ledger")] }));
         push("Stop", json!({ "hooks": [command(bin, "ledger --stop")] }));
-    }
-    if let Some(bin) = extras.trailer_hook {
-        push("PreToolUse", json!({ "matcher": "Bash", "hooks": [command(bin, "trailers")] }));
     }
     if !hooks.is_empty() {
         settings.insert("hooks".into(), Value::Object(hooks));
@@ -496,10 +457,6 @@ fn claude_settings_with(
     }
     if let Some(dir) = extras.memory_dir {
         settings.insert("autoMemoryDirectory".into(), json!(dir.display().to_string()));
-    }
-    if extras.no_attribution {
-        settings
-            .insert("attribution".into(), json!({ "commit": "", "pr": "", "sessionUrl": false }));
     }
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
 }
@@ -618,18 +575,6 @@ fn merge_gemini_section(theirs: Option<Value>, mine: Value) -> Value {
     Value::Object(theirs)
 }
 
-/// `PATH` from `base_env` with `dir` in front.
-pub(crate) fn path_with_first(
-    base_env: &[(String, String)],
-    dir: &Path,
-) -> Option<(String, String)> {
-    let path = base_env.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.as_str());
-    let mut dirs = vec![dir.to_path_buf()];
-    dirs.extend(path.iter().flat_map(|path| std::env::split_paths(path)));
-    let joined = std::env::join_paths(dirs).ok()?;
-    Some(("PATH".to_owned(), joined.to_string_lossy().into_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -671,8 +616,6 @@ mod tests {
                 settings: "/state/tab/gemini-settings.json".into(),
                 defaults: "/etc/gemini-cli/system-defaults.json".into(),
             }),
-            guard_bin_dir: Some("/state/guard-bin".into()),
-            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             ..worktree_ctx()
         }
     }
@@ -854,8 +797,7 @@ mod tests {
 
     #[test]
     fn no_context_fields_means_no_wiring_args() {
-        let mut ctx = worktree_ctx();
-        ctx.env.clear();
+        let ctx = worktree_ctx();
         for (agent, extra_env) in [("claude", 0), ("codex", 0), ("gemini", 1), ("copilot", 0)] {
             let launch = run(agent, &profile(agent, Level::Plan), &ctx);
             let base = table().get(agent).unwrap().level_args(Level::Plan).unwrap().to_vec();
@@ -1118,52 +1060,33 @@ mod tests {
         assert_eq!(env_of(&launch, "TIDEWATCH_MCP_TOKEN"), None);
     }
 
-    fn guard_ctx() -> GuardCtx {
-        GuardCtx {
-            bin: "/app/tidewatch".into(),
-            config: "/cfg/settings.toml".into(),
-            repo: "/work/web".into(),
-            cache_dir: "/state/guard-cache".into(),
-            tab_dir: "/state/web/brave-otter".into(),
-        }
+    fn ledger_ctx() -> LedgerCtx {
+        LedgerCtx { bin: "/app/tidewatch".into(), tab_dir: "/state/web/brave-otter".into() }
     }
 
     #[test]
-    fn the_outbound_guards_name_the_settings_and_put_the_shims_first_in_worktree_tabs_only() {
+    fn the_report_check_names_the_tab_folder_in_worktree_tabs_only() {
         let open = profile("claude", Level::Plan);
-        let ctx = LaunchCtx { guards: Some(guard_ctx()), ..full_ctx() };
+        let ctx = LaunchCtx { ledger: Some(ledger_ctx()), ..full_ctx() };
         let launch = run("claude", &open, &ctx);
-        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_CONFIG"), Some("/cfg/settings.toml"));
-        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_BIN"), Some("/app/tidewatch"));
-        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_REPO"), Some("/work/web"));
-        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_DIR"), Some("/state/guard-bin"));
-        assert_eq!(env_of(&launch, "PATH"), Some("/state/guard-bin:/usr/bin:/bin"));
-        assert_eq!(env_of(&launch, "GIT_CONFIG_COUNT"), None);
+        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_TAB"), Some("/state/web/brave-otter"));
+        assert_eq!(env_of(&launch, "PATH"), None);
 
         let main_tab = LaunchCtx { worktree_tab: false, ..ctx.clone() };
-        assert_eq!(env_of(&run("claude", &open, &main_tab), "TIDEWATCH_GUARD_CONFIG"), None);
-        let no_dir = LaunchCtx { guard_bin_dir: None, ..ctx.clone() };
-        let launch = run("claude", &open, &no_dir);
-        assert_eq!(env_of(&launch, "TIDEWATCH_GUARD_CONFIG"), None);
-        assert_eq!(env_of(&launch, "PATH"), None);
-        assert_eq!(env_of(&run("claude", &open, &full_ctx()), "TIDEWATCH_GUARD_CONFIG"), None);
+        assert_eq!(env_of(&run("claude", &open, &main_tab), "TIDEWATCH_GUARD_TAB"), None);
+        assert_eq!(env_of(&run("claude", &open, &full_ctx()), "TIDEWATCH_GUARD_TAB"), None);
     }
 
     #[test]
-    fn the_comment_guard_adds_command_hooks_beside_the_status_hooks_in_worktree_tabs_only() {
-        let ctx = LaunchCtx { guards: Some(guard_ctx()), ..full_ctx() };
+    fn the_report_check_adds_command_hooks_beside_the_status_hooks_in_worktree_tabs_only() {
+        let ctx = LaunchCtx { ledger: Some(ledger_ctx()), ..full_ctx() };
         let settings: Value = serde_json::from_str(&claude_settings_json(&ctx).unwrap()).unwrap();
-        let post = &settings["hooks"]["PostToolUse"];
-        assert_eq!(post.as_array().unwrap().len(), 2);
-        assert_eq!(post[0]["hooks"][0]["type"], "http");
-        assert_eq!(post[1]["matcher"], "Write|Edit|MultiEdit");
-        assert_eq!(post[1]["hooks"][0]["type"], "command");
-        assert_eq!(post[1]["hooks"][0]["command"], "/app/tidewatch --guard comments");
+        assert_eq!(settings["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
         let stop = settings["hooks"]["Stop"].as_array().unwrap();
-        assert_eq!(stop.len(), 3);
+        assert_eq!(stop.len(), 2);
         assert_eq!(stop[0]["hooks"][0]["type"], "http");
-        assert_eq!(stop[1]["hooks"][0]["command"], "/app/tidewatch --guard comments --stop");
-        assert_eq!(stop[2]["hooks"][0]["command"], "/app/tidewatch --guard ledger --stop");
+        assert_eq!(stop[1]["hooks"][0]["type"], "command");
+        assert_eq!(stop[1]["hooks"][0]["command"], "/app/tidewatch --guard ledger --stop");
         let prompt = settings["hooks"]["UserPromptSubmit"].as_array().unwrap();
         assert_eq!(prompt.len(), 2);
         assert_eq!(prompt[0]["hooks"][0]["type"], "http");
@@ -1173,43 +1096,25 @@ mod tests {
         let main_tab = LaunchCtx { worktree_tab: false, ..ctx.clone() };
         let settings: Value =
             serde_json::from_str(&claude_settings_json(&main_tab).unwrap()).unwrap();
-        assert_eq!(settings["hooks"]["PostToolUse"].as_array().unwrap().len(), 1);
         assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert_eq!(settings["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 1);
     }
 
     #[test]
-    fn the_owners_own_comment_guard_leaves_tidewatchs_comment_hooks_out_and_the_ledger_ones_in() {
-        let ctx = LaunchCtx {
-            guards: Some(guard_ctx()),
-            own_comment_guard: Some("comment-guard.py".into()),
-            ..full_ctx()
-        };
-        let settings: Value = serde_json::from_str(&claude_settings_json(&ctx).unwrap()).unwrap();
-        let post = settings["hooks"]["PostToolUse"].as_array().unwrap();
-        assert_eq!(post.len(), 1, "only the status hook");
-        let stop = settings["hooks"]["Stop"].as_array().unwrap();
-        assert_eq!(stop.len(), 2);
-        assert_eq!(stop[1]["hooks"][0]["command"], "/app/tidewatch --guard ledger --stop");
-        let prompt = settings["hooks"]["UserPromptSubmit"].as_array().unwrap();
-        assert_eq!(prompt[1]["hooks"][0]["command"], "/app/tidewatch --guard ledger");
-    }
-
-    #[test]
-    fn the_comment_guard_alone_still_gets_a_settings_file_and_a_path_with_spaces_is_quoted() {
-        let guards =
-            GuardCtx { bin: "/Applications/Tide watch.app/tidewatch".into(), ..guard_ctx() };
-        let settings = claude_settings(None, Some(&guards.bin)).unwrap();
+    fn the_report_check_alone_still_gets_a_settings_file_and_a_path_with_spaces_is_quoted() {
+        let ledger =
+            LedgerCtx { bin: "/Applications/Tide watch.app/tidewatch".into(), ..ledger_ctx() };
+        let settings = claude_settings(None, Some(&ledger.bin)).unwrap();
         let parsed: Value = serde_json::from_str(&settings).unwrap();
         assert_eq!(
             parsed["hooks"]["Stop"][0]["hooks"][0]["command"],
-            "'/Applications/Tide watch.app/tidewatch' --guard comments --stop"
+            "'/Applications/Tide watch.app/tidewatch' --guard ledger --stop"
         );
-        assert_eq!(parsed["hooks"].as_object().unwrap().len(), 3);
+        assert_eq!(parsed["hooks"].as_object().unwrap().len(), 2);
         assert_eq!(claude_settings(None, None), None);
-        let ctx = LaunchCtx { hooks: None, guards: Some(guard_ctx()), ..full_ctx() };
+        let ctx = LaunchCtx { hooks: None, ledger: Some(ledger_ctx()), ..full_ctx() };
         assert!(claude_settings_json(&ctx).is_some());
-        let bare = LaunchCtx { hooks: None, guards: None, ..full_ctx() };
+        let bare = LaunchCtx { hooks: None, ledger: None, ..full_ctx() };
         assert_eq!(claude_settings_json(&bare), None);
     }
 
@@ -1255,30 +1160,6 @@ mod tests {
     }
 
     #[test]
-    fn the_trailers_guard_hides_claude_codes_own_attribution_and_checks_gh_text() {
-        let on = LaunchCtx { guards: Some(guard_ctx()), trailers_guard: true, ..full_ctx() };
-        let settings = settings_of(&on);
-        assert_eq!(settings["attribution"], json!({ "commit": "", "pr": "", "sessionUrl": false }));
-        assert!(settings["includeCoAuthoredBy"].is_null());
-        let pre = settings["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 2);
-        assert_eq!(pre[0]["hooks"][0]["type"], "http");
-        assert_eq!(pre[1]["matcher"], "Bash");
-        assert_eq!(pre[1]["hooks"][0]["type"], "command");
-        assert_eq!(pre[1]["hooks"][0]["command"], "/app/tidewatch --guard trailers");
-
-        let off = LaunchCtx { trailers_guard: false, ..on.clone() };
-        let settings = settings_of(&off);
-        assert!(settings["attribution"].is_null());
-        assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
-
-        let main_tab = LaunchCtx { worktree_tab: false, ..on };
-        let settings = settings_of(&main_tab);
-        assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
-        assert_eq!(settings["attribution"]["commit"], "");
-    }
-
-    #[test]
     fn a_worktree_tab_files_its_memory_in_the_repos_folder() {
         let ctx = LaunchCtx {
             memory_dir: Some("/c/projects/-work-web/memory".into()),
@@ -1295,7 +1176,7 @@ mod tests {
 
     #[test]
     fn a_claude_command_line_names_the_settings_file_and_never_holds_the_hook_token() {
-        let ctx = LaunchCtx { guards: Some(guard_ctx()), ..full_ctx() };
+        let ctx = LaunchCtx { ledger: Some(ledger_ctx()), ..full_ctx() };
         let line = run("claude", &profile("claude", Level::Edits), &ctx).shell_line();
         assert!(line.contains("--settings /state/tab/claude-settings.json"), "{line}");
         assert!(!line.contains("Bearer") && !line.contains("tok123"), "{line}");

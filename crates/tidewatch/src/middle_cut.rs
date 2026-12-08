@@ -40,11 +40,6 @@ pub(crate) fn start_cut(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -
         .unwrap_or_else(|| ELLIPSIS.to_owned())
 }
 
-/// Whether `cut` still ends in the whole last segment of `original` (its file name and line).
-pub(crate) fn keeps_name(cut: &str, original: &str) -> bool {
-    original.rsplit('/').next().is_some_and(|name| cut.ends_with(name))
-}
-
 fn cut_folders(parts: &[&str], max_w: f32, measure: &dyn Fn(&str) -> f32) -> Option<String> {
     let build = |head: usize, tail: usize| {
         let mut pieces: Vec<&str> = parts[..head].to_vec();

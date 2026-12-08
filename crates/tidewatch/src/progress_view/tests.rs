@@ -3,7 +3,6 @@
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Sense, pos2, vec2};
 use std::collections::HashSet;
 use tidewatch_core::civil_date::Date;
-use tidewatch_core::done_check::{Kind, Line, Report, Status, Unverified};
 
 use tidewatch_core::link_board::{
     Checks, Link, LinkBoard, LinkState, Status as LinkStatus, TitleFrom,
@@ -13,8 +12,6 @@ use tidewatch_core::panel_state::MarkSeen;
 use tidewatch_core::panel_view::Why;
 use tidewatch_core::progress::Ledger;
 
-use crate::done_check_glue::{Checked, Look};
-use crate::done_check_view;
 use crate::link_filter::Filter;
 
 use super::*;
@@ -33,7 +30,6 @@ struct Panel {
     ctx: egui::Context,
     ledger: Option<TabLedger>,
     jobs: Vec<Card>,
-    last_turn: Option<LastTurn>,
     state: TabState,
     size: egui::Vec2,
     holds_keys: bool,
@@ -55,7 +51,6 @@ impl Panel {
             ctx: crate::fonts::test_context(),
             ledger: Some(known(text)),
             jobs: Vec::new(),
-            last_turn: None,
             state: TabState::default(),
             size: vec2(width, 3000.0),
             holds_keys: false,
@@ -85,7 +80,6 @@ impl Panel {
         let mut action = None;
         let (ledger, jobs, state, size) =
             (self.ledger.as_ref(), &self.jobs, &mut self.state, self.size);
-        let last_turn = self.last_turn.clone();
         let holds_keys = self.holds_keys;
         let stale = self.stale;
         let shown = self.shown;
@@ -108,7 +102,6 @@ impl Panel {
                 time: 1.0,
                 animate: false,
                 first: Side::Progress,
-                last_turn: last_turn.clone(),
                 shown,
                 links,
                 link_live: live,
@@ -398,69 +391,20 @@ fn a_link_in_the_goal_a_row_a_note_and_the_question_opens_and_plain_text_does_no
     assert_eq!(opened.len(), 0);
 }
 
-fn turn(check: Look, can_ask: Result<(), &'static str>) -> LastTurn {
-    LastTurn::of(Some(check), can_ask, today()).unwrap()
-}
-
-fn today() -> Date {
-    Date::parse("2026-10-27").unwrap()
-}
-
-const STAMP: Checked = Checked { at: 1_793_142_060, same: false };
-
-fn blocked_report() -> Report {
-    let line = |kind, status, detail: &str| Line { kind, status, detail: detail.to_owned() };
-    Report {
-        head: String::new(),
-        lines: vec![
-            line(Kind::Pushed, Status::Fail, "2 commits not pushed"),
-            line(Kind::Unverified, Status::Unknown, "1 item the agent did not verify"),
-        ],
-        unverified: vec![Unverified::new("the Safari layout")],
-        ..Report::default()
-    }
-}
-
-fn blocked() -> Look {
-    Look::Report(blocked_report(), STAMP)
-}
-
-fn waiting_report() -> Report {
-    let line = |kind, status, detail: &str| Line { kind, status, detail: detail.to_owned() };
-    Report {
-        head: String::new(),
-        lines: vec![
-            line(Kind::PullRequest, Status::Pass, "PR #2359 merged"),
-            line(Kind::Unverified, Status::Waiting, "1 item waiting until 2026-10-28"),
-        ],
-        unverified: vec![Unverified::until(
-            "Live list across a day boundary",
-            Date::parse("2026-10-28").unwrap(),
-        )],
-        ..Report::default()
-    }
-}
-
 const SMALL: &str = "# Goal\nx\n\n## Status\nphase: 2 Build\nstate: working\n";
 
-fn tall(text: &str, width: f32, last_turn: LastTurn) -> Panel {
+fn tall(text: &str, width: f32) -> Panel {
     let mut panel = Panel::new(text, width);
     panel.size = vec2(width, 2400.0);
-    panel.last_turn = Some(last_turn);
     panel.frame(Vec::new());
     panel.frame(Vec::new());
     panel
 }
 
 #[test]
-fn the_panel_copies_nothing_of_the_chats_end_block_and_draws_the_done_check_as_rows() {
-    let panel = tall(SMALL, 420.0, turn(blocked(), Ok(())));
-    for text in
-        ["Done check", "Blocked", "Pushed: 2 commits not pushed", "Ask agent to fix", "Check again"]
-    {
-        assert!(panel.drawn(text), "{text:?} not drawn in {:?}", panel.texts);
-    }
-    for text in ["Last turn", "Done", "Next"] {
+fn the_panel_copies_nothing_of_the_chats_end_block() {
+    let panel = tall(SMALL, 420.0);
+    for text in ["Last turn", "Done", "Next", "Done check"] {
         assert!(!panel.drawn(text), "{text:?} is the chat's, drawn in {:?}", panel.texts);
     }
     assert!(!panel.drawn("Answer"), "the Reader's card is the one place to answer");
@@ -468,27 +412,10 @@ fn the_panel_copies_nothing_of_the_chats_end_block_and_draws_the_done_check_as_r
 
 #[test]
 fn the_last_message_is_no_source_of_the_waiting_on_you_line() {
-    let panel = tall(SMALL, 420.0, turn(blocked(), Ok(())));
+    let panel = tall(SMALL, 420.0);
     for text in ["Waiting on you", "Reply in the chat"] {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
-}
-
-#[test]
-fn a_tab_that_runs_on_its_own_gets_no_ask_agent_to_fix_button() {
-    let own = LastTurn { owner_asks: false, ..turn(blocked(), Ok(())) };
-    let panel = tall(SMALL, 420.0, own);
-    assert!(!panel.drawn("Ask agent to fix"), "{:?}", panel.texts);
-    assert!(panel.drawn("Check again"));
-}
-
-#[test]
-fn the_done_check_sits_under_the_steps() {
-    let text = format!("{SMALL}\n## Checklist\n### 2. Build\n- [~] Wire the list\n");
-    let panel = tall(&text, 420.0, turn(blocked(), Ok(())));
-    let top = |text: &str| panel.texts.iter().rfind(|(t, _)| t == text).unwrap().1.top();
-    assert!(top("x") < top("Working"));
-    assert!(top("Working") < top("Wire the list") && top("Wire the list") < top("Done check"));
 }
 
 #[test]
@@ -503,58 +430,11 @@ fn a_tab_with_no_check_draws_nothing_of_the_last_turn() {
 }
 
 #[test]
-fn the_check_buttons_of_the_last_turn_send_the_same_asks_the_panel_always_did() {
-    let mut panel = tall(SMALL, 420.0, turn(blocked(), Ok(())));
-    let at = panel.center_of("Check again");
-    assert_eq!(panel.click(at), Some(Action::DoneCheck(done_check_view::Action::CheckAgain)));
-    let at = panel.center_of("Ask agent to fix");
-    assert_eq!(panel.click(at), Some(Action::DoneCheck(done_check_view::Action::AskFix)));
-}
-
-#[test]
-fn ask_agent_to_fix_does_nothing_while_the_agent_is_busy() {
-    let mut panel = tall(SMALL, 420.0, turn(blocked(), Err("The agent is working")));
-    let at = panel.center_of("Ask agent to fix");
-    assert_eq!(panel.click(at), None);
-}
-
-#[test]
 fn a_ledger_question_draws_no_card_and_no_answer_button_in_the_panel() {
-    let panel = tall(LONG, 420.0, turn(Look::Checking(None), Ok(())));
+    let panel = tall(LONG, 420.0);
     for text in ["NEEDS YOU", "Something else", "Answer", "Not now"] {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
-}
-
-#[test]
-fn a_tab_with_no_ledger_still_shows_its_done_check() {
-    let mut panel = Panel::new(SMALL, 420.0);
-    panel.ledger = None;
-    panel.last_turn = Some(turn(Look::Checking(None), Ok(())));
-    panel.size = vec2(420.0, 1200.0);
-    panel.frame(Vec::new());
-    panel.frame(Vec::new());
-    assert!(panel.drawn("Done check") && panel.drawn("Checking that the work landed..."));
-    assert!(!panel.drawn("Check again"));
-}
-
-#[test]
-fn showing_the_panel_clears_what_was_new_and_a_changed_check_or_question_makes_it_new_again() {
-    let mut panel = Panel::new(SMALL, 420.0);
-    assert_eq!(panel.state.seen, None);
-    let first = turn(blocked(), Ok(()));
-    let attention = first.attention();
-    assert!(panel.state.unseen(attention));
-    panel.last_turn = Some(first);
-    panel.frame(Vec::new());
-    let seen = panel.state.seen;
-    assert!(seen.is_some() && !panel.state.unseen(seen));
-    panel.last_turn = Some(turn(Look::Report(waiting_report(), STAMP), Ok(())));
-    panel.frame(Vec::new());
-    assert_ne!(panel.state.seen, seen, "another check is new");
-    panel.last_turn = None;
-    panel.frame(Vec::new());
-    assert_eq!(panel.state.seen, None, "nothing to look at, nothing new");
 }
 
 #[test]
@@ -568,30 +448,6 @@ fn a_question_in_the_report_alone_is_new_to_the_owner() {
     panel.ledger = Some(known(&format!("{SMALL}\n## Needs you\n- Which name?\n")));
     panel.frame(Vec::new());
     assert_ne!(panel.state.seen, first, "a different question is new");
-}
-
-#[test]
-fn no_last_turn_text_overlaps_or_leaves_the_card_at_any_width() {
-    let looks = [
-        blocked(),
-        Look::Report(waiting_report(), Checked { same: true, ..STAMP }),
-        Look::Checking(Some(blocked_report())),
-    ];
-    for (width, look) in [200.0, 240.0, 300.0, 420.0, 640.0]
-        .into_iter()
-        .flat_map(|w| looks.iter().map(move |look| (w, look.clone())))
-    {
-        let panel = tall(SMALL, width, turn(look, Ok(())));
-        for (index, (a, a_rect)) in panel.texts.iter().enumerate() {
-            assert!(a_rect.right() <= width + 0.5, "{a:?} runs past the card at {width}");
-            for (b, b_rect) in &panel.texts[index + 1..] {
-                assert!(
-                    !a_rect.shrink(0.5).intersects(b_rect.shrink(0.5)),
-                    "{a:?} {a_rect:?} overlaps {b:?} {b_rect:?} at {width}"
-                );
-            }
-        }
-    }
 }
 
 const ASKING: &str = "# Goal\nShip it\n\n## Status\nstate: waiting\n\n## Needs you\n- Post the Slack follow-up -- the owner wanted it out today -- options: Post it | Skip it* | Draft only | Ask Sam | Later\n";
@@ -1020,62 +876,6 @@ fn a_links_card_with_a_long_title_and_meta_is_cut_not_overlapped() {
     }
 }
 
-fn stamp_drawn(panel: &Panel) -> bool {
-    panel.texts.iter().any(|(text, _)| text.starts_with("Checked "))
-}
-
-#[test]
-fn a_waiting_check_is_one_blue_line_with_a_stamp_and_no_check_again() {
-    let look = Look::Report(waiting_report(), STAMP);
-    let panel = tall(SMALL, 420.0, turn(look, Ok(())));
-    assert!(panel.drawn("Waiting"), "{:?}", panel.texts);
-    assert!(
-        panel.drawn("Waiting until Wed 28 Oct: Live list across a day boundary"),
-        "{:?}",
-        panel.texts
-    );
-    assert!(!panel.drawn("Check again") && !panel.drawn("Ask agent to fix"));
-    assert!(stamp_drawn(&panel), "{:?}", panel.texts);
-}
-
-#[test]
-fn a_waiting_check_asks_to_be_checked_again_once_its_day_comes() {
-    let look = Look::Report(waiting_report(), STAMP);
-    let due = LastTurn { today: Date::parse("2026-10-28").unwrap(), ..turn(look, Ok(())) };
-    let panel = tall(SMALL, 420.0, due);
-    assert!(panel.drawn("Not verified"), "{:?}", panel.texts);
-    assert!(panel.drawn("Check again"));
-    assert!(!panel.drawn("Waiting until Wed 28 Oct: Live list across a day boundary"));
-}
-
-#[test]
-fn a_check_that_runs_again_keeps_its_card_and_shows_a_button_that_does_nothing() {
-    let look = Look::Checking(Some(blocked_report()));
-    let mut panel = tall(SMALL, 420.0, turn(look, Ok(())));
-    assert!(panel.drawn("Pushed: 2 commits not pushed"), "{:?}", panel.texts);
-    assert!(panel.drawn("Checking\u{2026}"), "{:?}", panel.texts);
-    assert!(!panel.drawn("Check again") && !stamp_drawn(&panel));
-    let at = panel.center_of("Ask agent to fix");
-    assert_eq!(panel.click(at), None);
-    let at = panel.center_of("Checking\u{2026}");
-    assert_eq!(panel.click(at), None);
-}
-
-#[test]
-fn an_answer_says_when_it_was_made_and_when_it_was_the_same() {
-    let again = Checked { same: true, ..STAMP };
-    for (checked, same) in [(STAMP, false), (again, true)] {
-        let look = Look::Report(blocked_report(), checked);
-        let panel = tall(SMALL, 420.0, turn(look, Ok(())));
-        assert!(stamp_drawn(&panel), "{:?}", panel.texts);
-        let said = panel
-            .texts
-            .iter()
-            .any(|(t, _)| t.starts_with("Checked ") && t.ends_with("same result"));
-        assert_eq!(said, same, "{:?}", panel.texts);
-        assert!(panel.drawn("Check again"));
-    }
-}
 fn archived(url: &str, title: &str, ago_min: i64, state: LinkState) -> Link {
     Link { state, ..shared(url, title, None, ago_min) }
 }
@@ -1333,7 +1133,7 @@ fn a_step_tidewatch_ticked_reads_done_with_by_tidewatch_and_one_the_agent_finish
 }
 
 #[test]
-fn the_jobs_the_links_and_the_last_turn_each_carry_their_own_age() {
+fn the_jobs_and_the_links_each_carry_their_own_age() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.size = vec2(420.0, 2600.0);
     panel.jobs = vec![
@@ -1347,16 +1147,14 @@ fn the_jobs_the_links_and_the_last_turn_each_carry_their_own_age() {
     ];
     panel.links = Some(five_links());
     panel.state.section = Section::Links;
-    panel.last_turn = Some(turn(blocked(), Ok(())));
     panel.blocks = Blocks {
         jobs: Some("1m ago".to_owned()),
         links: Some("5m ago".to_owned()),
-        turn: Some("3m ago".to_owned()),
         ..aged("2m ago")
     };
     panel.frame(Vec::new());
     panel.frame(Vec::new());
-    for (head, age) in [("Now", "1m ago"), ("LINKS", "5m ago"), ("Done check", "3m ago")] {
+    for (head, age) in [("Now", "1m ago"), ("LINKS", "5m ago")] {
         let head = rect_of(&panel, head);
         let age = rect_of(&panel, age);
         assert!((head.center().y - age.center().y).abs() < 4.0, "{head:?} {age:?}");
@@ -1451,7 +1249,6 @@ fn nothing_overlaps_or_runs_off_a_panel_from_200_to_360_wide_with_every_block_on
             }),
         ];
         panel.links = Some(with_archive());
-        panel.last_turn = Some(turn(blocked(), Ok(())));
         panel.blocks = Blocks {
             out_of_date: Some(Why::NeedsYouNoQuestion),
             since: Some("3 answers since".to_owned()),

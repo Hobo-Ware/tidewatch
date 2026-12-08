@@ -7,18 +7,34 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::Value;
 
-use crate::guard_run::GuardEnv;
 use crate::paths::{progress_file_beside, sent_file_beside};
 use crate::progress::State;
 use crate::progress_store;
 use crate::sent::{self, Reason, Record, because};
 
+pub const TAB_ENV: &str = "TIDEWATCH_GUARD_TAB";
 const TURN_FILE: &str = "ledger-turn";
 const ASKED_FILE: &str = "ledger-asked";
 const NOTES_FILE: &str = "notes.json";
 const TAIL_BYTES: u64 = 512 * 1024;
 
 pub const MESSAGE: &str = "Before you stop: your progress report wasn't updated this turn, or still says working. Save it with the final state, then stop without writing another message: your last message already reached the owner.";
+
+/// What a tab's launch needs to wake the hooks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LedgerCtx {
+    /// The Tidewatch binary that answers `--guard ledger`.
+    pub bin: PathBuf,
+    /// The tab's state folder, where the turn marks and the report live.
+    pub tab_dir: PathBuf,
+}
+
+impl LedgerCtx {
+    #[must_use]
+    pub fn env(&self) -> (String, String) {
+        (TAB_ENV.to_owned(), self.tab_dir.display().to_string())
+    }
+}
 
 /// What the guard asks of the agent at the end of a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,8 +195,8 @@ fn facts_of(stdin: &str, tab: &Path) -> Option<Facts> {
 /// Runs one hook. `stop` is the end of a turn, otherwise its start. Returns the exit code; the
 /// request, if any, is printed to stderr.
 #[must_use]
-pub fn run(stop: bool, stdin: &str, env: &GuardEnv) -> i32 {
-    let Some(tab) = env.tab.as_deref() else { return 0 };
+pub fn run(stop: bool, stdin: &str, tab: Option<&Path>) -> i32 {
+    let Some(tab) = tab else { return 0 };
     if !stop {
         let _ = note_turn(tab);
         return 0;

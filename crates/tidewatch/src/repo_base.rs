@@ -8,7 +8,6 @@ use tidewatch_core::limited;
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::prefs::StartFrom;
 use tidewatch_core::start_base;
-use tidewatch_core::test_command;
 use tidewatch_core::worktree::{local_branches, taken_names};
 
 use crate::jobs::Jobs;
@@ -62,8 +61,6 @@ pub(crate) struct RepoFacts {
     pub(crate) remote_default: Option<String>,
     pub(crate) branches: Vec<String>,
     pub(crate) taken: HashSet<String>,
-    pub(crate) test_command: Option<String>,
-    pub(crate) test_why: Option<String>,
 }
 
 impl RepoFacts {
@@ -80,11 +77,8 @@ impl RepoFacts {
     }
 
     fn look(repo: &Path, paths: Option<&TidewatchPaths>) -> Self {
-        let tests = test_command::plan(repo);
         Self {
             taken: paths.map_or_default(|paths| taken_names(paths, repo)),
-            test_command: tests.as_ref().map(|plan| plan.command.clone()),
-            test_why: tests.map(|plan| plan.why),
             ..Self::start_facts(repo)
         }
     }

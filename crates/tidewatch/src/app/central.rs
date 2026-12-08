@@ -38,7 +38,6 @@ impl Tidewatch {
             .collect();
         let mut overview = overview::build(places);
         self.add_pr_pills(&mut overview);
-        self.add_done_check_tags(&mut overview);
         self.add_looks(&mut overview);
         overview
     }
@@ -296,7 +295,6 @@ impl Tidewatch {
         }
         self.show_status_line(ui, &mut areas.terminal);
         self.show_pr_strip(ui, &mut areas.terminal, ctx, active_id);
-        self.show_comment_strip(ui, &mut areas.terminal, active_id);
         let agent_name = self.tabs.items()[self.tabs.active()]
             .pane
             .agent

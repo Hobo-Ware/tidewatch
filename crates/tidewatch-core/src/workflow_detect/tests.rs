@@ -27,7 +27,7 @@ const REPO_RULES: &str = "\
 
 #[test]
 fn the_owners_real_rules_give_rebase_and_fixup_with_their_evidence() {
-    let found = detect(&[owner(OWNER_RULES)], false);
+    let found = detect(&[owner(OWNER_RULES)]);
     assert_eq!(found.workflow(), Workflow::default());
     assert_eq!(
         found.catch_up.source.line(),
@@ -42,7 +42,7 @@ fn the_owners_real_rules_give_rebase_and_fixup_with_their_evidence() {
 #[test]
 fn the_repo_rule_files_are_evidence_too_and_interactive_rebase_is_not_a_rule() {
     let docs = [repo(".agents/rules/workflow.md", REPO_RULES)];
-    let found = detect(&docs, false);
+    let found = detect(&docs);
     assert_eq!(found.fixes.value, Fixes::Fixup);
     assert!(
         matches!(&found.fixes.source, Source::Found { file, .. } if file == ".agents/rules/workflow.md")
@@ -54,7 +54,7 @@ fn the_repo_rule_files_are_evidence_too_and_interactive_rebase_is_not_a_rule() {
 #[test]
 fn the_message_that_caused_the_incident_reads_as_merge() {
     let text = "Fetch, merge origin/main into this branch, resolve the conflicts. Do not rebase or force-push.";
-    let found = detect(&[repo("CLAUDE.md", text)], false);
+    let found = detect(&[repo("CLAUDE.md", text)]);
     assert_eq!(found.catch_up.value, CatchUp::Merge);
     assert_eq!(found.catch_up.source.line(), "found: \"Do not rebase or force-push\" in CLAUDE.md");
 }
@@ -65,7 +65,7 @@ fn a_repo_line_that_names_the_method_beats_the_owners_file() {
         owner("Rebase onto origin/main before you push."),
         repo("AGENTS.md", "Catch up with `git merge origin/main`; history stays as it happened."),
     ];
-    let found = detect(&docs, false);
+    let found = detect(&docs);
     assert_eq!(found.catch_up.value, CatchUp::Merge);
     assert_eq!(
         found.catch_up.source,
@@ -79,7 +79,7 @@ fn a_repo_hint_never_beats_an_owner_line_that_names_the_method() {
         repo("AGENTS.md", "Never force-push shared branches."),
         owner("Rebase onto origin/main before you push."),
     ];
-    let found = detect(&docs, false);
+    let found = detect(&docs);
     assert_eq!(found.catch_up.value, CatchUp::Rebase);
     assert!(
         matches!(&found.catch_up.source, Source::Found { file, .. } if file == "~/.claude/CLAUDE.md")
@@ -90,8 +90,8 @@ fn a_repo_hint_never_beats_an_owner_line_that_names_the_method() {
 fn a_repo_hint_beats_an_owner_hint_and_stands_alone_when_nothing_else_speaks() {
     let docs =
         [owner("Prefer a linear history."), repo("AGENTS.md", "Never force-push shared branches.")];
-    assert_eq!(detect(&docs, false).catch_up.value, CatchUp::Merge);
-    assert_eq!(detect(&docs[..1], false).catch_up.value, CatchUp::Rebase);
+    assert_eq!(detect(&docs).catch_up.value, CatchUp::Merge);
+    assert_eq!(detect(&docs[..1]).catch_up.value, CatchUp::Rebase);
 }
 
 #[test]
@@ -100,9 +100,9 @@ fn equal_evidence_in_two_files_goes_to_the_first_file() {
         repo("CLAUDE.md", "Merge origin/main into your branch."),
         repo("AGENTS.md", "Rebase onto origin/main."),
     ];
-    assert_eq!(detect(&docs, false).catch_up.value, CatchUp::Merge);
+    assert_eq!(detect(&docs).catch_up.value, CatchUp::Merge);
     let reversed = [docs[1].clone(), docs[0].clone()];
-    assert_eq!(detect(&reversed, false).catch_up.value, CatchUp::Rebase);
+    assert_eq!(detect(&reversed).catch_up.value, CatchUp::Rebase);
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn catch_up_phrases_table() {
         ("No force pushes.", Some(CatchUp::Merge)),
     ];
     for (line, want) in cases {
-        let found = detect(&[repo("CLAUDE.md", line)], false);
+        let found = detect(&[repo("CLAUDE.md", line)]);
         let got =
             matches!(found.catch_up.source, Source::Found { .. }).then_some(found.catch_up.value);
         assert_eq!(got, want, "{line:?}");
@@ -146,7 +146,7 @@ fn fixes_phrases_table() {
         ("Commit often.", None),
     ];
     for (line, want) in cases {
-        let found = detect(&[repo("CLAUDE.md", line)], false);
+        let found = detect(&[repo("CLAUDE.md", line)]);
         let got = matches!(found.fixes.source, Source::Found { .. }).then_some(found.fixes.value);
         assert_eq!(got, want, "{line:?}");
     }
@@ -168,7 +168,7 @@ fn pull_request_phrases_table() {
         ("Write drafts of the release notes.", None),
     ];
     for (line, want) in cases {
-        let found = detect(&[repo("CLAUDE.md", line)], false);
+        let found = detect(&[repo("CLAUDE.md", line)]);
         let got = matches!(found.pull_requests.source, Source::Found { .. })
             .then_some(found.pull_requests.value);
         assert_eq!(got, want, "{line:?}");
@@ -176,16 +176,8 @@ fn pull_request_phrases_table() {
 }
 
 #[test]
-fn the_draft_guard_decides_the_pull_request_whatever_the_text_says() {
-    let docs = [repo("CLAUDE.md", "Never open a PR as a draft.")];
-    let found = detect(&docs, true);
-    assert_eq!(found.pull_requests.value, PullRequests::Draft);
-    assert_eq!(found.pull_requests.source.line(), "found: the Draft PRs guard is on for this repo");
-}
-
-#[test]
 fn with_nothing_found_the_defaults_say_so() {
-    let found = detect(&[], false);
+    let found = detect(&[]);
     assert_eq!(found.workflow(), Workflow::default());
     for line in
         [found.catch_up.source.line(), found.fixes.source.line(), found.pull_requests.source.line()]
@@ -201,7 +193,7 @@ fn a_quote_is_cut_to_a_short_readable_stretch() {
         "word ".repeat(30),
         "tail ".repeat(40)
     );
-    let found = detect(&[repo("CLAUDE.md", &long)], false);
+    let found = detect(&[repo("CLAUDE.md", &long)]);
     let Source::Found { quote, .. } = found.catch_up.source else { panic!("no evidence") };
     assert!(quote.starts_with("merge origin/main") && quote.ends_with("..."), "{quote}");
     assert!(quote.chars().count() < 100, "{quote}");

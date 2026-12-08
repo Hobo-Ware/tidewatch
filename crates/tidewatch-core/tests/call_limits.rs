@@ -1,19 +1,14 @@
-//! A `git` or `gh` that never answers ends as a failure that names the limit, for the callers whose
-//! stuck state the owner sees: the PR look and the done check. The tools are
-//! scripts that sleep; the limit is short so no test waits a minute.
+//! A `gh` that never answers ends as a failure that names the limit, for the caller whose stuck
+//! state the owner sees: the PR look. The tools are scripts that sleep; the limit is short so no test waits a minute.
 
 mod common;
 
 use std::ffi::OsString;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{commit_file, git_available, ok, repos, write_executable_from_a_child};
-use tidewatch_core::civil_date::Date;
-use tidewatch_core::done_check::{Input, Kind, PrFact, Status, run};
+use common::write_executable_from_a_child;
 use tidewatch_core::pr_gh::poll;
 use tidewatch_core::tools::{GhError, Tools};
-use tidewatch_core::workflow_profile::Checks;
 
 const LIMIT: Duration = Duration::from_millis(300);
 
@@ -53,58 +48,5 @@ fn a_gh_that_never_answers_ends_a_pr_look_as_stopped_with_the_limit_named() {
     assert_eq!(
         result,
         Err(GhError::Stopped("gh took longer than 300 ms and was stopped".to_owned()))
-    );
-}
-
-fn line(report: &tidewatch_core::done_check::Report, kind: Kind) -> (Status, String) {
-    let line = report.lines.iter().find(|line| line.kind == kind).unwrap();
-    (line.status, line.detail.clone())
-}
-
-fn check(tools: &Tools, dir: &Path) -> tidewatch_core::done_check::Report {
-    let today = Date::parse("2026-10-27").unwrap();
-    quickly(|| {
-        run(&Input {
-            tools,
-            dir,
-            branch: "agent/x",
-            pr: PrFact::Number(42),
-            unverified: Some(Vec::new()),
-            today,
-            checks: Checks::OFF,
-            repo: dir,
-            plan: None,
-            verified: None,
-        })
-    })
-}
-
-#[test]
-fn a_gh_that_never_answers_leaves_the_pull_request_check_unknown_with_the_reason() {
-    if !git_available() {
-        return;
-    }
-    let r = repos();
-    ok(&r.work, &["checkout", "-q", "-b", "agent/x"]);
-    commit_file(&r.work, "a.txt", "one\n", "feat: a");
-    let gh = Hung::new(&["gh"]);
-    let report = check(&gh.tools(), &r.work);
-    assert_eq!(
-        line(&report, Kind::PullRequest),
-        (Status::Unknown, "gh took longer than 300 ms and was stopped".to_owned())
-    );
-}
-
-#[test]
-fn a_git_that_never_answers_leaves_the_committed_check_unknown_with_the_reason() {
-    let git = Hung::new(&["git"]);
-    let dir = tempfile::tempdir().unwrap();
-    let report = check(&git.tools(), dir.path());
-    assert_eq!(
-        line(&report, Kind::Committed),
-        (
-            Status::Unknown,
-            "cannot read the work tree: git took longer than 300 ms and was stopped".to_owned()
-        )
     );
 }

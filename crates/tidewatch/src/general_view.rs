@@ -2,15 +2,13 @@
 //! sections.
 
 use egui::Ui;
-use tidewatch_core::guards::GuardPrefs;
 use tidewatch_core::prefs::{
-    ChatPrefs, CloseEnter, DoneCheckPrefs, FETCH_MINUTES, GitPrefs, GithubPrefs, KeepAwakePrefs,
+    ChatPrefs, CloseEnter, FETCH_MINUTES, GitPrefs, GithubPrefs, KeepAwakePrefs,
     NewTabPrefs, ParkAfter, ResumeAgents, TabsPrefs,
 };
 
 use crate::font_view;
 use crate::github_view;
-use crate::guards_view;
 use crate::login_item;
 use crate::macos::LoginItem;
 use crate::new_tab_prefs_view::{self, ProfileOption};
@@ -38,15 +36,11 @@ pub(crate) struct General {
     pub(crate) new_tab: NewTabPrefs,
     pub(crate) tabs: TabsPrefs,
     pub(crate) git: GitPrefs,
-    pub(crate) done_check: DoneCheckPrefs,
     pub(crate) chat: ChatPrefs,
     pub(crate) keep_awake: KeepAwakePrefs,
     pub(crate) budget: BudgetState,
     /// `None` where Amphetamine has no lid mode (Linux): the row is not offered.
     pub(crate) touch_id: Option<TouchId>,
-    pub(crate) guards: GuardPrefs,
-    /// The repo on show, when it is one: a guard rule can be set for it alone.
-    pub(crate) guards_repo: Option<guards_view::Repo>,
     pub(crate) profiles: Vec<ProfileOption>,
     /// The active repo's remote default branch, for the Start from label.
     pub(crate) default_branch: Option<String>,
@@ -108,7 +102,6 @@ pub(crate) fn page(
     )
     .map(Action::NewTab);
     let tabs = tabs_card(ui, general.tabs).map(Action::Tabs);
-    let done_check = done_check_card(ui, general.done_check.enabled).map(Action::DoneCheck);
     let chat = chat_card(ui, general.chat).map(Action::AnimateEmoji);
     let keep_awake = keep_awake_card(ui, general.keep_awake.enabled, general.touch_id).map(
         |change| match change {
@@ -124,8 +117,6 @@ pub(crate) fn page(
             let repo = general.workflow.as_ref()?.path.clone();
             Some(Action::Workflow { repo, workflow })
         });
-    let guards =
-        guards_view::card(ui, &general.guards, general.guards_repo.as_ref()).map(Action::Guards);
     let sync = sync_view::card(ui, sync, &general.sync).map(Action::Sync);
     let updates = updates_view::section(ui, updates).map(Action::Updates);
     about_card(ui, &general.on_time);
@@ -139,14 +130,12 @@ pub(crate) fn page(
         .or(terminal)
         .or(new_tab)
         .or(tabs)
-        .or(done_check)
         .or(chat)
         .or(checklist)
         .or(keep_awake)
         .or(budget)
         .or(github)
         .or(workflow)
-        .or(guards)
         .or(sync)
         .or(updates)
 }
@@ -283,19 +272,6 @@ fn checklist_card(ui: &mut Ui, list: Option<&Checklist>) -> Option<Action> {
         );
     });
     edit.then_some(Action::EditChecklist)
-}
-
-pub(crate) fn done_check_card(ui: &mut Ui, on: bool) -> Option<bool> {
-    let mut changed = None;
-    section(ui, "Done check", |ui| {
-        changed = switch_row(
-            ui,
-            "Check the work when an agent says it is done",
-            "Looks at whether the work is committed, pushed and its pull request is green, and shows Done, Blocked or Not verified on the tab. It never changes anything.",
-            on,
-        );
-    });
-    changed
 }
 
 /// What the Token budget card shows: the save mode switch, and whether any plan limit reading

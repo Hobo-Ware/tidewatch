@@ -634,7 +634,7 @@ mod tests {
         let said = || Record {
             at_ms: 1_000,
             typed: true,
-            ..Record::new(Reason::DoneCheck, "the done check found something", "Fix  it", None)
+            ..Record::new(Reason::Resume, "the agent was resumed", "Fix  it", None)
         };
 
         let mut tokens_first = Reader::for_agent("claude", None, PathBuf::from("/w"));

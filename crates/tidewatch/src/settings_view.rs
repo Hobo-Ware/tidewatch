@@ -45,8 +45,6 @@ pub(crate) enum Action {
     Tabs(tidewatch_core::prefs::TabsPrefs),
     /// The Git card changed something: both of its choices. Applies at once too.
     Git(tidewatch_core::prefs::GitPrefs),
-    /// The Done check switch moved: the new value. Applies at once too.
-    DoneCheck(bool),
     /// The Chat switch for animated emoji moved: the new value. Applies at once too.
     AnimateEmoji(bool),
     /// The Chat card's Turns control moved: how much of each turn the Reader shows. Applies at once too.
@@ -57,8 +55,6 @@ pub(crate) enum Action {
     TouchId(crate::touch_id_view::Click),
     /// The GitHub card changed something: all of its choices. Applies at once too.
     Github(tidewatch_core::prefs::GithubPrefs),
-    /// A Guards switch or the private repo list changed. Applies at once too.
-    Guards(crate::guards_view::Change),
     /// A font was picked for the terminal. Applies at once too.
     TerminalFont(tidewatch_core::prefs::FontChoice),
     TerminalCopyOnSelect(bool),
