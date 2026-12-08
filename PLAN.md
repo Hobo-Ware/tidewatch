@@ -615,6 +615,21 @@ Progress (2026-12-05, branch `phase-11-8-chat-first`): step 8 built. The tab str
 
 Exit: every screen on the board exists in the app; the replay gives 3 Needs you rows; a usage limit shows Paused; long jobs show a percent and an ETA everywhere; two accounts run at once; the preview pane opens HTML, images and PDF; all gates green; README, site and `docs/layout.md` updated.
 
+### Phase 12: first principles, a stable agent manager
+
+Goal (owner, 2026-12-08): "a super stable agent management tool, reliable and consistent". Tidewatch keeps only what serves six jobs: (1) recall: each agent's plan, where it is in it and its progress, from its `update_progress` report; (2) overview: how everyone is doing and who needs the owner; (3) any folder, git or not, a worktree only when asked; (4) a chat box that is never blocked or hidden; (5) agent replies shown as written, no forced end block, nothing folded away; (6) a new agent is a provider (Claude, Codex, ...), a model and a permission level, with per-provider defaults in Settings; profiles go. Inventory of every module with a keep, cut or shrink call: `~/Documents/tidewatch/simplify/inventory.md`.
+
+Steps:
+
+1. Done: the owner's house-style file loses the retired end-of-turn block and tools sections on launch; the reply box always shows and sends (a reply during a menu waits in the send line, text sent while a question card is open answers it in the owner's words).
+2. Flat chat: every agent text of a turn drawn in full and in order; the work between two texts is one quiet line that opens to its steps; the end block, report card, earlier-report rows, fold row and the Answers / Updates / Everything density go.
+3. Cuts picked by the owner (1, 2, 3, 4, 8, 12 of the list): Meeseeks, Take over, Retarget, Recently closed, Remote pill, stdusk import, Done check, git/gh guards, comment guard, auto-parking, schedule, due-today nudges and To-dos. Message all agents stays and must work end to end.
+4. Profiles become per-provider defaults: `[provider.<id>]` model, effort and permission level; the new-agent form picks provider, model and level directly; a saved session or `profiles.toml` from older versions still loads.
+5. Any folder: a tab runs in the folder it was opened on; a worktree is an option of the new-agent form, not the rule; the history and diff panes show only in a git repo.
+6. Reliability: every kept send, status and answer path gets an end-to-end test on a real pty; screen reads and key presses stay only as the logged fallback where a hook or a structured channel answers; Codex through its app-server and the other CLIs through ACP (`docs/research/agent-channels-2026-12.md`), Claude stays on hooks plus the transcript until the Agent SDK terms allow a claude.ai login.
+
+Exit: the six jobs work on the owner's real repos; fmt, clippy and the workspace tests green; README, site and `docs/layout.md` describe only what is left.
+
 ## 6. Risks and mitigations
 
 | Risk | Mitigation |
@@ -696,6 +711,8 @@ Exit: every screen on the board exists in the app; the replay gives 3 Needs you 
   3. **A held call and the listener.** The 75 s `IDLE_TIMEOUT` is a read timeout; nothing reads the socket while a call is held, so it does not apply. The wait polls the connection every 500 ms, so a client that hangs up ends the wait (an integration test closes the socket and sees the channel close). A listener test holds a call, answers 700 ms later and checks the same connection still serves a `ping`.
 
 ## Deviations log
+
+- **2026-12-08, Phase 12 simplification (owner, branch `agent/goal-simplify-tidewatch-first`):** the owner: "simplify tidewatch to first principles ... remove concepts such as profiles", then picked the cuts "1, 2, 3, 4 (although I still wanna keep message all agents HOWEVER IT MUST WORK!!!) 8 12 can go", and "The goal is to have a super stable agent management tool, reliable and consistent". This reopens three Phase 11 constraints: a worktree per agent becomes optional (job 3), profiles go (job 6), and the turn card with its folds goes (job 5). Amphetamine, PR watching, services, jobs, links, avatars, accounts, settings sync and the handoff restart stay (not picked).
 
 - **2026-12-07, chat list footer without the repo hint line (branch `agent/today-check-face`):** the board's "Window and chat list" screen draws a quiet `Repos ⌃⌘[ ⌃⌘] · ⌘K` line under New agent. The app spells keys as words everywhere (`Cmd+Ctrl+[`), so that line is wider than the chat list; Cmd+K already shows in the Find an agent field and the repo keys are in the palette and `docs/shortcuts.md`. The line is left out. The New agent button keeps the shared compact primary button rather than the board's full-width one.
 - **2026-12-04, chat-first redesign agreed (owner, branch `agent/goal-analyze-tidewatch-propose`):** the owner reviewed the proposal and the screens board ("Overall looks great!", "so far this is looking quite awesome") and asked to build it as Phase 11. Agreed: the chat list replaces the tab strip and the History card becomes a right pane with a preview tab (D-level layout change); the Overview becomes Today and its inbox counts only real asks; a usage limit is Paused, not Failed; "Let's chat about this" sends only the owner's words; long jobs always show a percent and an ETA; several accounts through per-account config folders; structured channels replace screen reads where a CLI offers them. Kept as they are: worktree isolation, repo separation and every repo switch, the Amphetamine chip, tablet and menu ("I hope we keep the current amphetamine chip and designs"), every fold (now saved). Open: Claude through the Agent SDK waits on Anthropic's terms for a claude.ai login. Grounding in `docs/research/chat-first-findings.md`.
