@@ -119,7 +119,6 @@ impl Tidewatch {
         self.drive_dev_see();
         self.drive_dev_form_start(ctx);
         self.drive_restore(ctx, now, None);
-        self.drive_takeover(ctx, now);
         self.drive_retarget(ctx, now);
         self.drive_closed(ctx);
         self.drive_repo_close(ctx);
@@ -163,11 +162,7 @@ impl Tidewatch {
             && self.overview
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
-            if self.takeover.line_open() {
-                self.takeover.fold_line();
-            } else {
-                toggle_overview = true;
-            }
+            toggle_overview = true;
         }
         FrameIntent {
             active_id,
@@ -211,7 +206,7 @@ impl Tidewatch {
             || !self.pending_pastes.is_empty()
             || self.flow.modal_open()
             || self.services_ui.dialog_open();
-        let dialog = if self.closing.is_some() || self.takeover.dialog_open() {
+        let dialog = if self.closing.is_some() {
             Dialog::TabChoice
         } else if other {
             Dialog::Other
@@ -274,7 +269,6 @@ impl Tidewatch {
             Command::Shortcuts => self.toggle_shortcuts_settings(),
             Command::OpenRepo => self.run_repo_command(RepoCommand::Open, ctx),
             Command::Palette => self.toggle_palette(),
-            Command::MoveSessions => self.run_move_sessions(ctx),
             Command::Amphetamine => self.run_amphetamine(ctx),
             Command::Away => self.flip_away(ctx),
             Command::Confirm => {}

@@ -45,7 +45,6 @@ mod stdusk;
 pub(crate) mod strip;
 mod subagents;
 mod tabs;
-mod takeover;
 mod terminal;
 mod terminal_split;
 mod todos;
@@ -92,7 +91,6 @@ use crate::dev_panes::DevPanes;
 use crate::dev_reader::DevReader;
 use crate::dev_screenshot::DevScreenshot;
 use crate::dev_session::DevSession;
-use crate::dev_takeover::DevTakeover;
 use crate::dev_view::{DevCopy, DevKeys, DevPaste, DevScroll, DevView};
 use crate::dev_worktree::DevWorktree;
 use crate::done_check_glue;
@@ -141,8 +139,6 @@ use crate::subagents_glue;
 use crate::sync_glue;
 use crate::tab_view::TabView;
 use crate::tabs::Tabs;
-use crate::takeover::Takeover;
-use crate::takeover_jobs;
 use crate::terminal_font;
 use crate::toast::Toast;
 use crate::trust_glue::Trust;
@@ -183,12 +179,9 @@ pub(crate) struct Tidewatch {
     workspace_jobs: Jobs<Workspace>,
     group_merge: merge_groups::Host,
     stdusk_jobs: Jobs<stdusk::Done>,
-    takeover: Takeover,
-    takeover_jobs: Jobs<takeover_jobs::Done>,
     retarget: crate::retarget_glue::Host,
     closed: closed_state::State,
     closed_jobs: Jobs<closed_jobs::Done>,
-    dev_takeover: Option<DevTakeover>,
     picker: Picker,
     open_link: Option<OpenLink>,
     link_jobs: Jobs<LinkDone>,
@@ -468,13 +461,9 @@ impl Tidewatch {
             workspace_jobs: Jobs::new(),
             group_merge: merge_groups::Host::new(),
             stdusk_jobs: Jobs::new(),
-            takeover: Takeover::with_recent_open(DevTakeover::recent_open_from_env())
-                .with_line_open(DevTakeover::line_open_from_env()),
-            takeover_jobs: Jobs::new(),
             retarget: crate::retarget_glue::Host::from_env(),
             closed: closed_state::State::default(),
             closed_jobs: Jobs::new(),
-            dev_takeover: DevTakeover::from_env(),
             picker: Picker::new(),
             open_link: None,
             link_jobs: Jobs::new(),

@@ -1,6 +1,6 @@
 //! The right rail of the Today screen: Coming up, then the folded sections (what waits on an event,
 //! what is parked, Finished today) under one another, each opening in place.
-//! Running elsewhere is drawn under them by the caller. When the rail stacks under the main column,
+//! When the rail stacks under the main column,
 //! the column draws Coming up (`coming_up`) and the rail starts at the folded sections.
 
 use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};

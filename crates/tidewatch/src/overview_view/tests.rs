@@ -86,7 +86,7 @@ impl Screen {
         };
         let output = self.ctx.run_ui(raw, |ui| {
             let area = ui.max_rect();
-            out = show(ui, area, &self.data, &mut self.state, &sections, |_| {});
+            out = show(ui, area, &self.data, &mut self.state, &sections);
         });
         let mut found = Vec::new();
         let mut boxes = Vec::new();

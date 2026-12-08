@@ -20,7 +20,7 @@ use crate::tab_view::TabView;
 use crate::tabs::Action;
 use crate::{
     agenda, agent_status_line, brand, delivery_view, layout, overview, overview_fake,
-    overview_inbox, overview_view, reader_glue, takeover_view, welcome_view,
+    overview_inbox, overview_view, reader_glue, welcome_view,
 };
 use tidewatch_core::question::{Given, Reply};
 
@@ -142,11 +142,9 @@ impl Tidewatch {
         self.open_pasted_link(ctx);
         let home = self.paths.as_ref().and_then(|paths| paths.root().parent());
         let recent = self.welcome.as_deref().unwrap_or_default();
-        let elsewhere = self.takeover_welcome_line();
-        match welcome_view::show(ui, area, recent, home, elsewhere) {
+        match welcome_view::show(ui, area, recent, home) {
             Some(welcome_view::Action::Open) => frame.repo_command = Some(RepoCommand::Open),
             Some(welcome_view::Action::Recent(dir)) => frame.open_dir = Some(dir),
-            Some(welcome_view::Action::MoveSessions) => self.open_batch(ctx),
             None => {}
         }
         self.show_toast_pill(ui);
@@ -176,13 +174,6 @@ impl Tidewatch {
         } else {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
-        let card = match &fake {
-            Some(fake) => Some(fake.takeover.clone()),
-            None => self.takeover_card(),
-        };
-        let reveal = card.is_some() && self.takeover.take_reveal();
-        let line_open = self.takeover.line_open();
-        let mut clicked = None;
         let days = if let Some(fake) = &fake {
             fake.agenda.clone()
         } else {
@@ -203,11 +194,7 @@ impl Tidewatch {
         let mut state = std::mem::take(&mut self.overview_state);
         state.opened = self.today_folds.of(&repo).to_vec();
         let opened = state.opened.clone();
-        let out = overview_view::show(ui, area, &data, &mut state, &sections, |ui| {
-            if let Some(card) = &card {
-                clicked = takeover_view::line(ui, card, line_open, reveal);
-            }
-        });
+        let out = overview_view::show(ui, area, &data, &mut state, &sections);
         if state.opened != opened {
             self.today_folds.set(&repo, state.opened.clone());
         }
@@ -234,9 +221,6 @@ impl Tidewatch {
                 jump = Some(tab);
             }
             None => {}
-        }
-        if let Some(action) = clicked {
-            self.takeover_click(action, ctx);
         }
         if let Some(tab) = jump
             && let Some(index) = self.tabs.index_of(tab)

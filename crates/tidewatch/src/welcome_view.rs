@@ -2,16 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{
-    Align, Align2, CornerRadius, Layout, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2,
-    vec2,
-};
+use egui::{Align2, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 
 use crate::brand;
 use crate::mascot::{self, Pose};
 use crate::screen_kit::{
-    Size, body, clickable, heading, keyed_button_width, mono, paint_pill_card,
-    primary_button_keyed, quiet_button, selection_row,
+    Size, body, clickable, heading, keyed_button_width, mono, primary_button_keyed, selection_row,
 };
 use crate::screen_kit::{TEXT_BODY, TEXT_TITLE};
 use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG};
@@ -22,16 +18,12 @@ const COLUMN_W: f32 = 560.0;
 const INTRO_H: f32 = 65.0;
 const MASCOT_H: f32 = 132.0;
 const ROW_H: f32 = 46.0;
-const SESSIONS_H: f32 = 44.0;
-const SESSIONS_GAP: f32 = 18.0;
 const OPEN_LABEL: &str = "Open repo...";
 const OPEN_SLOT: f32 = Size::Regular.height() + 2.0;
 
 pub(crate) enum Action {
     Open,
     Recent(PathBuf),
-    /// Review the agent sessions found in other terminals.
-    MoveSessions,
 }
 
 pub(crate) fn show(
@@ -39,14 +31,12 @@ pub(crate) fn show(
     area: Rect,
     recent: &[Recent],
     home: Option<&Path>,
-    elsewhere: Option<(usize, usize)>,
 ) -> Option<Action> {
     ui.painter().rect_filled(area, 0.0, brand::ground());
     let width = COLUMN_W.min(area.width() - 40.0);
     let rows = recent.len() as f32;
     let list_h = if recent.is_empty() { 0.0 } else { 26.0 + 22.0 + rows * (ROW_H + 4.0) };
-    let sessions_h = elsewhere.map_or(0.0, |_| SESSIONS_H + SESSIONS_GAP);
-    let total = MASCOT_H + 26.0 + INTRO_H + 26.0 + OPEN_SLOT + sessions_h + list_h + 26.0 + 20.0;
+    let total = MASCOT_H + 26.0 + INTRO_H + 26.0 + OPEN_SLOT + list_h + 26.0 + 20.0;
     let cx = area.center().x;
     let mut y = (area.center().y - total / 2.0).max(area.top() + 16.0);
     let mut action = None;
@@ -76,13 +66,6 @@ pub(crate) fn show(
         action = Some(Action::Open);
     }
     y += OPEN_SLOT + 26.0;
-    if let Some((running, idle)) = elsewhere {
-        let line = Rect::from_min_size(pos2(cx - width / 2.0, y), vec2(width, SESSIONS_H));
-        if sessions_line(ui, line, running, idle) {
-            action = Some(Action::MoveSessions);
-        }
-        y += SESSIONS_H + SESSIONS_GAP;
-    }
     if !recent.is_empty() {
         painter.text(
             pos2(cx - width / 2.0 + 12.0, y),
@@ -133,27 +116,6 @@ pub(crate) fn show(
     }
     hint(ui, pos2(cx, y));
     action
-}
-
-/// The line that says agent sessions run in other terminals, with the button that reviews them.
-fn sessions_line(ui: &mut Ui, rect: Rect, running: usize, idle: usize) -> bool {
-    paint_pill_card(ui.painter(), rect);
-    let noun = if running == 1 { "agent session runs" } else { "agent sessions run" };
-    ui.painter().text(
-        rect.left_center() + vec2(14.0, 0.0),
-        Align2::LEFT_CENTER,
-        format!("{running} {noun} in other terminals"),
-        body(13.0),
-        brand::soft(),
-    );
-    let mut inner = ui.new_child(
-        UiBuilder::new()
-            .id_salt("welcome_sessions")
-            .max_rect(rect.shrink2(vec2(12.0, 0.0)))
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    let label = if idle > 0 { "Move idle ones here" } else { "None are idle" };
-    quiet_button(&mut inner, label, idle > 0, Size::Compact).clicked()
 }
 
 fn open_button(ui: &mut Ui, top_center: Pos2) -> egui::Response {

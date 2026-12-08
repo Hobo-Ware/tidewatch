@@ -87,7 +87,6 @@ pub(crate) enum Command {
     OpenRepo,
     Palette,
     Confirm,
-    MoveSessions,
     Amphetamine,
     Away,
 }
@@ -124,14 +123,13 @@ impl Command {
             | Self::OpenRepo
             | Self::Palette
             | Self::Confirm
-            | Self::MoveSessions
             | Self::Amphetamine
             | Self::Away => None,
         }
     }
 
     fn global(self) -> bool {
-        !matches!(self, Self::Confirm | Self::MoveSessions | Self::Amphetamine | Self::Away)
+        !matches!(self, Self::Confirm | Self::Amphetamine | Self::Away)
     }
 
     /// A bare key the terminal and the text fields also want: it is only read, and so only taken
@@ -358,7 +356,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 44] = [
+pub(crate) const TABLE: [Entry; 43] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -580,7 +578,6 @@ pub(crate) const TABLE: [Entry; 44] = [
         Command::Confirm,
         (cmd(Key::Enter), ctrl(Key::Enter)),
     ),
-    unbound("move-sessions", "Move sessions to Tidewatch", Group::App, Command::MoveSessions),
     unbound("amphetamine", "Amphetamine", Group::App, Command::Amphetamine),
     unbound("away", "Toggle away", Group::App, Command::Away),
 ];
@@ -665,8 +662,8 @@ pub(crate) fn pressed(ctx: &egui::Context, gate: Gate) -> Vec<Command> {
     consume(ctx, Platform::CURRENT, wanted(gate))
 }
 
-/// The dialog over the window, if any. The close and take-over dialogs are the ones that also
-/// refuse the Settings, Overview and Focus chords.
+/// The dialog over the window, if any. The close dialog is the one that also
+/// refuses the Settings, Overview and Focus chords.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Dialog {
     #[default]
@@ -742,9 +739,7 @@ impl Gate {
             | Command::OpenRepo => !modal,
             Command::FindCommit => !modal && !self.overview && self.card == Card::History,
             Command::Palette => self.dialog == Dialog::None,
-            Command::Confirm | Command::MoveSessions | Command::Amphetamine | Command::Away => {
-                false
-            }
+            Command::Confirm | Command::Amphetamine | Command::Away => false,
         }
     }
 }

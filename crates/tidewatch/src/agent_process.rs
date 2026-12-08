@@ -1,6 +1,6 @@
 //! A backup for hooks that never came: while an agent tab's turn is believed open, ask the process
 //! list every two seconds whether the agent is still there. One `ps` answers for every tab, through
-//! the `System` seam the take-over scan already uses, so a fake stands in for it in tests.
+//! the `System` seam of `elsewhere_scan`, so a fake stands in for it in tests.
 
 use tidewatch_core::elsewhere::{ProcessTable, parse_ps};
 use tidewatch_core::elsewhere_scan::System;

@@ -26,10 +26,10 @@ use crate::retarget_glue::{DevOpen, Open};
 use crate::retarget_jobs::{self, Done, LookKey, LookSpec, Request, Retargeted};
 use crate::shell_agents::{EVERY_S, FAKE_SESSION, Probe, Remembered};
 use crate::tabs::{Action, MAIN_TITLE, Tab};
-use crate::takeover::END_WAIT_S;
 use tidewatch_core::folder_repos::tilde;
 
 const DEV_WAIT_S: f64 = 1.0e6;
+const END_WAIT_S: u64 = 5;
 const NOT_READY: &str = "Profiles are still loading.";
 
 fn is_shell(pane: &Pane<PtyTerm>) -> bool {

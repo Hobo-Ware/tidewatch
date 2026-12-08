@@ -71,7 +71,7 @@ fn every_command_has_its_own_chord_on_each_platform() {
         assert_eq!(labels.len(), bound.len(), "{platform:?}");
         let unbound: Vec<_> =
             TABLE.iter().filter(|entry| entry.chord(platform).is_none()).map(|e| e.id).collect();
-        assert_eq!(unbound, ["move-sessions", "amphetamine", "away"], "{platform:?}");
+        assert_eq!(unbound, ["amphetamine", "away"], "{platform:?}");
     }
 }
 
@@ -205,7 +205,6 @@ fn the_palette_lists_what_a_person_would_look_for() {
             "find-commit",
             "settings",
             "shortcuts",
-            "move-sessions",
             "amphetamine",
             "away"
         ]
@@ -588,7 +587,7 @@ mod gate {
     }
 
     #[test]
-    fn the_close_dialog_and_the_take_over_dialog_take_only_their_own_keys() {
+    fn the_close_dialog_takes_only_its_own_keys() {
         let got = allowed(Gate { dialog: Dialog::TabChoice, ..NONE });
         assert_eq!(got, Vec::<Command>::new());
     }
