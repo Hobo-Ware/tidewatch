@@ -193,10 +193,42 @@ pub fn ensure(paths: &TidewatchPaths) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(paths.config_dir())?;
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&file) {
         Ok(mut created) => created.write_all(DEFAULT_HOUSE_STYLE.as_bytes())?,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let text = std::fs::read_to_string(&file)?;
+            if let Some(kept) = without_retired_sections(&text) {
+                write_atomic(&file, &kept)?;
+            }
+        }
         Err(e) => return Err(e),
     }
     Ok(file)
+}
+
+/// Sections older defaults wrote into the owner's file: the forced end-of-turn block and the list of
+/// tools that no longer exist. They belong to Tidewatch, not the owner, so they are dropped.
+const RETIRED_SECTIONS: [&str; 2] = ["## End of every turn", "## Tidewatch tools"];
+
+/// The text without [`RETIRED_SECTIONS`], or `None` when it has none.
+fn without_retired_sections(text: &str) -> Option<String> {
+    let mut kept = Vec::new();
+    let mut skipping = false;
+    let mut dropped = false;
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            skipping = RETIRED_SECTIONS.contains(&line.trim_end());
+            dropped |= skipping;
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    if !dropped {
+        return None;
+    }
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
+    Some(format!("{}\n", kept.join("\n")))
 }
 
 /// The house style as a Copilot instructions file: `applyTo: "**"` front matter, then the text.
@@ -312,6 +344,31 @@ mod tests {
         std::fs::write(paths.house_style_file(), "").unwrap();
         ensure(&paths).unwrap();
         assert_eq!(std::fs::read_to_string(paths.house_style_file()).unwrap(), "");
+    }
+
+    #[test]
+    fn ensure_drops_the_retired_end_block_and_tools_sections_and_keeps_the_rest() {
+        let (_home, paths) = paths();
+        let old = "# Style\n\n## Answers\n\n- Be brief.\n\n## End of every turn\n\nFinish with:\n\n**Done**\n- x\n\n## Tidewatch tools\n\n- Call `stage_done`.\n\n## Mine\n\n- Keep this.\n";
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.house_style_file(), old).unwrap();
+        ensure(&paths).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths.house_style_file()).unwrap(),
+            "# Style\n\n## Answers\n\n- Be brief.\n\n## Mine\n\n- Keep this.\n"
+        );
+    }
+
+    #[test]
+    fn ensure_leaves_a_file_without_retired_sections_byte_for_byte() {
+        let (_home, paths) = paths();
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.house_style_file(), "## Answers\n\n- Be brief.\n\n\n").unwrap();
+        ensure(&paths).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths.house_style_file()).unwrap(),
+            "## Answers\n\n- Be brief.\n\n\n"
+        );
     }
 
     #[test]
