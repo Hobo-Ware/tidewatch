@@ -18,8 +18,8 @@ use crate::emoji_motion;
 use crate::job_model::clock_label;
 use crate::progress_ring::paint_spinner;
 use crate::reader_chat_view::{
-    self, AGENT_RADIUS, AVATAR_GAP, BUBBLE_PAD, LIVE_H, META_GAP, META_H, OUTER, Scene,
-    agent_markdown, agent_width, chat_text, is_fresh,
+    self, AVATAR_GAP, LIVE_H, META_GAP, META_H, OUTER, Scene, agent_markdown, agent_width,
+    chat_text, is_fresh,
 };
 use crate::reader_rows::{Asked, Kind, Row, Tool};
 use crate::reader_turns::{self, Beat, Group, Line, Part, Work, fold_open};
@@ -147,19 +147,15 @@ fn beat(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], beat: &Beat, column: f32)
     });
 }
 
+/// An agent text as plain text in the column, with no bubble around it (the approved board).
 fn message(ui: &mut Ui, text: &str, column: f32, fresh: bool) {
-    Frame::new()
-        .fill(brand::card())
-        .stroke(Stroke::new(1.0, brand::card_line()))
-        .corner_radius(AGENT_RADIUS)
-        .inner_margin(BUBBLE_PAD)
-        .show(ui, |ui| {
-            ui.set_width(column - f32::from(BUBBLE_PAD.left + BUBBLE_PAD.right) - 2.0);
-            chat_text(ui, |ui| {
-                let ctx = ui.ctx().clone();
-                emoji_motion::fresh_scope(&ctx, fresh, || agent_markdown(ui, text));
-            });
+    ui.vertical(|ui| {
+        ui.set_width(column);
+        chat_text(ui, |ui| {
+            let ctx = ui.ctx().clone();
+            emoji_motion::fresh_scope(&ctx, fresh, || agent_markdown(ui, text));
         });
+    });
 }
 
 fn paint_chevron(painter: &egui::Painter, center: egui::Pos2, down: bool, ink: Color32) {
