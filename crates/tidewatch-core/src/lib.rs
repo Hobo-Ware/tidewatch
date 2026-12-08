@@ -20,6 +20,7 @@ pub mod branch_files;
 pub mod branch_name;
 pub mod changes;
 pub mod checklist;
+pub mod checkpoint;
 pub mod civil_date;
 pub mod claude_memory;
 pub mod clock;
