@@ -52,10 +52,8 @@ const QUEUED_GAP: f32 = 6.0;
 pub(crate) const META_GAP: f32 = 6.0;
 pub(crate) const OUTER: f32 = 10.0;
 pub(crate) const LIVE_H: f32 = 32.0;
-pub(crate) const BUBBLE_PAD: Margin = Margin { left: 16, right: 16, top: 12, bottom: 12 };
 const USER_PAD: Margin = Margin { left: 16, right: 16, top: 10, bottom: 10 };
 const USER_RADIUS: CornerRadius = CornerRadius { nw: 16, ne: 16, se: 4, sw: 16 };
-pub(crate) const AGENT_RADIUS: CornerRadius = CornerRadius { nw: 4, ne: 16, se: 16, sw: 16 };
 fn user_fill() -> Color32 {
     brand::teal_nav()
 }
