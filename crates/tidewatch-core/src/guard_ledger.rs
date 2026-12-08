@@ -18,7 +18,7 @@ const ASKED_FILE: &str = "ledger-asked";
 const NOTES_FILE: &str = "notes.json";
 const TAIL_BYTES: u64 = 512 * 1024;
 
-pub const MESSAGE: &str = "Before you stop: your progress report wasn't updated this turn, or still says working. Send it with the final state.";
+pub const MESSAGE: &str = "Before you stop: your progress report wasn't updated this turn, or still says working. Save it with the final state, then stop without writing another message: your last message already reached the owner.";
 
 /// What the guard asks of the agent at the end of a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -360,7 +360,10 @@ mod tests {
         assert!(MESSAGE.is_ascii() && !MESSAGE.contains('\n'));
         assert_eq!(MESSAGE.matches("progress report").count(), 1);
         assert!(MESSAGE.starts_with("Before you stop:"));
-        assert!(MESSAGE.ends_with("Send it with the final state."));
+        assert!(
+            MESSAGE.contains("without writing another message"),
+            "a reminder must not make the agent repeat its answer"
+        );
         assert!(!MESSAGE.contains("GUARD"), "no shouting");
     }
 }
