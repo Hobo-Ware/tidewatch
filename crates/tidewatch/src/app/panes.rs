@@ -15,7 +15,6 @@ use crate::diff_pane::{PaneAction, PaneOut};
 use crate::file_view::{self, TerminalChip};
 use crate::folder_panel::{self, Shown};
 use crate::folder_view;
-use crate::last_turn::LastTurn;
 use crate::outbox::Send;
 use crate::pane_tabs::{self, Pick, Room};
 use crate::panel_blocks::{Blocks, Kept};
@@ -103,15 +102,6 @@ impl Tidewatch {
         folder_panel::folder_of(&self.workspaces[active.group], active).is_some()
     }
 
-    fn last_turn(&self, tab: u64) -> Option<LastTurn> {
-        LastTurn::of(
-            self.done_check_look(tab),
-            self.done_check_can_ask(tab),
-            crate::progress_glue::today(),
-        )
-        .map(|turn| LastTurn { owner_asks: !self.is_autonomous(tab), ..turn })
-    }
-
     fn apply_progress_action(
         &mut self,
         active_id: u64,
@@ -123,9 +113,6 @@ impl Tidewatch {
             Some(Action::CopyLink(url)) => {
                 ctx.copy_text(url);
                 self.show_toast("Link copied", ctx);
-            }
-            Some(Action::DoneCheck(action)) => {
-                self.apply_done_check(active_id, action, ctx, ctx.input(|i| i.time));
             }
             Some(Action::Ask { message, .. }) => {
                 let send = Send::by_hand(&message, Reason::StuckJob, because::STUCK_JOB);
@@ -146,7 +133,6 @@ impl Tidewatch {
         let pane_mode = self.pane_mode(active_id);
         let job_agent = self.job_agent(active_id);
         let stale = self.ledger_stale(active_id);
-        let last_turn = self.last_turn(active_id);
         let now_ms = wall_ms() as i64;
         let kept = Kept {
             jobs_ms: self
@@ -186,12 +172,7 @@ impl Tidewatch {
         let progress = agent.and_then(|_| {
             let known = self.progress.ledger(active_id);
             let links = self.link_live.board(active_id);
-            if known.is_none()
-                && open.is_empty()
-                && cards.is_empty()
-                && last_turn.is_none()
-                && links.is_none()
-            {
+            if known.is_none() && open.is_empty() && cards.is_empty() && links.is_none() {
                 return None;
             }
             let input = progress_view::Input {
@@ -206,7 +187,6 @@ impl Tidewatch {
                 time: ctx.input(|i| i.time),
                 animate: ctx.input(|i| i.viewport().focused.unwrap_or(true)),
                 first: self.new_tab_prefs.right_panel.into(),
-                last_turn,
                 shown: agent.and_then(|agent| agent.run.reported()),
                 links,
                 link_live: self.link_live.live(),

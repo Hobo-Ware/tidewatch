@@ -58,9 +58,7 @@ pub(crate) fn stand_in() -> Detected {
         fixes: Pick { value: Fixes::Fixup, source: found("--fixup", ".agents/rules/workflow.md") },
         pull_requests: Pick {
             value: PullRequests::Draft,
-            source: Source::Default {
-                why: "Tidewatch has always asked for drafts, and the Draft PRs guard (off by default) only refuses a pull request that is not one",
-            },
+            source: Source::Default { why: "Tidewatch has always asked for drafts" },
         },
     }
 }

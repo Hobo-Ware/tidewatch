@@ -622,11 +622,8 @@ mod tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Shape};
     use tidewatch_core::progress::Ledger;
 
-    use crate::done_check_glue::{Checked, Look};
-    use crate::last_turn::LastTurn;
     use crate::panel_blocks::Blocks;
     use crate::progress_state::TabLedger;
-    use tidewatch_core::done_check::{Kind, Line, Report, Status};
     use tidewatch_core::panel_view::Why;
 
     const LEDGER: &str = "# Goal\nShip it\n\n## Status\nstate: working\n\n## Checklist\n### 1. Build\n- [~] Write it\n\n## Needs you\n- Pick one\n";
@@ -640,7 +637,6 @@ mod tests {
         with_ledger: bool,
         stale: bool,
         face: Option<Arc<Avatar>>,
-        last_turn: Option<LastTurn>,
         shapes: Vec<egui::epaint::ClippedShape>,
         texts: Vec<(String, egui::Rect)>,
         out: Out,
@@ -660,7 +656,6 @@ mod tests {
                 with_ledger,
                 stale: false,
                 face: None,
-                last_turn: None,
                 shapes: Vec::new(),
                 texts: Vec::new(),
                 out: Out::default(),
@@ -685,7 +680,6 @@ mod tests {
             let face = self.face.clone();
             let pane = self.pane;
             let width = if pane.is_some() { 600.0 } else { 420.0 };
-            let last_turn = self.last_turn.clone();
             let no_live = std::collections::HashSet::new();
             let mut out = Out::default();
             let output = self.ctx.run_ui(raw, |ui| {
@@ -699,7 +693,6 @@ mod tests {
                     time: 0.0,
                     animate: false,
                     first: Side::Progress,
-                    last_turn: last_turn.clone(),
                     shown: None,
                     links: None,
                     link_live: &no_live,
@@ -864,12 +857,8 @@ mod tests {
         assert!(card.at("This branch").is_some());
     }
 
-    fn checked(detail: &str) -> LastTurn {
-        let line = Line { kind: Kind::Pushed, status: Status::Fail, detail: detail.to_owned() };
-        let report = Report { lines: vec![line], ..Report::default() };
-        let today = tidewatch_core::civil_date::Date::parse("2026-10-27").unwrap();
-        LastTurn::of(Some(Look::Report(report, Checked { at: 0, same: false })), Ok(()), today)
-            .unwrap()
+    fn with_ledger_text(card: &mut Card, text: &str) {
+        card.ledger = TabLedger { ledger: Ledger::parse(text), updated_ms: None };
     }
 
     fn dot_pixels(card: &Card) -> usize {
@@ -894,34 +883,30 @@ mod tests {
     }
 
     #[test]
-    fn a_new_done_check_puts_a_dot_on_progress_while_another_side_shows_and_showing_it_clears_it() {
+    fn a_new_question_puts_a_dot_on_progress_while_another_side_shows_and_showing_it_clears_it() {
         let mut card = Card::new(true);
-        card.last_turn = Some(checked("2 commits not pushed"));
+        with_ledger_text(&mut card, &LEDGER.replace("Pick one", "Pick two"));
         card.state.chosen = Some(Side::History);
         card.frame(Vec::new());
         assert_eq!(dot_pixels(&card), 1);
         let progress = card.at("Progress").unwrap();
         card.click(progress);
         assert_eq!(card.state.shown, Some(Side::Progress));
-        assert!(card.at("Pick one").is_some());
+        assert!(card.at("Pick two").is_some());
         let history = card.at("History").unwrap();
         card.click(history);
         assert_eq!(card.state.shown, Some(Side::History));
         assert_eq!(dot_pixels(&card), 0, "what Progress showed is not new again");
-        card.last_turn = Some(checked("3 commits not pushed"));
+        with_ledger_text(&mut card, &LEDGER.replace("Pick one", "Pick three"));
         card.frame(Vec::new());
-        assert_eq!(dot_pixels(&card), 1, "a different report is new");
+        assert_eq!(dot_pixels(&card), 1, "a different question is new");
     }
 
     #[test]
-    fn no_dot_without_a_done_check() {
+    fn no_dot_without_a_question() {
         let mut card = Card::new(true);
         card.state.chosen = Some(Side::History);
-        card.last_turn =
-            Some(LastTurn::of(Some(Look::Checking(None)), Ok(()), checked("x").today).unwrap());
-        card.frame(Vec::new());
-        assert_eq!(dot_pixels(&card), 0);
-        card.last_turn = None;
+        with_ledger_text(&mut card, "# Goal\nShip it\n\n## Status\nstate: working\n");
         card.frame(Vec::new());
         assert_eq!(dot_pixels(&card), 0);
     }

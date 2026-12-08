@@ -98,7 +98,7 @@ impl AgentTab {
         }
     }
 
-    /// A YOLO agent: its PR watch, done check, due items and delivery act on their own.
+    /// A YOLO agent: its PR watch, due items and delivery act on their own.
     pub(crate) fn autonomous(&self) -> bool {
         let yolo = self.launched.as_ref().map(|launched| launched.level);
         autonomous(yolo.unwrap_or(Level::Plan))

@@ -90,7 +90,7 @@ impl Tidewatch {
         self.drive_flow(ctx, now);
         self.drive_github_events(ctx, now);
         self.drive_pr(ctx, now);
-        self.drive_comments(ctx, now);
+        self.drive_report_reminder(ctx, now);
         self.drive_away(ctx, now);
         self.drive_progress(ctx);
         self.drive_parking(ctx);
@@ -101,7 +101,6 @@ impl Tidewatch {
         self.drive_subagents(ctx);
         self.drive_preview(ctx, now);
         self.drive_background(ctx, now);
-        self.drive_done_check(ctx, now);
         self.drive_panel();
         self.drive_keep_awake(ctx, now);
         self.drive_budget(ctx);

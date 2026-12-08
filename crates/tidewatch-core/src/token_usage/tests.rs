@@ -160,7 +160,11 @@ fn the_summary_names_tokens_cache_and_turns_and_stays_silent_before_the_first_ca
 }
 
 fn sent(text: &str, at_ms: i64) -> Record {
-    Record { at_ms, typed: true, ..Record::new(Reason::DoneCheck, "the done check", text, None) }
+    Record {
+        at_ms,
+        typed: true,
+        ..Record::new(Reason::Resume, "the agent was resumed", text, None)
+    }
 }
 
 fn turn(text: &str, started_ms: Option<i64>, output: u64) -> Turn {

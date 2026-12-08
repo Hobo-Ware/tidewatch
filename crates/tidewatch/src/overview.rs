@@ -80,8 +80,6 @@ pub(crate) struct Row {
     pub(crate) elapsed: f64,
     /// The tab's pull request: `#42 checks failed`, with its tone.
     pub(crate) pr: Option<(tidewatch_core::pr_status::Tone, String)>,
-    /// What the done check found, when it ran on the tab.
-    pub(crate) done_check: Option<(tidewatch_core::pr_status::Tone, &'static str)>,
     /// What the tab's ledger says, when it has one.
     pub(crate) look: Option<Look>,
     /// The tab's leading job as `21% \u{b7} 1h 52m`, when it has one.
@@ -212,7 +210,6 @@ pub(crate) fn collect<T>(
                 detail: agent.run.detail().map(str::to_owned),
                 elapsed: agent.run.elapsed(now),
                 pr: None,
-                done_check: None,
                 look: None,
                 job_line: None,
                 agents_running: 0,
@@ -551,7 +548,6 @@ pub(crate) fn test_row(id: u64, title: &str, place: &str, status: AgentStatus) -
         detail: None,
         elapsed: 0.0,
         pr: None,
-        done_check: None,
         look: None,
         job_line: None,
         agents_running: 0,
@@ -586,7 +582,6 @@ mod tests {
             detail: None,
             elapsed: 0.0,
             pr: None,
-            done_check: None,
             look: None,
             job_line: None,
             agents_running: 0,

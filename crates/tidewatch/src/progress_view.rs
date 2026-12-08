@@ -1,6 +1,6 @@
 //! The Progress panel in the History card, top to bottom: the goal, the status line, Waiting on
 //! you, the Needs you box, the Now card with every job once, then the Plan, Done, Decisions and
-//! Links tabs, and the done check. Which side a tab shows is kept here.
+//! Links tabs. Which side a tab shows is kept here.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -16,8 +16,6 @@ use tidewatch_core::progress::{Ledger, State};
 
 use crate::brand;
 use crate::job_model::Card;
-use crate::last_turn::LastTurn;
-use crate::last_turn_view;
 use crate::link_text::Text;
 use crate::link_view::{self, LinkView};
 use crate::panel_blocks::{self, Blocks};
@@ -180,7 +178,6 @@ impl Memory {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     Ask { job: u64, message: String },
-    DoneCheck(crate::done_check_view::Action),
     CopyLink(String),
 }
 
@@ -199,7 +196,6 @@ pub(crate) struct Input<'a> {
     pub(crate) animate: bool,
     /// The side shown first once a ledger exists.
     pub(crate) first: Side,
-    pub(crate) last_turn: Option<LastTurn>,
     /// The state the tab shows everywhere, when the agent reported one that still stands.
     pub(crate) shown: Option<State>,
     /// What the agent shared and Tidewatch found, kept for the life of the tab.
@@ -232,17 +228,13 @@ impl Input<'_> {
         }
     }
 
-    /// A number for what wants the owner's eye: a question and the last turn's done check. It
-    /// changes whenever either does, which is what makes them new.
+    /// A number for what wants the owner's eye: a question. It changes whenever the question
+    /// does, which is what makes it new.
     pub(crate) fn attention(&self) -> Option<u64> {
         use std::hash::{DefaultHasher, Hash, Hasher};
-        let turn = self.last_turn.as_ref().and_then(LastTurn::attention);
-        let asked = self.asked();
-        if turn.is_none() && asked.is_none() {
-            return None;
-        }
+        let asked = self.asked()?;
         let mut hasher = DefaultHasher::new();
-        (turn, asked).hash(&mut hasher);
+        asked.hash(&mut hasher);
         Some(hasher.finish())
     }
 
@@ -341,11 +333,6 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
         let report = Column { dim: old, ..column };
         let sections = Sections { ledger, stages: &stages, lanes: &lanes, tone, old };
         action = sections_block(ui, input, &sections, report, state).or(action);
-    }
-    if let Some(turn) = input.last_turn.as_ref() {
-        gaps.before(ui);
-        let picked = last_turn_view::show_check(ui, width, turn, input.blocks.turn.as_deref());
-        action = picked.or(action);
     }
     if ledger.is_none()
         && let Some(board) = input.links.filter(|board| !board.is_empty())

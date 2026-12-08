@@ -154,7 +154,6 @@ fn row(id: u64, spec: &Spec) -> Row {
         detail: Some(spec.line.to_owned()),
         elapsed: spec.mins * 60.0,
         pr: None,
-        done_check: None,
         look: None,
         job_line: None,
         agents_running: 0,

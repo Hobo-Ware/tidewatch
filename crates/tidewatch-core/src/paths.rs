@@ -244,18 +244,6 @@ impl TidewatchPaths {
         self.state_dir().join("auto-seen.toml")
     }
 
-    /// Holds the `git` and `gh` shims that agent tabs get first on their `PATH`.
-    #[must_use]
-    pub fn guard_bin_dir(&self) -> PathBuf {
-        self.state_dir().join("guard-bin")
-    }
-
-    /// Where the guard shims remember whether a repo is public.
-    #[must_use]
-    pub fn guard_cache_dir(&self) -> PathBuf {
-        self.state_dir().join("guard-cache")
-    }
-
     #[must_use]
     pub fn state_dir(&self) -> PathBuf {
         self.root.join(".state")
@@ -509,12 +497,6 @@ mod tests {
         assert_eq!(paths.profiles_file(), config.join("profiles.toml"));
         assert_eq!(paths.house_style_file(), config.join("house-style.md"));
         assert!(!paths.config_dir().starts_with(paths.root()));
-    }
-
-    #[test]
-    fn guard_shim_dir_is_state() {
-        let paths = paths();
-        assert_eq!(paths.guard_bin_dir(), paths.state_dir().join("guard-bin"));
     }
 
     #[test]

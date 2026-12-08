@@ -175,14 +175,6 @@ impl Tidewatch {
                     self.pr.set_policy(tab, policy, now);
                     self.show_toast("Turned off for this tab. The PR strip turns it back on", ctx);
                 }
-                Click::TurnOff(Switch::DoneCheck) => {
-                    self.set_done_check(false);
-                    self.show_toast("Done check is off. Settings, General turns it back on", ctx);
-                }
-                Click::TurnOff(Switch::Comments) => {
-                    self.comments.set_off(tab, true);
-                    self.show_toast("Comment guard is off for this tab", ctx);
-                }
             }
         }
     }

@@ -29,9 +29,6 @@ pub mod because {
     pub const DUE_CLICK: &str = "you pressed Ask on the Due today card";
     pub const DUE_OWN: &str = "this tab runs on its own and an item is due today";
     pub const STUCK_JOB: &str = "you pressed Ask agent on a stuck job";
-    pub const DONE_CHECK_OWN: &str = "the done check found something to fix";
-    pub const DONE_CHECK_CLICK: &str = "you asked the agent to fix what the done check found";
-    pub const COMMENTS: &str = "the branch has new comments the comment guard flags";
     pub const BUILD_WORKFLOW: &str = "you ran Build workflow from this session";
     pub const BACKGROUND_JOB: &str = "a background job has reported no progress";
     pub const AWAY_ON: &str = "you turned Away on";
@@ -45,7 +42,7 @@ pub mod because {
 
     pub const NAMED: [&str; 1] = ["Auto"];
 
-    pub const ALL: [&str; 24] = [
+    pub const ALL: [&str; 21] = [
         AUTO_CHECKS,
         AUTO_REVIEWS,
         AUTO_CONFLICTS,
@@ -58,9 +55,6 @@ pub mod because {
         DUE_CLICK,
         DUE_OWN,
         STUCK_JOB,
-        DONE_CHECK_OWN,
-        DONE_CHECK_CLICK,
-        COMMENTS,
         BUILD_WORKFLOW,
         BACKGROUND_JOB,
         AWAY_ON,
@@ -81,8 +75,6 @@ pub enum Reason {
     PullRequest,
     DueToday,
     LedgerGuard,
-    CommentGuard,
-    DoneCheck,
     Avatar,
     Workflow,
     Resume,
@@ -102,8 +94,6 @@ impl Reason {
             Self::PullRequest => "pull request",
             Self::DueToday => "due today",
             Self::LedgerGuard => "report check",
-            Self::CommentGuard => "comment guard",
-            Self::DoneCheck => "done check",
             Self::Avatar => "avatar",
             Self::Workflow => "workflow",
             Self::Resume => "resume",
@@ -123,8 +113,6 @@ impl Reason {
         match self {
             Self::LedgerGuard => Some("Tidewatch reminded the agent to update its report"),
             Self::Avatar => Some("Tidewatch asked for an avatar"),
-            Self::DoneCheck => Some("Tidewatch asked the agent to fix what the done check found"),
-            Self::CommentGuard => Some("Tidewatch told the agent about new branch comments"),
             Self::Resume => Some("Tidewatch resumed the agent"),
             Self::StuckJob => Some("Tidewatch asked the agent about a stuck job"),
             Self::AutoFix
@@ -156,8 +144,6 @@ impl Reason {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
     Auto(AutoJob),
-    DoneCheck,
-    Comments,
 }
 
 impl Switch {
@@ -168,8 +154,6 @@ impl Switch {
             Self::Auto(AutoJob::FailedChecks) => "Turn off for failed checks",
             Self::Auto(AutoJob::Reviews) => "Turn off for reviews",
             Self::Auto(AutoJob::Conflicts) => "Turn off for conflicts",
-            Self::DoneCheck => "Turn off the done check",
-            Self::Comments => "Turn off the comment guard for this tab",
         }
     }
 }
@@ -269,8 +253,6 @@ impl Record {
             ]
             .into_iter()
             .find_map(|(clause, job)| (self.because == clause).then_some(Switch::Auto(job))),
-            Reason::DoneCheck => Some(Switch::DoneCheck),
-            Reason::CommentGuard => Some(Switch::Comments),
             _ => None,
         }
     }
@@ -349,11 +331,9 @@ mod tests {
         let cases = [
             (Reason::LedgerGuard, false, true),
             (Reason::Avatar, false, true),
-            (Reason::DoneCheck, false, true),
-            (Reason::CommentGuard, false, true),
             (Reason::Resume, false, true),
             (Reason::StuckJob, false, true),
-            (Reason::DoneCheck, true, false),
+            (Reason::Resume, true, false),
             (Reason::Avatar, true, false),
             (Reason::AutoFix, false, false),
             (Reason::PullRequest, false, false),
@@ -374,7 +354,7 @@ mod tests {
     fn a_click_flag_survives_the_file_and_an_old_line_reads_as_not_clicked() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sent.jsonl");
-        append(&file, &Record { hand: true, ..Record::new(Reason::DoneCheck, "b", "t", None) })
+        append(&file, &Record { hand: true, ..Record::new(Reason::PullRequest, "b", "t", None) })
             .unwrap();
         assert!(load(&file)[0].hand);
         let old = r#"{"id":1,"at_ms":5,"reason":"avatar","because":"b","text":"t"}"#;
@@ -434,7 +414,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sent.jsonl");
         for at in (0..KEPT as i64 + 5).rev() {
-            append(&file, &record(Reason::DoneCheck, "x", at)).unwrap();
+            append(&file, &record(Reason::PullRequest, "x", at)).unwrap();
         }
         let loaded = load(&file);
         assert_eq!(loaded.len(), KEPT);
@@ -455,8 +435,7 @@ mod tests {
             capped.footer(),
             "Because Auto saw conflicts on this PR the agent had not picked up \u{b7} 1 of 10"
         );
-        let sweep =
-            Record { cap: Some(Cap { n: 2, max: 3 }), ..record(Reason::CommentGuard, "x", 0) };
+        let sweep = Record { cap: Some(Cap { n: 2, max: 3 }), ..record(Reason::AutoFix, "x", 0) };
         assert!(sweep.footer().ends_with("\u{b7} 2 of 3"));
     }
 
@@ -499,8 +478,6 @@ mod tests {
             Reason::PullRequest,
             Reason::DueToday,
             Reason::LedgerGuard,
-            Reason::CommentGuard,
-            Reason::DoneCheck,
             Reason::Avatar,
             Reason::Workflow,
             Reason::Resume,
@@ -524,8 +501,6 @@ mod tests {
             Reason::PullRequest,
             Reason::DueToday,
             Reason::LedgerGuard,
-            Reason::CommentGuard,
-            Reason::DoneCheck,
             Reason::Avatar,
             Reason::Workflow,
             Reason::Resume,
@@ -568,8 +543,6 @@ mod tests {
             (Reason::AutoFix, because::AUTO_REVIEWS, Some(Switch::Auto(AutoJob::Reviews))),
             (Reason::AutoFix, because::AUTO_CONFLICTS, Some(Switch::Auto(AutoJob::Conflicts))),
             (Reason::AutoFix, "Auto is on for this PR", None),
-            (Reason::DoneCheck, because::DONE_CHECK_OWN, Some(Switch::DoneCheck)),
-            (Reason::CommentGuard, because::COMMENTS, Some(Switch::Comments)),
             (Reason::LedgerGuard, because::LEDGER_STOP, None),
         ];
         for (reason, why, want) in table {
@@ -581,8 +554,14 @@ mod tests {
     fn a_record_of_a_removed_reason_is_skipped_and_its_neighbours_load() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sent.jsonl");
-        let gone = r#"{"id":1,"at_ms":2,"reason":"meeseeks_check","because":"a check of this Meeseeks' work did not pass","text":"x"}"#;
-        append_line(&file, gone).unwrap();
+        let gone = [
+            r#"{"id":1,"at_ms":2,"reason":"meeseeks_check","because":"a check of this Meeseeks' work did not pass","text":"x"}"#,
+            r#"{"id":4,"at_ms":2,"reason":"done_check","because":"the done check found something to fix","text":"x"}"#,
+            r#"{"id":5,"at_ms":2,"reason":"comment_guard","because":"the branch has new comments the comment guard flags","text":"x"}"#,
+        ];
+        for line in gone {
+            append_line(&file, line).unwrap();
+        }
         append(&file, &record(Reason::Resume, "kept", 3)).unwrap();
         let loaded = load(&file);
         assert_eq!(loaded.len(), 1);
@@ -601,7 +580,7 @@ mod tests {
     fn a_message_the_users_click_sent_has_no_switch() {
         let clicked = Record {
             hand: true,
-            ..Record::new(Reason::DoneCheck, because::DONE_CHECK_CLICK, "x", None)
+            ..Record::new(Reason::PullRequest, because::ASK_PR_CLICK, "x", None)
         };
         assert_eq!(clicked.switch(), None);
     }
@@ -612,8 +591,6 @@ mod tests {
             (Switch::Auto(AutoJob::FailedChecks), "Turn off for failed checks"),
             (Switch::Auto(AutoJob::Reviews), "Turn off for reviews"),
             (Switch::Auto(AutoJob::Conflicts), "Turn off for conflicts"),
-            (Switch::DoneCheck, "Turn off the done check"),
-            (Switch::Comments, "Turn off the comment guard for this tab"),
         ];
         for (switch, label) in table {
             assert_eq!(switch.label(), label);
@@ -622,13 +599,8 @@ mod tests {
 
     #[test]
     fn the_workflow_words_sit_on_the_ask_for_a_pull_request_only() {
-        let table = [
-            (Reason::AutoFix, false),
-            (Reason::PullRequest, true),
-            (Reason::LedgerGuard, false),
-            (Reason::CommentGuard, false),
-            (Reason::DoneCheck, false),
-        ];
+        let table =
+            [(Reason::AutoFix, false), (Reason::PullRequest, true), (Reason::LedgerGuard, false)];
         for (reason, want) in table {
             assert_eq!(reason.uses_workflow(), want, "{reason:?}");
         }

@@ -413,34 +413,6 @@ fn styled_input(ui: &mut Ui, edit: egui::TextEdit<'_>, hint: &str) -> Response {
     .inner
 }
 
-pub(crate) fn text_area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize) -> bool {
-    ui.scope(|ui| {
-        let visuals = ui.visuals_mut();
-        visuals.extreme_bg_color = brand::ground();
-        visuals.selection.stroke = Stroke::new(1.0, brand::teal());
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, brand::field_line());
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, brand::faint());
-        for widget in [
-            &mut visuals.widgets.inactive,
-            &mut visuals.widgets.hovered,
-            &mut visuals.widgets.active,
-        ] {
-            widget.corner_radius = CornerRadius::same(9);
-        }
-        ui.style_mut().override_font_id = Some(FontId::monospace(TEXT_SECONDARY));
-        ui.add(
-            egui::TextEdit::multiline(value)
-                .desired_width(ui.available_width())
-                .desired_rows(rows)
-                .margin(Margin::symmetric(12, 10))
-                .text_color(brand::text())
-                .hint_text(RichText::new(hint).color(brand::faint())),
-        )
-        .changed()
-    })
-    .inner
-}
-
 pub(crate) fn field(ui: &mut Ui, label: &str, value: &mut String, hint: &str) -> bool {
     ui.spacing_mut().item_spacing.y = 6.0;
     screen_kit::field_label(ui, label);

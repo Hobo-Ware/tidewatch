@@ -197,8 +197,7 @@ impl Tidewatch {
         self.parking.forget(id);
         self.flow.forget(id);
         self.pr.forget(id);
-        self.comments.forget(id);
-        self.done_check.forget(id);
+        self.report_reminder.forget(id);
         self.main_splits.remove(&id);
     }
 

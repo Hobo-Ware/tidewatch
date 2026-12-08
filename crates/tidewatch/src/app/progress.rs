@@ -251,6 +251,10 @@ impl Tidewatch {
         if self.is_autonomous(id) { Vec::new() } else { self.due_items_of(id) }
     }
 
+    pub(super) fn is_autonomous(&self, tab: u64) -> bool {
+        self.tabs.agent(tab).is_some_and(AgentTab::autonomous)
+    }
+
     fn due_items_of(&self, id: u64) -> Vec<Due> {
         let tab = self.tabs.get(id);
         let (Some(worktree), Some(known)) =

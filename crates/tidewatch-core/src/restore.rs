@@ -1403,8 +1403,6 @@ mod tests {
             mcp_config: Some("/state/tab/mcp.json".into()),
             settings_file: Some("/state/tab/claude-settings.json".into()),
             memory_dir: None,
-            trailers_guard: false,
-            own_comment_guard: None,
             status_line: None,
             hook_header_file: None,
             house_style: Some("/cfg/house-style.md".into()),
@@ -1414,8 +1412,7 @@ mod tests {
                 settings: "/state/tab/gemini-settings.json".into(),
                 defaults: "/etc/gemini-cli/system-defaults.json".into(),
             }),
-            guard_bin_dir: Some("/state/guard-bin".into()),
-            guards: None,
+            ledger: None,
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         }
     }

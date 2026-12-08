@@ -459,10 +459,6 @@ mod tests {
                 record_of(Reason::PullRequest, because::ASK_PR_CLICK, true),
                 vec![("Change workflow", Click::ChangeWorkflow)],
             ),
-            (
-                record_of(Reason::CommentGuard, because::COMMENTS, false),
-                vec![("Turn off the comment guard for this tab", Click::TurnOff(Switch::Comments))],
-            ),
             (record_of(Reason::LedgerGuard, because::LEDGER_STOP, false), Vec::new()),
         ];
         for (record, want) in table {
@@ -471,15 +467,12 @@ mod tests {
     }
 
     #[test]
-    fn the_opened_list_of_a_reminder_run_offers_the_switch_of_its_kind() {
+    fn the_opened_list_of_a_reminder_run_offers_no_switch() {
         use tidewatch_core::sent::because;
         let mut line =
-            Line::new(vec![record_of(Reason::CommentGuard, because::COMMENTS, false)], 700.0);
-        line.click_on("Tidewatch told the agent about new branch comments");
-        assert!(line.has("Turn off the comment guard for this tab"), "{:?}", line.texts);
-        let closed =
             Line::new(vec![record_of(Reason::LedgerGuard, because::LEDGER_STOP, false)], 700.0);
-        assert!(!closed.has("Turn off"));
+        line.click_on("Tidewatch reminded the agent to update its report");
+        assert!(!line.has("Turn off"), "{:?}", line.texts);
     }
 
     #[test]

@@ -143,10 +143,6 @@ impl Tidewatch {
         for (tab, link) in self.link_live.take_told() {
             self.panel.push(tab, Source::Link, Fact::Link(link), now_ms);
         }
-        for (tab, passed) in self.done_check.take_finished() {
-            let check = Fact::Check { name: "done check".to_owned(), passed };
-            self.panel.push(tab, Source::Tidewatch, check, now_ms);
-        }
         let prs: Vec<(u64, PrFacts)> = self
             .tabs
             .items()
