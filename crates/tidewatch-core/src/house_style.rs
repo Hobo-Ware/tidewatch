@@ -22,7 +22,7 @@ Tidewatch shows your replies as markdown.
 
 ## Answers
 
-- Start with a one or two line summary, then details under short headings.
+- Answer first, in one or two sentences; add detail only when it helps. Headings only for long write-ups.
 - Use lists for several items and fenced code blocks, with a language, for code, commands and output.
 - Refer to code as `path:line` (for example `src/main.rs:42`) so Tidewatch can link it.
 - Keep it short. No filler openers and no closing recap.
@@ -35,38 +35,37 @@ Answer a review note with `reply_to_note` (`list_notes` shows them), not only in
 const INTRO: &str = "\
 # Working in Tidewatch
 
-Tidewatch shows your work to the user, and `show_preview` shows them a file or page in your tab. This repo's own rules (CLAUDE.md, AGENTS.md) win on any conflict.
+Your replies show as a chat next to a Plan pane drawn from your progress report. Chat is the conversation, the Plan pane the status: never write the same thing in both, so no Done, Needs you or Next sections in chat. `show_preview` shows the user a file or page in your tab. This repo's rules (CLAUDE.md, AGENTS.md) win on any conflict.
 ";
 
 const ASKING: &str = "\
 ## Asking the user
 
-Use your question tool, or `ask_user` if you have none. Tidewatch shows it as a card with buttons, so give two or three options and mark your top pick. Don't ask in plain chat. When the user answers a question in their own words instead of an option, reply in plain text and do not ask with your question tool or needs_you again until they ask for options.
+Ask each question once, with your question tool (`ask_user` if you have none): two or three options, your pick marked. It shows as a card and in the Plan pane, so don't repeat it in chat or in `needs_you`. When the user answers in their own words, reply in plain text and don't ask with buttons again until they want options.
 ";
 
 const JOBS: &str = "\
 ## Long jobs
 
-Background work writes JSON lines to `$TIDEWATCH_PROGRESS`, because you cannot call a tool while you wait: `{\"name\",\"done\",\"total\",\"unit\"}`. Call `report_job` only for work you drive turn by turn.
+Background work writes JSON lines to `$TIDEWATCH_PROGRESS`: `{\"name\",\"done\",\"total\",\"unit\"}`. Call `report_job` only for work you drive turn by turn.
 ";
 
 const PR_HEAD: &str = "\
 ## Your pull request
 
-Once you open a pull request, it's yours to watch: CI checks, review comments and threads, and conflicts with the base branch. React yourself: fix failures, answer every review thread, and resolve conflicts the way this repo's workflow says.";
+Once you open a pull request, it's yours to watch: fix failed checks, answer every review thread and resolve conflicts the way this repo's workflow says.";
 
 const PR_FEED: &str = "`$TIDEWATCH_EVENTS` gets a JSON line when your pull request, or a pull request or issue you linked, changes on GitHub.";
 const PR_WATCH_CLAUDE: &str =
     "Start a Monitor on `tail -n 0 -F \"$TIDEWATCH_EVENTS\"`, then read details with `gh`.";
 const PR_WATCH_OTHER: &str = "Read its new lines before you end your turn.";
-const PR_TAIL: &str = "Tidewatch only tells you about something you haven't picked up.";
 
 fn pr_section(turn_end: TurnEnd) -> String {
     let watch = match turn_end {
         TurnEnd::SentBack => PR_WATCH_CLAUDE,
         TurnEnd::Reminded => PR_WATCH_OTHER,
     };
-    format!("\n{PR_HEAD} {PR_FEED} {watch} {PR_TAIL}\n")
+    format!("\n{PR_HEAD} {PR_FEED} {watch}\n")
 }
 
 fn workflow_section(workflow: Workflow) -> String {
@@ -139,7 +138,10 @@ pub fn ensure(paths: &TidewatchPaths) -> std::io::Result<PathBuf> {
         Ok(mut created) => created.write_all(DEFAULT_HOUSE_STYLE.as_bytes())?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let text = std::fs::read_to_string(&file)?;
-            if let Some(kept) = without_retired_sections(&text) {
+            let kept = without_retired_sections(&text).unwrap_or_else(|| text.clone());
+            let (old, new) = RETIRED_ANSWERS_LINE;
+            let kept = kept.replace(old, new);
+            if kept != text {
                 write_atomic(&file, &kept)?;
             }
         }
@@ -147,6 +149,13 @@ pub fn ensure(paths: &TidewatchPaths) -> std::io::Result<PathBuf> {
     }
     Ok(file)
 }
+
+/// The answers rule older defaults wrote, and the line that replaces it: headings made every chat
+/// reply look like a report.
+const RETIRED_ANSWERS_LINE: (&str, &str) = (
+    "- Start with a one or two line summary, then details under short headings.",
+    "- Answer first, in one or two sentences; add detail only when it helps. Headings only for long write-ups.",
+);
 
 /// Sections older defaults wrote into the owner's file: the forced end-of-turn block and the list of
 /// tools that no longer exist. They belong to Tidewatch, not the owner, so they are dropped.
@@ -308,6 +317,30 @@ mod tests {
             std::fs::read_to_string(paths.house_style_file()).unwrap(),
             "## Answers\n\n- Be brief.\n\n\n"
         );
+    }
+
+    #[test]
+    fn ensure_swaps_the_old_headings_rule_and_keeps_the_owners_other_lines() {
+        let (_home, paths) = paths();
+        let (old, new) = RETIRED_ANSWERS_LINE;
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.house_style_file(), format!("## Answers\n\n{old}\n- Mine.\n"))
+            .unwrap();
+        ensure(&paths).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(paths.house_style_file()).unwrap(),
+            format!("## Answers\n\n{new}\n- Mine.\n")
+        );
+        assert!(DEFAULT_HOUSE_STYLE.contains(new) && !DEFAULT_HOUSE_STYLE.contains(old));
+    }
+
+    #[test]
+    fn the_launch_text_keeps_status_out_of_chat_and_asks_each_question_once() {
+        let text = compose(DEFAULT_HOUSE_STYLE, None);
+        assert!(text.contains("never write the same thing in both"), "{text}");
+        assert!(text.contains("no Done, Needs you or Next sections in chat"), "{text}");
+        assert!(text.contains("Ask each question once"), "{text}");
+        assert!(text.contains("don't repeat it in chat or in `needs_you`"), "{text}");
     }
 
     #[test]
@@ -549,9 +582,8 @@ mod tests {
                 );
                 assert!(text.contains("## Your pull request"), "{role:?}");
                 for needle in [
-                    "it's yours to watch: CI checks, review comments and threads, and conflicts with the base branch",
-                    "React yourself: fix failures, answer every review thread",
-                    "Tidewatch only tells you about something you haven't picked up.",
+                    "it's yours to watch",
+                    "fix failed checks, answer every review thread",
                     PR_FEED,
                 ] {
                     assert!(text.contains(needle), "{role:?} {turn_end:?}: {needle}");
@@ -629,18 +661,16 @@ mod tests {
     #[test]
     fn questions_go_through_the_question_tool_and_never_plain_chat() {
         let text = compose("be brief", None);
-        assert!(text.contains("Use your question tool, or `ask_user` if you have none."));
-        assert!(text.contains("Don't ask in plain chat."));
+        assert!(text.contains("with your question tool (`ask_user` if you have none)"));
+        assert!(text.contains("don't repeat it in chat"));
     }
 
     #[test]
     fn an_answer_in_the_owners_own_words_tells_the_agent_to_stop_asking_until_options_are_wanted() {
         let text = compose("be brief", None);
         assert_eq!(text.matches("Let's chat about this").count(), 0, "the button sends no phrase");
-        assert!(text.contains("answers a question in their own words instead of an option"));
-        assert!(text.contains(
-            "do not ask with your question tool or needs_you again until they ask for options"
-        ));
+        assert!(text.contains("When the user answers in their own words, reply in plain text"));
+        assert!(text.contains("don't ask with buttons again until they want options"));
     }
 
     #[test]
