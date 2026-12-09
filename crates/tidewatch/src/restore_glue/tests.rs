@@ -52,7 +52,7 @@ impl Fixture {
         std::fs::write(&claude, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut catalog = Catalog::new(OsString::from(bin));
-        catalog.set_profiles(Providers::seeded(&["claude".to_owned()]));
+        catalog.set_providers(Providers::seeded(&["claude".to_owned()]));
         let mut host = Host::new(skip, false, RealDisk::new(&home));
         host.enqueue(0, &web(&repo));
         Self {
@@ -158,7 +158,9 @@ fn agent(worktree: &Worktree, session: &str, level: Level) -> SavedTab {
         dir: worktree.path.clone(),
         branch: Some(worktree.branch.clone()),
         agent: "claude".into(),
-        profile: "builder".into(),
+        profile: None,
+        model: Some("opus".into()),
+        effort: None,
         level,
         session_id: Some(session.into()),
         stages: None,
@@ -211,12 +213,12 @@ fn nothing_is_settled_before_the_startup_job_is_back_and_the_saver_must_wait() {
 }
 
 #[test]
-fn begin_waits_for_the_profiles_and_runs_once() {
+fn begin_waits_for_the_providers_and_runs_once() {
     let mut f = Fixture::new(false);
     f.catalog = Catalog::new(OsString::from("/usr/bin"));
     f.begin();
     assert_eq!(f.host.phase, Phase::Waiting);
-    f.catalog.set_profiles(Providers::seeded(&["claude".to_owned()]));
+    f.catalog.set_providers(Providers::seeded(&["claude".to_owned()]));
     f.begin();
     assert_eq!(f.host.phase, Phase::Planning);
     f.begin();
@@ -248,7 +250,7 @@ fn saved_tabs_come_back_in_order_a_shell_in_its_worktree_an_agent_resumed_the_ac
     assert_eq!(f.tabs.items()[1].pane.worktree, Some(calm));
     let resumed = f.tabs.items()[2].pane.agent.as_ref().expect("an agent tab");
     assert_eq!(resumed.launched.as_ref().map(|l| l.session_id.as_deref()), Some(Some(SESSION_A)));
-    assert_eq!(resumed.launched.as_ref().map(|l| l.profile_id.as_str()), Some("builder"));
+    assert_eq!(resumed.launched.as_ref().map(|l| l.model.as_deref()), Some(Some("opus")));
     assert_eq!(resumed.run.agent_id, "claude");
 }
 
@@ -717,11 +719,11 @@ fn a_waiting_resume_command_keeps_the_tab_stopped_and_a_run_one_does_not() {
 #[test]
 fn a_command_too_long_to_type_is_kept_for_the_resume_button_with_a_note_that_says_so() {
     let mut f = Fixture::new(false);
-    let mut profiles = Providers::seeded(&["claude".to_owned()]);
-    for profile in profiles.profile.values_mut() {
-        profile.extra_args = vec!["--add-dir".to_owned(), "d".repeat(1000)].into();
+    let mut providers = Providers::seeded(&["claude".to_owned()]);
+    for defaults in providers.provider.values_mut() {
+        defaults.extra_args = vec!["--add-dir".to_owned(), "d".repeat(1000)].into();
     }
-    f.catalog.set_profiles(profiles);
+    f.catalog.set_providers(providers);
     Prefs { resume_agents: ResumeAgents::Prefill, ..Prefs::default() }.save(&f.paths).unwrap();
     let brave = f.worktree_with_transcript(SESSION_A);
     f.save(1, false, vec![SavedTab::Main, agent(&brave, SESSION_A, Level::Edits)]);

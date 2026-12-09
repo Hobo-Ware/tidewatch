@@ -105,6 +105,32 @@ pub(crate) fn name_field(ui: &mut Ui, state: &NewTab, facts: Option<&RepoFacts>)
     }
 }
 
+/// The Model field: what the tab starts on, the agent's own default when empty. The text when it changed.
+pub(crate) fn model_field(ui: &mut Ui, current: &str, default: &str) -> Option<String> {
+    field_label(ui, "Model");
+    ui.add_space(LABEL_GAP);
+    let mut text = current.to_owned();
+    let hint =
+        if default.is_empty() { "the agent's own default".to_owned() } else { default.to_owned() };
+    let response = field_frame_on(ui, brand::segment(), true, |ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(FIELD_H - 12.0);
+            ui.add(
+                TextEdit::singleline(&mut text)
+                    .id(Id::new("new-tab-model"))
+                    .frame(egui::Frame::NONE)
+                    .margin(Margin::ZERO)
+                    .font(mono(13.0))
+                    .text_color(brand::text())
+                    .hint_text(RichText::new(hint).font(mono(13.0)).color(brand::faint()))
+                    .desired_width(ui.available_width().max(40.0)),
+            )
+        })
+        .inner
+    });
+    response.changed().then_some(text)
+}
+
 fn paint_branch_icon(ui: &Ui, center: Pos2) {
     let painter = ui.painter();
     let stroke = Stroke::new(1.4, brand::muted());

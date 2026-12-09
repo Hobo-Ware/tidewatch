@@ -1,6 +1,6 @@
 //! The command palette's data: the command table plus every tab of every repo of the window
 //! (the repo on show first, a row of another repo named after its repo), the repos and the
-//! profiles, a fuzzy filter over each label and its detail (a tab's branch and status word), and
+//! agents, a fuzzy filter over each label and its detail (a tab's branch and status word), and
 //! the selection. The matcher follows Kelp's palette. `palette_view` draws it.
 
 use tidewatch_core::panel_view::Tone;
@@ -84,7 +84,7 @@ pub(crate) enum Target {
     Repo(usize),
     OpenRepo,
     CloseRepo,
-    Profile(String),
+    Agent(String),
     MessageAll,
 }
 
@@ -142,14 +142,14 @@ pub(crate) fn status_word(tone: Tone) -> Option<&'static str> {
 
 /// What the app has open right now: every tab of the window in its list order (`active` is the
 /// selected one's index there, `TabRow::repo` its repo), the repos of the window (and which one
-/// is on show). LaunchSpec entries are `(id, name)`.
+/// is on show). Agent entries are `(id, name)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sources {
     pub(crate) tabs: Vec<TabRow>,
     pub(crate) active: usize,
     pub(crate) repos: Vec<String>,
     pub(crate) repo: usize,
-    pub(crate) profiles: Vec<(String, String)>,
+    pub(crate) agents: Vec<(String, String)>,
 }
 
 fn group_kind(group: Group) -> &'static str {
@@ -221,12 +221,12 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         kind: "repo",
         target,
     });
-    let profiles = sources.profiles.iter().map(|(id, name)| Item {
+    let agents = sources.agents.iter().map(|(id, name)| Item {
         label: format!("New tab: {name}"),
         detail: String::new(),
         keys: String::new(),
-        kind: "profile",
-        target: Target::Profile(id.clone()),
+        kind: "agent",
+        target: Target::Agent(id.clone()),
     });
     let message_all = Item {
         label: "Message all agents".to_owned(),
@@ -235,13 +235,7 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         kind: "tabs",
         target: Target::MessageAll,
     };
-    commands
-        .chain(tabs)
-        .chain(repos)
-        .chain(repo_menu)
-        .chain([message_all])
-        .chain(profiles)
-        .collect()
+    commands.chain(tabs).chain(repos).chain(repo_menu).chain([message_all]).chain(agents).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,7 +288,7 @@ pub(crate) fn group_title(kind: &str) -> &'static str {
         "dialogs" => "Dialogs",
         "tab" => "Open tabs",
         "repo" => "Repos",
-        "profile" => "New tab",
+        "agent" => "New tab",
         _ => "Other",
     }
 }
@@ -364,7 +358,7 @@ mod tests {
             active: 0,
             repos: vec!["web".into()],
             repo: 0,
-            profiles: vec![("builder".into(), "Builder".into())],
+            agents: vec![("builder".into(), "Builder".into())],
         }
     }
 
@@ -405,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_the_table_then_other_tabs_and_profiles() {
+    fn the_list_is_the_table_then_other_tabs_and_agents() {
         let all = items(&sources(), Platform::Mac);
         let names: Vec<_> = all.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(
@@ -519,7 +513,7 @@ mod tests {
             active: 1,
             repos: vec!["web".into(), "api".into(), "cli".into()],
             repo: 0,
-            profiles: Vec::new(),
+            agents: Vec::new(),
         }
     }
 

@@ -128,7 +128,7 @@ pub(crate) struct TabEntry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AgentEntry {
     pub(crate) agent_id: String,
-    pub(crate) profile_name: String,
+    pub(crate) agent_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) launched: Option<Launched>,
     #[serde(default)]
@@ -178,7 +178,7 @@ fn keeps<T>(tab: &Tab<Pane<T>>) -> bool {
 fn agent_entry(tab: &AgentTab, credential: Option<Credential>) -> AgentEntry {
     AgentEntry {
         agent_id: tab.run.agent_id.clone(),
-        profile_name: tab.profile_name.clone(),
+        agent_name: tab.agent_name.clone(),
         launched: tab.launched.clone(),
         first_prompt: tab.first_prompt,
         notes_file: tab.run.notes_file.clone(),
@@ -402,7 +402,7 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
         notes.push("Workflows were retired, so a workflow tab shows its agent alone.".to_owned());
     }
     AgentTab {
-        profile_name: entry.profile_name.clone(),
+        agent_name: entry.agent_name.clone(),
         run,
         reader: Reader::for_agent(&entry.agent_id, session_id, dir.to_path_buf()),
         launched: entry.launched.clone(),

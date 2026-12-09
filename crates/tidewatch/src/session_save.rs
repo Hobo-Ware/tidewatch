@@ -69,7 +69,8 @@ struct AgentRef<'a> {
     dir: &'a Path,
     branch: Option<&'a str>,
     agent: &'a str,
-    profile: &'a str,
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
     level: Level,
     session_id: Option<&'a str>,
     crashed: bool,
@@ -90,7 +91,9 @@ impl TabRef<'_> {
                 dir: a.dir.to_path_buf(),
                 branch: a.branch.map(str::to_owned),
                 agent: a.agent.to_owned(),
-                profile: a.profile.to_owned(),
+                profile: None,
+                model: a.model.map(str::to_owned),
+                effort: a.effort.map(str::to_owned),
                 level: a.level,
                 session_id: a.session_id.map(str::to_owned),
                 stages: None,
@@ -110,13 +113,13 @@ fn agent_ref<'a>(
     branch: Option<&'a str>,
 ) -> Option<TabRef<'a>> {
     let launched = agent.launched.as_ref()?;
-    let (profile, level, session_id) =
-        (launched.profile_id.as_str(), launched.level, launched.session_id.as_deref());
+    let (level, session_id) = (launched.level, launched.session_id.as_deref());
     Some(TabRef::Agent(AgentRef {
         dir,
         branch,
         agent: &agent.run.agent_id,
-        profile,
+        model: launched.model.as_deref(),
+        effort: launched.effort.as_deref(),
         level,
         session_id,
         crashed: agent.run.exited_abnormally(),
@@ -243,7 +246,8 @@ mod tests {
 
     fn launched(session: Option<&str>) -> Launched {
         Launched {
-            profile_id: "builder".into(),
+            model: Some("opus".into()),
+            effort: Some("medium".into()),
             level: Level::Edits,
             session_id: session.map(str::to_owned),
             dir: None,
@@ -363,7 +367,9 @@ mod tests {
                     dir: worktree("brave-otter").path,
                     branch: Some("agent/brave-otter".into()),
                     agent: "claude".into(),
-                    profile: "builder".into(),
+                    profile: None,
+                    model: Some("opus".into()),
+                    effort: Some("medium".into()),
                     level: Level::Edits,
                     session_id: Some("0c2cbc96-1111-4222-8333-444455556666".into()),
                     stages: None,

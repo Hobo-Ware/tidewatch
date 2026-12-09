@@ -1,9 +1,9 @@
 //! Dev-only switches for the screenshot and runnable checks, read once at startup.
 //!
-//! - `TIDEWATCH_DEV_AGENT=<profile id>`: start that profile in a new tab, as Enter in the dialog would.
-//! - `TIDEWATCH_DEV_DIALOG=choose|agent|<profile id>` (or `1`): open the new-tab form on that kind or profile (with `TIDEWATCH_DEV_START=1`, then press Start).
+//! - `TIDEWATCH_DEV_AGENT=<agent id>`: start that agent in a new tab, as Enter in the dialog would.
+//! - `TIDEWATCH_DEV_DIALOG=choose|agent|<agent id>` (or `1`): open the new-tab form on that kind or agent (with `TIDEWATCH_DEV_START=1`, then press Start).
 //! - `TIDEWATCH_DEV_FORM_MESSAGE=<text>`: typed into the form's first message box.
-//! - `TIDEWATCH_DEV_SETTINGS=1`: open the settings; `general`, `trust`, `shortcuts`, `house` or `worktree` open that page, `dirty` the profiles with an unsaved edit.
+//! - `TIDEWATCH_DEV_SETTINGS=1`: open the settings; `general`, `trust`, `shortcuts`, `house` or `worktree` open that page, `dirty` the providers with an unsaved edit.
 //! - `TIDEWATCH_DEV_PALETTE=<query>` (or `1`): open the command palette, filled with that query.
 //! - `TIDEWATCH_DEV_TRUST=yes|no|undo`: answer the folder trust question once the CLIs are known (see `trust_glue`).
 //! - `TIDEWATCH_DEV_TASK=<text>`: typed into the new tab's composer; with `TIDEWATCH_DEV_START=1` it is

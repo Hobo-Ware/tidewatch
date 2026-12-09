@@ -94,7 +94,7 @@ impl Tidewatch {
             return false;
         }
         let Some(tab) = self.tabs.active_pane_mut().agent.as_ref() else { return false };
-        let (name, agent_id) = (tab.profile_name.clone(), tab.run.agent_id.clone());
+        let (name, agent_id) = (tab.agent_name.clone(), tab.run.agent_id.clone());
         let face = Face::of(&name, &agent_id, self.avatar_live.get(active_id).cloned());
         let found =
             self.subagent_live.agents(active_id).iter().find(|agent| agent.id == id).cloned();

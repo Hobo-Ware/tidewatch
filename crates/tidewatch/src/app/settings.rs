@@ -11,9 +11,9 @@ use crate::font_view;
 use crate::general_view::{BudgetState, General};
 use crate::login_item;
 use crate::macos;
-use crate::new_tab_prefs_view::ProfileOption;
+use crate::new_tab_prefs_view::AgentOption;
 use crate::prefs_save::update_in_background;
-use crate::profiles_view::Probes;
+use crate::providers_view::Probes;
 use crate::repo::Workspace;
 use crate::settings::{Section, Settings};
 use crate::settings_view::{self, Files, Host};
@@ -30,9 +30,9 @@ impl Tidewatch {
         if self.settings.take().is_some() {
             return;
         }
-        if let Some(profiles) = self.catalog.profiles() {
+        if let Some(providers) = self.catalog.defaults() {
             let mut settings =
-                Settings::new(profiles, self.catalog.agent_names(), self.shell.prefs());
+                Settings::new(providers, &self.catalog.agent_names(), self.shell.prefs());
             let repos = self
                 .workspaces
                 .iter()
@@ -140,12 +140,12 @@ impl Tidewatch {
     fn save_settings(&mut self, ctx: &egui::Context) {
         let (Some(settings), Some(paths)) = (&mut self.settings, &self.paths) else { return };
         match settings.section {
-            Section::Providers => match settings.profiles.build() {
-                Ok(profiles) => {
-                    settings.profiles.saving = true;
-                    agent_jobs::save(&self.agent_jobs, ctx, paths.clone(), profiles);
+            Section::Providers => match settings.providers.build() {
+                Ok(providers) => {
+                    settings.providers.saving = true;
+                    agent_jobs::save(&self.agent_jobs, ctx, paths.clone(), providers);
                 }
-                Err(message) => settings.profiles.error = Some(message),
+                Err(message) => settings.providers.error = Some(message),
             },
             Section::Trust
             | Section::Accounts
@@ -222,7 +222,7 @@ impl Tidewatch {
         let account_facts = self.account_facts(ui.ctx());
         let settings = self.settings.as_mut()?;
         let files = self.paths.as_ref().map_or_default(|p| Files {
-            profiles: p.profiles_file().display().to_string(),
+            providers: p.profiles_file().display().to_string(),
             trust: p.trust_file().display().to_string(),
             general: p.prefs_file().display().to_string(),
             house_style: p.house_style_file().display().to_string(),
@@ -252,15 +252,11 @@ impl Tidewatch {
             },
             touch_id: self.amphetamine.touch_id(),
             default_branch,
-            profiles: self
+            agents: self
                 .catalog
-                .entries()
+                .launchable()
                 .into_iter()
-                .map(|(id, profile, agent)| ProfileOption {
-                    id: id.to_owned(),
-                    name: profile.name.clone(),
-                    agent_id: agent.id.clone(),
-                })
+                .map(|agent| AgentOption { id: agent.id.clone(), name: agent.name.clone() })
                 .collect(),
             terminal: font_view::View {
                 choice: self.terminal_font.choice().clone(),

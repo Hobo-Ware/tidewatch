@@ -17,9 +17,7 @@ pub(crate) const FILTER_H: f32 = Size::Compact.height();
 const LANE_LIST_GAP: f32 = 8.0;
 
 pub(crate) const ROW_H: f32 = crate::screen_kit::FACE_LINE_H;
-pub(crate) const GROUP_H: f32 = 24.0;
 const ROW_GAP: f32 = 2.0;
-const GROUP_GAP: f32 = 8.0;
 
 pub(crate) const SECTION_GAP: f32 = 16.0;
 pub(crate) const LABEL_H: f32 = crate::screen_kit::LABEL_H;
@@ -69,32 +67,19 @@ pub(crate) fn lane_parts(lane: Rect) -> (Rect, Rect) {
     (top, Rect::from_min_max(pos2(lane.left(), list_top), lane.max))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Slot {
-    Group,
-    Row,
-}
-
-pub(crate) fn lane_slots(slots: &[Slot]) -> (Vec<(f32, f32)>, f32) {
-    let mut y = 0.0;
-    let mut placed = Vec::with_capacity(slots.len());
-    for (index, slot) in slots.iter().enumerate() {
-        let (gap, height) = match slot {
-            Slot::Group => (if index == 0 { 0.0 } else { GROUP_GAP }, GROUP_H),
-            Slot::Row => (if index == 0 { 0.0 } else { ROW_GAP }, ROW_H),
-        };
-        y += gap;
-        placed.push((y, height));
-        y += height;
-    }
-    (placed, y)
+/// `(top, height)` of each of `rows` rows of the lane, and the height of the list.
+pub(crate) fn lane_slots(rows: usize) -> (Vec<(f32, f32)>, f32) {
+    let placed: Vec<(f32, f32)> =
+        (0..rows).map(|row| (row as f32 * (ROW_H + ROW_GAP), ROW_H)).collect();
+    let total = placed.last().map_or(0.0, |(top, height)| top + height);
+    (placed, total)
 }
 
 pub(crate) fn fields_stacked(width: f32) -> bool {
     width < STACK_BELOW
 }
 
-fn field_block_h() -> f32 {
+pub(crate) fn field_block_h() -> f32 {
     LABEL_H + LABEL_GAP + FIELD_H
 }
 
@@ -125,10 +110,11 @@ pub(crate) fn field_rects(area: Rect, problem: bool) -> (Rect, Rect) {
     }
 }
 
-/// What stands above the message box, each block as tall as it was measured: the permission
-/// control and its text, warnings and the name and branch fields.
+/// What stands above the message box, each block as tall as it was measured: the model field, the
+/// permission control and its text, warnings and the name and branch fields.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Above {
+    pub(crate) model: f32,
     pub(crate) permission: f32,
     pub(crate) warnings: f32,
     pub(crate) fields: f32,
@@ -136,7 +122,7 @@ pub(crate) struct Above {
 
 impl Above {
     pub(crate) fn height(&self) -> f32 {
-        [self.permission, self.warnings, self.fields]
+        [self.model, self.permission, self.warnings, self.fields]
             .into_iter()
             .filter(|height| *height > 0.0)
             .map(|height| height + SECTION_GAP)

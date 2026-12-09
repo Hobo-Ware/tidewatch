@@ -155,7 +155,7 @@ impl Tidewatch {
         let view = self.views.get_mut(&active_id);
         let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref();
         let status = agent.map(|agent| agent.run.status().clone());
-        let chip = TerminalChip { profile: agent.map(|a| a.profile_name.clone()), status };
+        let chip = TerminalChip { profile: agent.map(|a| a.agent_name.clone()), status };
         let extras = chip
             .status
             .as_ref()

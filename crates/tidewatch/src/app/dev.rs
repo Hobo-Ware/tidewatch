@@ -15,7 +15,7 @@ use crate::settings::Section;
 use crate::{reader_glue, reader_view};
 
 impl Tidewatch {
-    /// Runs the `TIDEWATCH_DEV_AGENT` / `TIDEWATCH_DEV_DIALOG` switch once the profiles are loaded.
+    /// Runs the `TIDEWATCH_DEV_AGENT` / `TIDEWATCH_DEV_DIALOG` switch once the providers are loaded.
     pub(super) fn run_dev_agent(&mut self, ctx: &egui::Context) {
         let Some(dev) = self.dev_agent.take() else { return };
         if dev.mode == DevMode::Settings {
@@ -28,7 +28,7 @@ impl Tidewatch {
                     Some("shortcuts") => settings.section = Section::Shortcuts,
                     Some("house") => settings.section = Section::HouseStyle,
                     Some("worktree") => settings.section = Section::WorktreeSetup,
-                    Some("dirty") => settings.profiles.touched(),
+                    Some("dirty") => settings.providers.touched(),
                     _ => {}
                 }
             }

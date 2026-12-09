@@ -192,7 +192,7 @@ pub(crate) fn collect<T>(
                 tab_id: tab.id,
                 title: crate::tab_title::label(Some(agent), &tab.title),
                 place: label.to_owned(),
-                profile: agent.profile_name.clone(),
+                profile: agent.agent_name.clone(),
                 agent_id: agent.run.agent_id.clone(),
                 branch,
                 status: agent.run.status().clone(),

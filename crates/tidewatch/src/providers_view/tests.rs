@@ -1,4 +1,4 @@
-//! Agents and profiles page: rendering, selecting, editing, the save bar and the helpers.
+//! Providers page: rendering, selecting, editing, the save bar and the helpers.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2};
 use tidewatch_core::providers::Providers;
@@ -14,7 +14,7 @@ fn agents() -> Vec<(String, String)> {
 }
 
 fn editor() -> Editor {
-    Editor::new(&Providers::seeded(&["claude".to_owned(), "codex".to_owned()]), agents())
+    Editor::new(&Providers::seeded(&["claude".to_owned(), "codex".to_owned()]), &agents())
 }
 
 fn probes() -> Probes {
@@ -124,22 +124,6 @@ impl Harness {
         self.click(rect.center());
     }
 
-    fn open_more_menu(&mut self) {
-        let card = self.card();
-        let header = Rect::from_min_size(card.min, vec2(card.width(), 76.0));
-        self.frame(vec![]);
-        for y in (header.top() as i32 + 8..header.bottom() as i32 - 8).step_by(6) {
-            for x in (header.right() as i32 - 80..header.right() as i32).step_by(6) {
-                self.click(pos2(x as f32, y as f32));
-                if egui::Popup::is_any_open(&self.ctx) {
-                    self.frame(vec![]);
-                    return;
-                }
-            }
-        }
-        panic!("the header has a button that opens a menu");
-    }
-
     fn click(&mut self, at: Pos2) -> Option<Action> {
         self.frame(vec![Event::PointerMoved(at)]);
         self.frame(vec![press(at, true)]);
@@ -176,30 +160,37 @@ fn the_page_renders_every_state_and_asks_for_nothing_until_clicked() {
     }
     harness.editor.drafts[0].level = Level::Yolo;
     harness.editor.drafts[0].effort = "ultra".into();
-    harness.editor.drafts[1].agent = "ghost".into();
     harness.editor.touched();
     harness.editor.error = Some("Could not save: disk full".into());
     for _ in 0..2 {
         assert!(harness.frame(vec![]).is_none());
     }
-    while !harness.editor.drafts.is_empty() {
-        harness.editor.remove_selected();
-    }
+    harness.editor.drafts.clear();
     assert!(harness.frame(vec![]).is_none());
 }
 
 #[test]
-fn clicking_a_row_of_the_list_selects_that_profile() {
+fn an_agent_that_is_not_installed_is_not_listed_and_the_selection_moves_off_it() {
     let mut harness = Harness::new(editor());
-    let last = harness.editor.drafts.len() - 1;
-    let found = harness.scan(114..394, 100..700, |h| h.editor.selected == last);
-    assert!(found, "a row of the list selects its profile");
-    assert!(!harness.editor.dirty, "choosing a profile is not an edit");
+    harness.editor.select(2);
+    harness.frame(vec![]);
+    harness.frame(vec![]);
+    assert_ne!(harness.editor.selected, 2, "gemini is missing");
+    assert!(harness.on_card("Gemini CLI").is_none());
+    let listed = harness.seen.iter().any(|painted| painted.text == "Gemini CLI");
+    assert!(!listed, "the list skips a missing CLI");
+}
+
+#[test]
+fn clicking_a_row_of_the_list_selects_that_agent() {
+    let mut harness = Harness::new(editor());
+    let found = harness.scan(114..394, 100..700, |h| h.editor.selected == 1);
+    assert!(found, "a row of the list selects its agent");
+    assert!(!harness.editor.dirty, "choosing an agent is not an edit");
 }
 
 fn claude_draft() -> Editor {
     let mut editor = editor();
-    editor.drafts[0].agent = "claude".into();
     editor.drafts[0].model = "opus".into();
     editor.drafts[0].effort = "medium".into();
     editor.drafts[0].level = Level::Edits;
@@ -207,21 +198,18 @@ fn claude_draft() -> Editor {
 }
 
 #[test]
-fn agent_effort_and_permission_are_segmented_controls_with_every_option() {
+fn effort_and_permission_are_segmented_controls_with_every_option() {
     let mut harness = Harness::new(claude_draft());
     harness.frame(vec![]);
-    let agents: Vec<String> = agents().into_iter().map(|(_, name)| name).collect();
     let efforts = ["Default (medium)", "Low", "Medium", "High", "Extra high", "Max"];
     let levels = Level::ALL.map(Level::label);
-    for label in agents.iter().map(String::as_str).chain(efforts).chain(levels) {
+    for label in efforts.into_iter().chain(levels) {
         assert!(harness.on_card(label).is_some(), "{label} is a segment on the card");
     }
-    for (field, first) in [("Agent", "Claude Code"), ("Effort", "Default (medium)")] {
-        let label = harness.on_card(field).unwrap().rect;
-        let segment = harness.on_card(first).unwrap().rect;
-        let edge = segment.left() - label.left();
-        assert!((12.0..=14.0).contains(&edge), "{field}: {first} starts {edge} px in");
-    }
+    let label = harness.on_card("Effort").unwrap().rect;
+    let segment = harness.on_card("Default (medium)").unwrap().rect;
+    let edge = segment.left() - label.left();
+    assert!((12.0..=14.0).contains(&edge), "Effort: Default starts {edge} px in");
     let label = harness.on_card("Permission level").unwrap().rect;
     let segment = harness.on_card("Read only").unwrap().rect;
     assert!((12.0..=14.0).contains(&(segment.left() - label.left())));
@@ -230,9 +218,8 @@ fn agent_effort_and_permission_are_segmented_controls_with_every_option() {
 type Holds = fn(&Draft) -> bool;
 
 #[test]
-fn clicking_a_segment_sets_the_agent_the_effort_or_the_level_and_marks_the_page_unsaved() {
-    let cases: [(&str, Holds); 5] = [
-        ("Codex", |d| d.agent == "codex"),
+fn clicking_a_segment_sets_the_effort_or_the_level_and_marks_the_page_unsaved() {
+    let cases: [(&str, Holds); 4] = [
         ("High", |d| d.effort == "high"),
         ("Extra high", |d| d.effort == "xhigh"),
         ("Default (medium)", |d| d.effort.is_empty()),
@@ -283,25 +270,10 @@ fn spare_height_goes_below_the_last_field_and_never_between_fields() {
     let places = |height: f32| {
         let mut harness = Harness::sized(claude_draft(), vec2(AREA.x, height));
         harness.frame(vec![]);
-        [
-            "Agent",
-            "Effort",
-            "Permission level",
-            "Advanced: setup command, extra arguments, house style",
-        ]
-        .map(|text| harness.on_card(text).unwrap_or_else(|| panic!("{text}")).rect.top())
+        ["Model", "Effort", "Permission level", "Advanced: extra arguments"]
+            .map(|text| harness.on_card(text).unwrap_or_else(|| panic!("{text}")).rect.top())
     };
     assert_eq!(places(752.0), places(1000.0));
-}
-
-#[test]
-fn new_profile_adds_one_and_selects_it() {
-    let mut harness = Harness::new(editor());
-    let count = harness.editor.drafts.len();
-    let found = harness.scan(820..940, 40..110, |h| h.editor.drafts.len() > count);
-    assert!(found, "the button at the top right adds a profile");
-    assert_eq!(harness.editor.selected, count);
-    assert!(harness.editor.dirty);
 }
 
 #[test]
@@ -314,7 +286,7 @@ fn the_save_bar_saves_and_reverts_only_once_there_are_edits() {
     }
     assert!(saves.is_none(), "no bar, no Save");
 
-    harness.editor.drafts[0].name = "Changed".into();
+    harness.editor.drafts[0].model = "changed".into();
     harness.editor.touched();
     harness.frame(vec![]);
     let mut saves = None;
@@ -334,7 +306,7 @@ fn the_save_bar_saves_and_reverts_only_once_there_are_edits() {
         }
     }
     assert!(!harness.editor.dirty, "Revert throws the edit away");
-    assert_eq!(harness.editor.drafts[0].name, "Builder");
+    assert_eq!(harness.editor.drafts[0].model, "opus");
 }
 
 #[test]
@@ -419,40 +391,23 @@ fn draw_in(width: f32, add: impl FnMut(&mut Ui)) -> Vec<(String, Rect)> {
 }
 
 #[test]
-fn the_card_header_keeps_its_subtitle_clear_of_the_more_button() {
+fn the_card_header_cuts_a_long_subtitle_short_inside_the_card() {
     let line = "opus \u{b7} medium \u{b7} Auto edit and a long tail that has to be cut short";
     let texts = draw_in(320.0, |ui| {
         let header = Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(315.0, 96.0));
-        crate::settings_ui::editor::card_header(ui, header, None, "Builder", line);
+        crate::settings_ui::editor::card_header(ui, header, None, "Claude Code", line);
     });
-    let more_left = 315.0 - 20.0 - crate::screen_kit::Size::Compact.height();
     let subtitle = texts.iter().find(|(text, _)| text.starts_with("opus")).unwrap().1;
-    assert!(subtitle.right() < more_left, "{subtitle:?} {more_left}");
-    assert_eq!(texts.iter().filter(|(text, _)| text == "Delete").count(), 0);
+    assert!(subtitle.right() <= 315.0 - 20.0 + 0.5, "{subtitle:?}");
 }
 
 #[test]
-fn the_header_shows_no_delete_until_its_more_button_is_opened() {
+fn the_header_names_the_agent_and_summarizes_its_defaults() {
     let mut harness = Harness::new(claude_draft());
     harness.frame(vec![]);
-    assert!(harness.on_card("Delete").is_none());
-    assert!(harness.on_card("Builder").is_some());
+    assert!(harness.on_card("Claude Code").is_some());
     assert!(harness.on_card("opus \u{b7} medium \u{b7} Auto edit").is_some());
-    harness.open_more_menu();
-    assert!(harness.seen.iter().any(|painted| painted.text == "Delete"));
-}
-
-#[test]
-fn delete_in_the_more_menu_is_in_danger_ink_and_removes_the_profile() {
-    let mut harness = Harness::new(claude_draft());
-    let count = harness.editor.drafts.len();
-    harness.open_more_menu();
-    let delete = harness.seen.iter().find(|painted| painted.text == "Delete").unwrap();
-    assert_eq!(delete.color, crate::brand::red());
-    let at = delete.rect.center();
-    harness.click(at);
-    assert_eq!(harness.editor.drafts.len(), count - 1);
-    assert!(harness.editor.dirty);
+    assert!(harness.on_card("Delete").is_none(), "a provider is never deleted");
 }
 
 fn overlaps(a: Rect, b: Rect) -> bool {
@@ -468,11 +423,10 @@ fn the_editor_keeps_every_text_apart_and_inside_the_card_at_900x640_and_the_defa
                 1 => harness.editor.drafts[0].level = Level::Yolo,
                 2 => {
                     harness.editor.drafts[0].effort = "ultra".into();
-                    harness.editor.drafts[0].agent = "ghost".into();
-                    harness.editor.drafts[0].name = "A profile named with many words in it".into();
+                    harness.editor.drafts[0].model = "a-model-named-with-many-words-in-it".into();
                 }
                 3 => {
-                    harness.editor.drafts[0].name = "Changed".into();
+                    harness.editor.drafts[0].model = "changed".into();
                     harness.editor.touched();
                     harness.editor.error = Some("Could not save: disk full".into());
                 }
@@ -486,7 +440,7 @@ fn the_editor_keeps_every_text_apart_and_inside_the_card_at_900x640_and_the_defa
             assert!(inside.len() > 12, "{area:?} {state}: the card has its texts");
             let typed = {
                 let draft = &harness.editor.drafts[0];
-                [draft.name.clone(), draft.model.clone()]
+                [draft.extra_args.clone(), draft.model.clone()]
             };
             for painted in inside.iter().filter(|painted| !typed.contains(&painted.text)) {
                 assert!(

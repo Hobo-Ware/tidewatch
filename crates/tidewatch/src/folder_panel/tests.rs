@@ -13,7 +13,8 @@ fn tab(pinned: bool, pane: Pane<u8>) -> Tab<Pane<u8>> {
 fn agent(dir: Option<&str>) -> AgentTab {
     let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
     agent.launched = Some(Launched {
-        profile_id: "builder".into(),
+        model: None,
+        effort: None,
         level: Level::Edits,
         session_id: None,
         dir: dir.map(PathBuf::from),

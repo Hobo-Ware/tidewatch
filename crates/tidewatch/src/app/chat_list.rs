@@ -409,7 +409,7 @@ where
     let hovered = resp.contains_pointer();
     let painter = ui.painter().clone();
     row_look(&painter, rect, selected, hovered);
-    let face = agent.map(|agent| Face::of(&agent.profile_name, &agent.run.agent_id, avatar));
+    let face = agent.map(|agent| Face::of(&agent.agent_name, &agent.run.agent_id, avatar));
     let face_rect = face_rect(rect);
     match &face {
         Some(face) => {

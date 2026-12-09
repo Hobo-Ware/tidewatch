@@ -14,14 +14,14 @@ use crate::touch_id_view::{self, TouchId};
 use crate::window_view;
 
 fn settings() -> Settings {
-    let profiles = Providers::seeded(&["claude".to_owned()]);
+    let providers = Providers::seeded(&["claude".to_owned()]);
     let agents = vec![("claude".to_owned(), "Claude Code".to_owned())];
-    Settings::new(&profiles, agents, &WindowPrefs::default())
+    Settings::new(&providers, &agents, &WindowPrefs::default())
 }
 
 fn files() -> Files {
     Files {
-        profiles: "profiles.toml".into(),
+        providers: "profiles.toml".into(),
         trust: "trust.toml".into(),
         general: "settings.toml".into(),
         house_style: "house-style.md".into(),
@@ -60,7 +60,7 @@ fn general(restore: bool, resume: ResumeAgents, login_offered: bool) -> General 
         touch_id: None,
         workflow: None,
         on_time: crate::panel_blocks::OnTime::none(),
-        profiles: Vec::new(),
+        agents: Vec::new(),
         default_branch: None,
         sync: crate::sync_view::View {
             enabled: false,
@@ -204,7 +204,7 @@ fn every_page_renders_headless_and_asks_for_nothing_until_clicked() {
         for _ in 0..3 {
             assert!(harness.frame(vec![]).is_none(), "{section:?}");
         }
-        assert!(!harness.settings.profiles.dirty);
+        assert!(!harness.settings.providers.dirty);
     }
 }
 
@@ -431,7 +431,7 @@ fn the_resume_control_does_nothing_while_restoring_is_off() {
 #[test]
 fn the_sidebar_shows_the_version_and_marks_a_page_with_unsaved_edits() {
     let mut harness = Harness::new(Section::General);
-    harness.settings.profiles.touched();
+    harness.settings.providers.touched();
     for _ in 0..2 {
         assert!(harness.frame(vec![]).is_none());
     }
@@ -476,7 +476,7 @@ fn title_left(out: &egui::FullOutput, title: &str) -> f32 {
 }
 
 #[test]
-fn the_profiles_page_title_starts_where_every_other_pages_does() {
+fn the_providers_page_title_starts_where_every_other_pages_does() {
     for width in [700.0, 1000.0, 1300.0, 2200.0] {
         let main = Rect::from_min_size(pos2(248.0, 40.0), vec2(width, 700.0));
         let input = RawInput {
@@ -490,21 +490,16 @@ fn the_profiles_page_title_starts_where_every_other_pages_does() {
             let mut child = ui.new_child(UiBuilder::new().max_rect(content_column(main)));
             page_header(&mut child, "General", "Saved as you change them");
         });
-        let profiles = ctx.run_ui(input, |ui| {
+        let providers = ctx.run_ui(input, |ui| {
             let inner = crate::settings_ui::editor::page_area(main);
             crate::settings_ui::editor::page_top(
                 ui,
                 main,
                 inner,
-                ("Agents and profiles", "A profile is an agent.", "profiles.toml"),
-                "New profile",
+                ("Providers", "What a new agent starts with.", "profiles.toml"),
             );
         });
-        assert_eq!(
-            title_left(&profiles, "Agents and profiles"),
-            title_left(&other, "General"),
-            "{width}"
-        );
+        assert_eq!(title_left(&providers, "Providers"), title_left(&other, "General"), "{width}");
         assert!(content_column(main).width() <= CONTENT_MAX);
     }
 }

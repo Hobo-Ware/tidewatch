@@ -18,7 +18,7 @@ impl Tidewatch {
         let (Some(settings), Some(paths)) = (&self.settings, &self.paths) else {
             return HashMap::new();
         };
-        let accounts = settings.profiles.accounts().clone();
+        let accounts = settings.providers.accounts().clone();
         let now_ms = wall_ms() as i64;
         if settings.section == Section::Accounts {
             self.accounts.look(&accounts, paths, now_ms, ctx);
@@ -40,22 +40,22 @@ impl Tidewatch {
 
     pub(super) fn apply_account_change(&mut self, change: Change, ctx: &egui::Context) {
         let (Some(settings), Some(paths)) = (&mut self.settings, &self.paths) else { return };
-        let profiles = match change {
-            Change::Add { name, agent } => settings.profiles.with_account(&name, &agent).0,
-            Change::Remove(id) => settings.profiles.without_account(&id),
+        let providers = match change {
+            Change::Add { name, agent } => settings.providers.with_account(&name, &agent).0,
+            Change::Remove(id) => settings.providers.without_account(&id),
             Change::SignIn(id) => {
                 self.open_sign_in(&id, ctx);
                 return;
             }
         };
-        agent_jobs::save_accounts(&self.agent_jobs, ctx, paths.clone(), profiles);
+        agent_jobs::save_accounts(&self.agent_jobs, ctx, paths.clone(), providers);
         self.accounts.look_soon();
     }
 
     /// A tab in the account's folder running the CLI's login with the folder set, then a shell.
     fn open_sign_in(&mut self, id: &str, ctx: &egui::Context) {
         let (Some(settings), Some(paths)) = (&self.settings, &self.paths) else { return };
-        let Some(account) = settings.profiles.accounts().get(id).cloned() else { return };
+        let Some(account) = settings.providers.accounts().get(id).cloned() else { return };
         let Some(var) = accounts::config_var(&account.agent) else { return };
         let dir = paths.account_dir(id);
         let shared = match account.agent.as_str() {

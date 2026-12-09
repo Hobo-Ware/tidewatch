@@ -343,7 +343,7 @@ impl Tidewatch {
                 let review =
                     parts.as_ref().zip(notes).map(|(parts, notes)| parts.facts(notes, keys_free));
                 let profile =
-                    self.tabs.active_pane_mut().agent.as_ref().map(|a| a.profile_name.clone());
+                    self.tabs.active_pane_mut().agent.as_ref().map(|a| a.agent_name.clone());
                 let data = self.pr.data(
                     active_id,
                     profile.as_deref().unwrap_or_default(),
@@ -461,8 +461,8 @@ fn status_message(ui: &egui::Ui, rect: egui::Rect, text: &str, color: egui::Colo
     painter.galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
-fn exit_notice_text(profile_name: &str, code: i32) -> String {
-    format!("{profile_name} exited with code {code}. {} closes the tab.", Command::CloseTab.keys())
+fn exit_notice_text(agent_name: &str, code: i32) -> String {
+    format!("{agent_name} exited with code {code}. {} closes the tab.", Command::CloseTab.keys())
 }
 
 fn exit_notice(ui: &egui::Ui, rect: egui::Rect, text: &str) {

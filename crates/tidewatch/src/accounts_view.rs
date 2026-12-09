@@ -1,6 +1,6 @@
 //! The Accounts page of Settings: each sign-in of a CLI kept in a folder of its own, whether it
 //! is signed in and its five-hour use, Sign in and Remove, and a form to add one. Changes save at
-//! once into `profiles.toml`; a profile picks its account on the Agents and profiles page.
+//! once into `profiles.toml`; a provider picks its account on the Providers page.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -56,7 +56,7 @@ pub(crate) fn page(
         ui,
         "An account is one sign-in of a CLI in a folder of its own, so agents on two \
          subscriptions run side by side. Your skills, settings, CLAUDE.md and commands are \
-         shared into it by link. A profile picks its account on Agents and profiles.",
+         shared into it by link. A provider picks its account on Providers.",
     );
     let mut change = None;
     section(ui, "Accounts", |ui| {

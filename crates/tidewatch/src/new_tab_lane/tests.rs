@@ -1,14 +1,16 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use tidewatch_core::agents::Level;
 use tidewatch_core::providers::Providers;
 
 use super::*;
+use crate::catalog::Availability;
 use crate::new_tab::Group;
 
 fn catalog() -> Catalog {
     let mut catalog = Catalog::new(OsString::from("/usr/bin"));
-    catalog.set_profiles(Providers::seeded(&[
+    catalog.set_providers(Providers::seeded(&[
         "claude".to_owned(),
         "codex".to_owned(),
         "gemini".to_owned(),
@@ -22,83 +24,68 @@ fn form() -> NewTab {
     NewTab::open(Group::Repo, "web".into(), PathBuf::from("/work/web"), Vec::new(), None, 3)
 }
 
-fn rows(entries: &[Entry]) -> Vec<&Row> {
-    entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Row(row) => Some(row),
-            Entry::Group(_) => None,
-        })
-        .collect()
-}
-
-#[test]
-fn the_subtitle_is_the_model_and_effort_or_says_the_cli_is_missing() {
-    let profiles = Providers::seeded(&["claude".to_owned(), "codex".to_owned()]).profile;
-    let codex = profiles.values().find(|profile| profile.agent == "codex").unwrap();
-    let found = Availability::Found(None);
-    let unset = LaunchSpec { effort: None, ..profiles["reviewer"].clone() };
-    let cases = [
-        (&unset, found.clone(), "sonnet \u{b7} default (high)"),
-        (&profiles["builder"], Availability::Found(None), "opus \u{b7} medium"),
-        (&profiles["builder"], Availability::Probing, "opus \u{b7} medium"),
-        (&profiles["reviewer"], found.clone(), "sonnet \u{b7} high"),
-        (codex, found, "default model"),
-        (&profiles["builder"], Availability::Missing, "not installed"),
-    ];
-    for (profile, availability, want) in cases {
-        assert_eq!(subtitle(profile, &availability), want, "{availability:?}");
+fn spec(model: Option<&str>, effort: Option<&str>) -> LaunchSpec {
+    LaunchSpec {
+        name: "Claude Code".into(),
+        agent: "claude".into(),
+        model: model.map(str::to_owned),
+        effort: effort.map(str::to_owned),
+        level: Level::Edits,
+        extra_args: tidewatch_core::agents::ArgList::default(),
+        account: None,
     }
 }
 
 #[test]
-fn profiles_are_listed_by_cli_with_one_group_label_each_and_keys_that_count_the_rows() {
+fn the_subtitle_is_the_model_and_effort_or_says_default_model() {
+    let cases = [
+        (spec(Some("sonnet"), None), "sonnet \u{b7} default (high)"),
+        (spec(Some("opus"), Some("medium")), "opus \u{b7} medium"),
+        (spec(Some("sonnet"), Some("high")), "sonnet \u{b7} high"),
+        (spec(None, None), "default model"),
+        (spec(Some("gpt-5"), None), "gpt-5"),
+    ];
+    for (spec, want) in cases {
+        assert_eq!(subtitle(&spec), want);
+    }
+}
+
+#[test]
+fn each_agent_is_one_row_in_table_order_with_keys_that_count_the_rows() {
     let catalog = catalog();
     let state = form();
-    let entries = entries(&state, &catalog);
-    let groups: Vec<&str> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Group(label) => Some(label.as_str()),
-            Entry::Row(_) => None,
-        })
-        .collect();
-    assert_eq!(groups, ["Claude Code", "Codex", "Gemini CLI"]);
-    let rows = rows(&entries);
+    let rows = entries(&state, &catalog);
     let indexes: Vec<usize> = rows.iter().map(|row| row.index).collect();
     assert_eq!(indexes, (0..rows.len()).collect::<Vec<_>>());
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, state.visible(&catalog));
-    assert!(matches!(entries[0], Entry::Group(_)));
+    assert_eq!(ids[0], "claude");
+    assert_eq!(rows[0].title, "Claude Code");
+    assert_eq!(rows[0].subtitle, "opus \u{b7} medium");
+    assert_eq!(rows[0].cli, "claude");
 }
 
 #[test]
-fn a_cli_that_is_not_installed_is_dimmed_and_says_so() {
+fn a_cli_that_is_not_installed_has_no_row() {
     let catalog = catalog();
-    let entries = entries(&form(), &catalog);
-    let rows = rows(&entries);
-    let builder = rows.iter().find(|row| row.id == "builder").unwrap();
-    assert!(!builder.dim);
-    assert_eq!(builder.cli, "claude");
-    let codex = rows.iter().find(|row| row.id == "codex-builder").unwrap();
-    assert!(codex.dim);
-    assert_eq!(codex.subtitle, "not installed");
+    let rows = entries(&form(), &catalog);
+    assert!(rows.iter().all(|row| row.id != "codex"));
+    assert!(rows.iter().any(|row| row.id == "gemini"));
 }
 
 #[test]
-fn the_filter_leaves_only_the_groups_that_still_have_a_row() {
+fn the_filter_leaves_only_the_agents_that_match() {
     let catalog = catalog();
     let mut state = form();
-    state.set_filter("reviewer", &catalog);
-    let entries = entries(&state, &catalog);
-    assert_eq!(rows(&entries).len(), 3);
-    assert_eq!(entries.iter().filter(|entry| matches!(entry, Entry::Group(_))).count(), 3);
+    state.set_filter("gemini", &catalog);
+    let rows = entries(&state, &catalog);
+    assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["gemini"]);
     state.set_filter("zzz", &catalog);
-    assert_eq!(super::entries(&state, &catalog), Vec::new());
+    assert_eq!(entries(&state, &catalog), Vec::new());
 }
 
 #[test]
-fn no_profiles_loaded_means_no_rows() {
+fn no_providers_loaded_means_no_rows() {
     let catalog = Catalog::new(OsString::from("/usr/bin"));
-    assert_eq!(super::entries(&form(), &catalog), Vec::new());
+    assert_eq!(entries(&form(), &catalog), Vec::new());
 }

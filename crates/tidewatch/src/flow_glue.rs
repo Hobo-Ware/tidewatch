@@ -64,7 +64,7 @@ pub(crate) fn facts<T>(
                 pending,
                 merged_head: push.merged_head,
                 gate: if push.shut { Gate::Shut } else { Gate::Open },
-                profile: agent.profile_name.clone(),
+                profile: agent.agent_name.clone(),
                 workflow: pr.workflow(tab.id),
             })
         })

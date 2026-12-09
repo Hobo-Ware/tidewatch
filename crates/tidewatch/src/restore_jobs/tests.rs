@@ -47,7 +47,7 @@ fn fixture() -> Fixture {
     Fixture { _dir: dir, home, repo, paths, worktree, path_var: bin.into_os_string() }
 }
 
-fn profiles() -> Providers {
+fn providers() -> Providers {
     Providers::seeded(&["claude".to_owned()])
 }
 
@@ -56,7 +56,9 @@ fn agent_tab(worktree: &Worktree, level: Level) -> SavedTab {
         dir: worktree.path.clone(),
         branch: Some(worktree.branch.clone()),
         agent: "claude".into(),
-        profile: "builder".into(),
+        profile: None,
+        model: None,
+        effort: None,
         level,
         session_id: Some(SESSION_ID.into()),
         stages: None,
@@ -96,7 +98,7 @@ fn spec(f: &Fixture, skip: bool) -> StartupSpec {
         other: false,
         skip,
         crash_loop: false,
-        profiles: profiles(),
+        providers: providers(),
         path_var: f.path_var.clone(),
         disk: RealDisk::new(&f.home),
     }
@@ -128,7 +130,7 @@ fn clone_spec(spec: &StartupSpec) -> StartupSpec {
         other: spec.other,
         skip: spec.skip,
         crash_loop: spec.crash_loop,
-        profiles: spec.profiles.clone(),
+        providers: spec.providers.clone(),
         path_var: spec.path_var.clone(),
         disk: spec.disk.clone(),
     }
@@ -295,8 +297,9 @@ fn the_other_group_has_no_leftover_scan() {
 }
 
 fn reopen_spec(f: &Fixture, level: Level, listener: Option<Arc<Listener>>) -> ReopenSpec {
-    let profiles = profiles();
-    let agent = profiles.agent_table().get("claude").unwrap().clone();
+    let providers = providers();
+    let agent = providers.agent_table().get("claude").unwrap().clone();
+    let spec = LaunchSpec { level, ..providers.spec(&agent) };
     ReopenSpec {
         paths: f.paths.clone(),
         tab: 9,
@@ -304,8 +307,7 @@ fn reopen_spec(f: &Fixture, level: Level, listener: Option<Arc<Listener>>) -> Re
         worktree: Some(f.worktree.clone()),
         dir: f.worktree.path.clone(),
         agent,
-        profile_id: "builder".into(),
-        profile: LaunchSpec { level, ..profiles.profile["builder"].clone() },
+        spec,
         session_id: SESSION_ID.into(),
         fresh: false,
         yolo_anywhere: false,
@@ -353,7 +355,7 @@ fn a_resumed_agent_gets_the_resume_command_the_same_wiring_and_its_old_session_i
     assert_eq!(opened.dir, f.worktree.path);
     let started = opened.started.expect("an agent to start");
     assert_eq!(started.session_id.as_deref(), Some(SESSION_ID));
-    assert_eq!((started.profile_id.as_str(), started.level), ("builder", Level::Edits));
+    assert_eq!((started.model.as_deref(), started.level), (Some("opus"), Level::Edits));
     assert_eq!(started.notes_file, Some(f.paths.notes_file(&f.repo, f.worktree.name())));
     let line = started.prepared.launch.shell_line();
     assert!(line.starts_with(&format!("claude --resume {SESSION_ID} ")), "{line}");

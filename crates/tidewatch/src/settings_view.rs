@@ -12,7 +12,7 @@ use crate::general_view::{self, General};
 use crate::house_style_view;
 use crate::login_item;
 use crate::macos::LoginItem;
-use crate::profiles_view::{self, Probes};
+use crate::providers_view::{self, Probes};
 use crate::screen_kit::TEXT_BODY;
 use crate::screen_kit::selection_row;
 use crate::settings::{Section, Settings};
@@ -86,7 +86,7 @@ pub(crate) enum Action {
 
 #[derive(Default)]
 pub(crate) struct Files {
-    pub(crate) profiles: String,
+    pub(crate) providers: String,
     pub(crate) trust: String,
     pub(crate) general: String,
     pub(crate) house_style: String,
@@ -136,9 +136,13 @@ fn page(
 ) -> Option<Action> {
     let section = settings.section;
     match section {
-        Section::Providers => {
-            profiles_view::page(ui, main, &mut settings.profiles, host.probes, &host.files.profiles)
-        }
+        Section::Providers => providers_view::page(
+            ui,
+            main,
+            &mut settings.providers,
+            host.probes,
+            &host.files.providers,
+        ),
         Section::General => scrolling(ui, main, section, |ui| {
             general_view::page(
                 ui,
@@ -153,9 +157,9 @@ fn page(
             )
         }),
         Section::Accounts => scrolling(ui, main, section, |ui| {
-            let accounts = settings.profiles.accounts().clone();
+            let accounts = settings.providers.accounts().clone();
             let form = &mut settings.account_form;
-            crate::accounts_view::page(ui, &accounts, host.accounts, form, &host.files.profiles)
+            crate::accounts_view::page(ui, &accounts, host.accounts, form, &host.files.providers)
         }),
         Section::Trust => scrolling(ui, main, section, |ui| {
             trust_view::settings_page(ui, host.trust, &host.files.trust).map(Action::Trust)

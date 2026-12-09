@@ -1,16 +1,14 @@
 //! The pieces of a Settings page that edits a list: list rows, editor card, option cards, save bar.
 
-use egui::RectAlign;
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Layout, Rect, Response, RichText,
     Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
-use stdusk_egui::widgets::style_menu;
 
 use super::{HEADER_H, Tone, badge, button, button_width, font_semibold, header_at, heading};
 use crate::brand;
 use crate::screen_kit::TEXT_BODY;
-use crate::screen_kit::{Glyph, Size, glyph_button, selection_row};
+use crate::screen_kit::{Size, selection_row};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Bar<'a> {
@@ -152,7 +150,6 @@ pub(crate) fn list_item(ui: &mut Ui, item: &Item) -> Response {
 }
 
 const CARD_HEADER: f32 = 76.0;
-const MENU_W: f32 = 180.0;
 const CARD_RADIUS: u8 = 12;
 
 pub(crate) struct CardRects {
@@ -182,18 +179,15 @@ pub(crate) fn split_card(ui: &Ui, rect: Rect, bar: bool) -> CardRects {
     CardRects { header, body, bar }
 }
 
-/// The card's header: the face, the name and a line under it on the left, and a `...` button at
-/// the right edge whose menu holds Delete. Returns whether Delete was picked.
+/// The card's header: the face, the name and a line under it.
 pub(crate) fn card_header(
     ui: &mut Ui,
     header: Rect,
     badge_look: Option<(&str, (Color32, Color32))>,
     name: &str,
     line: &str,
-) -> bool {
-    let more_w = Size::Compact.height();
-    let mut room = header.shrink2(vec2(20.0, 18.0));
-    room.max.x -= more_w + 14.0;
+) {
+    let room = header.shrink2(vec2(20.0, 18.0));
     let mut left =
         ui.new_child(UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)));
     left.spacing_mut().item_spacing.x = 14.0;
@@ -206,30 +200,6 @@ pub(crate) fn card_header(
         ui.add(egui::Label::new(RichText::new(line).size(13.0).color(brand::muted())).truncate())
             .on_hover_text(line);
     });
-    let at = Rect::from_center_size(
-        pos2(header.right() - 20.0 - more_w / 2.0, header.center().y),
-        vec2(more_w, more_w),
-    );
-    let mut right = ui.new_child(UiBuilder::new().max_rect(at));
-    let more = glyph_button(&mut right, Glyph::More, "More for this profile", Size::Compact);
-    let mut delete = false;
-    let asked = ui.id().with("dev_profile_menu");
-    if ui.data(|data| data.get_temp::<bool>(asked)).is_none() {
-        ui.data_mut(|data| data.insert_temp(asked, true));
-        if std::env::var("TIDEWATCH_DEV_PROFILE_MENU").is_ok_and(|v| v == "1") {
-            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&more));
-        }
-    }
-    egui::Popup::menu(&more).align(RectAlign::BOTTOM_END).gap(4.0).width(MENU_W).show(|ui| {
-        style_menu(ui);
-        let row = egui::Button::new(RichText::new("Delete").color(brand::red()))
-            .min_size(vec2(ui.available_width(), 0.0));
-        if ui.add(row).clicked() {
-            delete = true;
-            ui.close();
-        }
-    });
-    delete
 }
 
 const LIST_WIDTH: f32 = 300.0;
@@ -242,27 +212,18 @@ pub(crate) fn page_area(area: Rect) -> Rect {
     Rect::from_min_max(column.min, column.max - vec2(0.0, PAGE_BOTTOM))
 }
 
-/// The page title with its button at the right, in a 48 px header over a divider across `area`.
-/// Returns where the header ends and whether the button was clicked. The header carries the file
-/// the page edits as a tooltip.
+/// The page title in a 48 px header over a divider across `area`. Returns where the header ends.
+/// The header carries the file the page edits as a tooltip.
 pub(crate) fn page_top(
     ui: &mut Ui,
     area: Rect,
     inner: Rect,
     (title, subtitle, file): (&str, &str, &str),
-    action: &str,
-) -> (f32, bool) {
+) -> f32 {
     let bar = Rect::from_min_size(inner.min, vec2(inner.width(), HEADER_H));
-    let width = button_width(ui, action, Size::Compact);
-    let title_rect =
-        header_at(ui, bar, bar.right() - width - 14.0, area.x_range(), title, subtitle);
+    let title_rect = header_at(ui, bar, bar.right(), area.x_range(), title, subtitle);
     ui.interact(title_rect, ui.id().with("page_top_title"), Sense::hover()).on_hover_text(file);
-    let at = Rect::from_center_size(
-        pos2(bar.right() - width / 2.0, bar.center().y),
-        vec2(width, Size::Compact.height()),
-    );
-    let mut right = ui.new_child(UiBuilder::new().max_rect(at));
-    (bar.bottom(), button(&mut right, action, Tone::Quiet, Size::Compact).clicked())
+    bar.bottom()
 }
 
 pub(crate) fn columns(inner: Rect, header_bottom: f32) -> (Rect, Rect) {

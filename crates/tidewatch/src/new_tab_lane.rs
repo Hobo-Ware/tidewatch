@@ -1,22 +1,16 @@
-//! The new-tab form's lane: the filter and a vertical list of profiles (grouped by CLI) or agents.
+//! The new-tab form's lane: the filter and a vertical list of the agents a tab can start.
 
-use egui::{
-    Align2, CornerRadius, Id, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, pos2,
-    vec2,
-};
+use egui::{Id, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, pos2, vec2};
 use tidewatch_core::providers::LaunchSpec;
 
 use crate::brand;
-use crate::catalog::{Availability, Catalog};
+use crate::catalog::Catalog;
 use crate::new_tab::NewTab;
-use crate::new_tab_layout::{self as layout, Slot};
+use crate::new_tab_layout as layout;
 use crate::reader_view::field_frame_on;
-use crate::screen_kit::{DETAIL_LESS, FaceLine, TEXT_SECONDARY, TEXT_TAG};
+use crate::screen_kit::{DETAIL_LESS, FaceLine, TEXT_SECONDARY};
 use crate::screen_kit::{body, clickable, paint_face_line, selected_ink, selection_row};
 use crate::settings_ui::fade_edges;
-
-const NOT_INSTALLED: f32 = 0.45;
-const ROW_RADIUS: u8 = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -26,63 +20,35 @@ pub(crate) struct Row {
     pub(crate) subtitle: String,
     /// The id of the CLI whose logo the row shows.
     pub(crate) cli: String,
-    pub(crate) dim: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Entry {
-    Group(String),
-    Row(Row),
-}
-
-/// `opus · medium`, `sonnet · default (high)`, `opus`, or `default model`; `not installed` when the CLI is missing.
-pub(crate) fn subtitle(profile: &LaunchSpec, availability: &Availability) -> String {
-    if *availability == Availability::Missing {
-        return "not installed".to_owned();
-    }
-    let model = profile.model.as_deref().unwrap_or("default model");
-    let chosen = profile.effort.as_deref().is_some_and(|effort| !effort.is_empty());
-    match (chosen, profile.effective_effort()) {
+/// `opus · medium`, `sonnet · default (high)`, `opus`, or `default model`.
+pub(crate) fn subtitle(spec: &LaunchSpec) -> String {
+    let model = spec.model.as_deref().unwrap_or("default model");
+    let chosen = spec.effort.as_deref().is_some_and(|effort| !effort.is_empty());
+    match (chosen, spec.effective_effort()) {
         (true, Some(effort)) => format!("{model} \u{b7} {effort}"),
         (false, Some(default)) => format!("{model} \u{b7} default ({default})"),
         (_, None) => model.to_owned(),
     }
 }
 
-/// The lane's list, in the order the number keys count: groups by CLI with their profiles.
-pub(crate) fn entries(state: &NewTab, catalog: &Catalog) -> Vec<Entry> {
-    let mut out = Vec::new();
-    let mut index = 0;
-    let profiles = catalog.entries();
-    let names = catalog.agent_names();
-    for (agent_id, ids) in state.agent_groups(catalog) {
-        let label = names.iter().find(|(id, _)| *id == agent_id).map_or(&agent_id, |(_, n)| n);
-        out.push(Entry::Group(label.clone()));
-        let availability = catalog.availability(&agent_id);
-        for id in ids {
-            let Some((_, profile, _)) = profiles.iter().find(|(entry, _, _)| *entry == id) else {
-                continue;
-            };
-            out.push(Entry::Row(Row {
+/// The lane's rows, in the order the number keys count them.
+pub(crate) fn entries(state: &NewTab, catalog: &Catalog) -> Vec<Row> {
+    state
+        .visible(catalog)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, id)| {
+            let agent = catalog.agent(&id)?;
+            let spec = catalog.spec(&id)?;
+            Some(Row {
                 index,
-                title: profile.name.clone(),
-                subtitle: subtitle(profile, &availability),
-                cli: agent_id.clone(),
-                dim: availability == Availability::Missing,
+                title: agent.name.clone(),
+                subtitle: subtitle(&spec),
+                cli: id.clone(),
                 id,
-            }));
-            index += 1;
-        }
-    }
-    out
-}
-
-pub(crate) fn slots(entries: &[Entry]) -> Vec<Slot> {
-    entries
-        .iter()
-        .map(|entry| match entry {
-            Entry::Group(_) => Slot::Group,
-            Entry::Row(_) => Slot::Row,
+            })
         })
         .collect()
 }
@@ -128,13 +94,6 @@ fn paint_row(ui: &mut Ui, rect: Rect, row: &Row, selected: bool) -> bool {
         reserve: 0.0,
     };
     paint_face_line(ui.painter(), rect, &line);
-    if row.dim {
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(ROW_RADIUS),
-            brand::ground().gamma_multiply(1.0 - NOT_INSTALLED),
-        );
-    }
     response.on_hover_text(&row.subtitle).clicked()
 }
 
@@ -142,7 +101,7 @@ pub(crate) fn show(
     ui: &mut Ui,
     rect: Rect,
     state: &NewTab,
-    entries: &[Entry],
+    entries: &[Row],
     empty_text: &str,
     scroll_to_selected: bool,
 ) -> Out {
@@ -153,40 +112,27 @@ pub(crate) fn show(
         child.label(RichText::new(empty_text).size(13.0).color(brand::muted()));
         return out;
     }
-    let (placed, total) = layout::lane_slots(&slots(entries));
+    let (placed, total) = layout::lane_slots(entries.len());
     let scroll = ScrollArea::vertical()
         .id_salt("new-tab-lane")
         .auto_shrink([false, false])
         .max_height(list.height())
         .show(&mut child, |ui| {
             let (area, _) = ui.allocate_exact_size(vec2(list.width(), total), Sense::hover());
-            for (entry, (top, height)) in entries.iter().zip(placed) {
+            for (row, (top, height)) in entries.iter().zip(placed) {
                 let rect = Rect::from_min_size(
                     pos2(area.left(), area.top() + top),
                     vec2(area.width(), height),
                 );
-                match entry {
-                    Entry::Group(label) => {
-                        ui.painter().text(
-                            pos2(rect.left() + 4.0, rect.bottom() - 4.0),
-                            Align2::LEFT_BOTTOM,
-                            label.to_uppercase(),
-                            body(TEXT_TAG),
-                            brand::faint(),
-                        );
-                    }
-                    Entry::Row(row) => {
-                        let selected = row.index == state.selected();
-                        if paint_row(ui, rect, row, selected) {
-                            out.picked = Some(row.index);
-                        }
-                        if selected {
-                            out.selected = Some(rect);
-                        }
-                        if selected && scroll_to_selected {
-                            ui.scroll_to_rect(rect, None);
-                        }
-                    }
+                let selected = row.index == state.selected();
+                if paint_row(ui, rect, row, selected) {
+                    out.picked = Some(row.index);
+                }
+                if selected {
+                    out.selected = Some(rect);
+                }
+                if selected && scroll_to_selected {
+                    ui.scroll_to_rect(rect, None);
                 }
             }
         });

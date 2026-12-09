@@ -32,12 +32,11 @@ pub(crate) fn start_options(default_branch: Option<&str>) -> [(StartFrom, String
     [(StartFrom::DefaultBranch, remote), (StartFrom::Current, "Current branch".to_owned())]
 }
 
-/// A profile the Agent dropdown offers.
+/// An agent the Agent dropdown offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ProfileOption {
+pub(crate) struct AgentOption {
     pub(crate) id: String,
     pub(crate) name: String,
-    pub(crate) agent_id: String,
 }
 
 /// Where each control was drawn in the last frame, for a headless test to aim at.
@@ -53,7 +52,7 @@ pub(crate) fn placed_id() -> Id {
     Id::new(PLACED)
 }
 
-/// Where the options of the open Agent dropdown are: Last used, then each profile.
+/// Where the options of the open Agent dropdown are: Last used, then each agent.
 pub(crate) fn options_id() -> Id {
     Id::new(OPTIONS)
 }
@@ -74,7 +73,7 @@ fn control_rect(ui: &Ui, width: f32, height: f32) -> Rect {
 pub(crate) fn card(
     ui: &mut Ui,
     prefs: &NewTabPrefs,
-    profiles: &[ProfileOption],
+    agents: &[AgentOption],
     default_branch: Option<&str>,
 ) -> Option<NewTabPrefs> {
     let mut changed = None;
@@ -82,12 +81,12 @@ pub(crate) fn card(
     section(ui, "New tabs", |ui| {
         let picked = settings_ui::row(ui, "Agent", "", Control::new(FIELD_W, FIELD_H), |ui| {
             placed.agent = Some(control_rect(ui, FIELD_W, FIELD_H));
-            agent_field(ui, prefs.agent.as_deref(), profiles)
+            agent_field(ui, prefs.agent.as_deref(), agents)
         });
         if let Some(pick) = picked {
             let agent = match pick {
                 AgentPick::LastUsed => None,
-                AgentPick::Profile(id) => Some(id),
+                AgentPick::Agent(id) => Some(id),
             };
             changed = Some(NewTabPrefs { agent, ..prefs.clone() });
         }
@@ -148,17 +147,13 @@ fn pick_row(
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum AgentPick {
     LastUsed,
-    Profile(String),
+    Agent(String),
 }
 
-/// The dropdown of profiles. Returns the pick.
-fn agent_field(
-    ui: &mut Ui,
-    current: Option<&str>,
-    profiles: &[ProfileOption],
-) -> Option<AgentPick> {
+/// The dropdown of agents. Returns the pick.
+fn agent_field(ui: &mut Ui, current: Option<&str>, agents: &[AgentOption]) -> Option<AgentPick> {
     let (rect, response) = ui.allocate_exact_size(vec2(FIELD_W, FIELD_H), Sense::click());
-    let shown = current.and_then(|id| profiles.iter().find(|profile| profile.id == id));
+    let shown = current.and_then(|id| agents.iter().find(|agent| agent.id == id));
     let painter = ui.painter().clone();
     painter.rect(
         rect,
@@ -168,13 +163,13 @@ fn agent_field(
         egui::StrokeKind::Inside,
     );
     let mut x = rect.left() + 10.0;
-    if let Some(profile) = shown {
+    if let Some(agent) = shown {
         let badge = Rect::from_min_size(pos2(x, rect.center().y - BADGE / 2.0), vec2(BADGE, BADGE));
-        paint_cli_badge(&painter, badge, &profile.agent_id);
+        paint_cli_badge(&painter, badge, &agent.id);
         x += BADGE + 10.0;
     }
     let label = match (shown, current) {
-        (Some(profile), _) => profile.name.as_str(),
+        (Some(agent), _) => agent.name.as_str(),
         (None, Some(id)) => id,
         (None, None) => LAST_USED,
     };
@@ -191,19 +186,19 @@ fn agent_field(
     let mut picked = None;
     Popup::menu(&response).id(Id::new(AGENT_ID)).width(FIELD_W).show(|ui| {
         ui.set_min_width(FIELD_W);
-        let mut rects = Vec::with_capacity(profiles.len() + 1);
+        let mut rects = Vec::with_capacity(agents.len() + 1);
         let last = ui.add(egui::Button::selectable(current.is_none(), option_text(LAST_USED)));
         rects.push(last.rect);
         if last.clicked() {
             picked = Some(AgentPick::LastUsed);
             ui.close();
         }
-        for profile in profiles {
-            let on = current == Some(profile.id.as_str());
-            let option = ui.add(egui::Button::selectable(on, option_text(&profile.name)));
+        for agent in agents {
+            let on = current == Some(agent.id.as_str());
+            let option = ui.add(egui::Button::selectable(on, option_text(&agent.name)));
             rects.push(option.rect);
             if option.clicked() {
-                picked = Some(AgentPick::Profile(profile.id.clone()));
+                picked = Some(AgentPick::Agent(agent.id.clone()));
                 ui.close();
             }
         }

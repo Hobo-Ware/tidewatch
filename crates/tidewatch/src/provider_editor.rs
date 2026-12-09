@@ -1,43 +1,38 @@
-//! The settings editor's state for `profiles.toml`: one draft per profile, text in and out of the
-//! fields, validation and the profiles to save. No drawing; `settings_view` draws it.
+//! The settings editor's state for the provider defaults in `profiles.toml`: one draft per agent,
+//! text in and out of the fields, validation and the providers to save. No drawing;
+//! `providers_view` draws it.
 //!
-//! Saving rewrites the whole file, so comments in it are not kept. The `[agent.<id>]` tables are
-//! carried over untouched, and so are the `[account.<id>]` tables, which the Accounts page saves.
+//! Saving rewrites the whole file, so comments in it are not kept. The `[agent.<id>]`, `[account.<id>]`
+//! and legacy `[profile.<id>]` tables are carried over untouched; the Accounts page saves the accounts.
 
 use std::collections::BTreeMap;
 
 use tidewatch_core::accounts::{self, Account};
 use tidewatch_core::agents::{ArgList, Level};
-use tidewatch_core::providers::{LaunchSpec, Providers, default_effort};
+use tidewatch_core::providers::{ProviderDefaults, Providers, default_effort};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
-    pub(crate) id: String,
-    pub(crate) name: String,
     pub(crate) agent: String,
+    pub(crate) name: String,
     pub(crate) model: String,
     pub(crate) effort: String,
     pub(crate) level: Level,
-    pub(crate) setup: String,
     pub(crate) extra_args: String,
-    pub(crate) house_style: bool,
     /// The account id, empty for the CLI's own folder.
     pub(crate) account: String,
 }
 
 impl Draft {
-    fn from_profile(id: &str, profile: &LaunchSpec) -> Self {
+    fn from_defaults(agent: &str, name: &str, defaults: &ProviderDefaults) -> Self {
         Self {
-            id: id.to_owned(),
-            name: profile.name.clone(),
-            agent: profile.agent.clone(),
-            model: profile.model.clone().unwrap_or_default(),
-            effort: profile.effort.clone().unwrap_or_default(),
-            level: profile.level,
-            setup: profile.setup.clone(),
-            extra_args: shell_words::join(profile.extra_args.iter()),
-            house_style: profile.house_style,
-            account: profile.account.clone().unwrap_or_default(),
+            agent: agent.to_owned(),
+            name: name.to_owned(),
+            model: defaults.model.clone().unwrap_or_default(),
+            effort: defaults.effort.clone().unwrap_or_default(),
+            level: defaults.level,
+            extra_args: shell_words::join(defaults.extra_args.iter()),
+            account: defaults.account.clone().unwrap_or_default(),
         }
     }
 
@@ -48,41 +43,24 @@ impl Draft {
         }
     }
 
-    fn to_profile(&self) -> Result<LaunchSpec, String> {
-        let name = self.name.trim();
-        if name.is_empty() {
-            return Err(format!("profile {} needs a name", self.id));
-        }
+    fn to_defaults(&self) -> Result<ProviderDefaults, String> {
         let extra = shell_words::split(&self.extra_args)
-            .map_err(|e| format!("{name}: extra arguments: {e}"))?;
+            .map_err(|e| format!("{}: extra arguments: {e}", self.name))?;
         let optional = |text: &str| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
-        Ok(LaunchSpec {
-            name: name.to_owned(),
-            agent: self.agent.clone(),
+        Ok(ProviderDefaults {
             model: optional(&self.model),
             effort: optional(&self.effort),
             level: self.level,
-            setup: self.setup.trim().to_owned(),
-            extra_args: ArgList(extra),
-            house_style: self.house_style,
             account: optional(&self.account),
+            extra_args: ArgList(extra),
         })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Group {
-    pub(crate) agent: String,
-    pub(crate) name: String,
-    pub(crate) known: bool,
-    pub(crate) drafts: Vec<usize>,
 }
 
 pub(crate) struct Editor {
     base: Providers,
     pub(crate) drafts: Vec<Draft>,
     pub(crate) selected: usize,
-    agents: Vec<(String, String)>,
     pub(crate) error: Option<String>,
     pub(crate) dirty: bool,
     pub(crate) saving: bool,
@@ -90,47 +68,15 @@ pub(crate) struct Editor {
 
 impl Editor {
     /// `agents` are `(id, display name)` for every agent in the table.
-    pub(crate) fn new(profiles: &Providers, agents: Vec<(String, String)>) -> Self {
-        let drafts = profiles.profile.iter().map(|(id, p)| Draft::from_profile(id, p)).collect();
+    pub(crate) fn new(providers: &Providers, agents: &[(String, String)]) -> Self {
         Self {
-            base: profiles.clone(),
-            drafts,
+            base: providers.clone(),
+            drafts: drafts_of(providers, agents),
             selected: 0,
-            agents,
             error: None,
             dirty: false,
             saving: false,
         }
-    }
-
-    pub(crate) fn agents(&self) -> &[(String, String)] {
-        &self.agents
-    }
-
-    pub(crate) fn groups(&self) -> Vec<Group> {
-        let mut groups: Vec<Group> = self
-            .agents
-            .iter()
-            .map(|(id, name)| Group {
-                agent: id.clone(),
-                name: name.clone(),
-                known: true,
-                drafts: Vec::new(),
-            })
-            .collect();
-        for (index, draft) in self.drafts.iter().enumerate() {
-            match groups.iter_mut().find(|group| group.agent == draft.agent) {
-                Some(group) => group.drafts.push(index),
-                None => groups.push(Group {
-                    agent: draft.agent.clone(),
-                    name: format!("{} (unknown)", draft.agent),
-                    known: false,
-                    drafts: vec![index],
-                }),
-            }
-        }
-        groups.retain(|group| !group.drafts.is_empty());
-        groups
     }
 
     pub(crate) fn selected_draft(&mut self) -> Option<&mut Draft> {
@@ -148,97 +94,56 @@ impl Editor {
         self.error = None;
     }
 
-    /// Adds a profile on the first agent, selects it and returns its id.
-    pub(crate) fn add(&mut self) -> String {
-        let id = self.unused_id("new-profile");
-        let agent = self.agents.first().map_or_default(|(id, _)| id.clone());
-        self.drafts.push(Draft {
-            id: id.clone(),
-            name: "New profile".to_owned(),
-            agent,
-            model: String::new(),
-            effort: String::new(),
-            level: Level::Edits,
-            setup: String::new(),
-            extra_args: String::new(),
-            house_style: true,
-            account: String::new(),
-        });
-        self.selected = self.drafts.len() - 1;
-        self.touched();
-        id
-    }
-
-    pub(crate) fn remove_selected(&mut self) {
-        if self.selected < self.drafts.len() {
-            self.drafts.remove(self.selected);
-            self.selected = self.selected.min(self.drafts.len().saturating_sub(1));
-            self.touched();
-        }
-    }
-
-    fn unused_id(&self, stem: &str) -> String {
-        let taken = |id: &str| self.drafts.iter().any(|d| d.id == id);
-        if !taken(stem) {
-            return stem.to_owned();
-        }
-        (2..=self.drafts.len() + 2)
-            .map(|n| format!("{stem}-{n}"))
-            .find(|id| !taken(id))
-            .unwrap_or_default()
-    }
-
-    /// The profiles to write: every draft validated, the agent tables as loaded.
+    /// The providers to write: every draft validated, the other tables as loaded. A provider that
+    /// is still the plain default and was not in the file is left out.
     pub(crate) fn build(&self) -> Result<Providers, String> {
-        let mut profile = BTreeMap::new();
+        let mut provider = BTreeMap::new();
         for draft in &self.drafts {
-            if !self.agents.iter().any(|(id, _)| *id == draft.agent) {
-                return Err(format!("{}: unknown agent {}", draft.name.trim(), draft.agent));
+            let defaults = draft.to_defaults()?;
+            if self.base.provider.contains_key(&draft.agent)
+                || defaults != ProviderDefaults::default()
+            {
+                provider.insert(draft.agent.clone(), defaults);
             }
-            profile.insert(draft.id.clone(), draft.to_profile()?);
         }
-        Ok(Providers {
-            profile,
-            agent: self.base.agent.clone(),
-            account: self.base.account.clone(),
-        })
+        Ok(Providers { provider, ..self.base.clone() })
     }
 
-    /// Saved: the written profiles become the baseline.
-    pub(crate) fn saved(&mut self, profiles: Providers) {
-        self.base = profiles;
+    /// Saved: the written providers become the baseline.
+    pub(crate) fn saved(&mut self, providers: Providers) {
+        self.base = providers;
         self.saving = false;
         self.dirty = false;
         self.error = None;
     }
 
-    /// The Accounts page saved `profiles`: its account table and the profiles that lost a removed
-    /// account become the baseline, and unsaved edits to other profiles stay unsaved.
-    pub(crate) fn accounts_saved(&mut self, profiles: Providers) {
-        self.base = profiles;
+    /// The Accounts page saved `providers`: its account table and the defaults that lost a removed
+    /// account become the baseline, and unsaved edits to other fields stay unsaved.
+    pub(crate) fn accounts_saved(&mut self, providers: Providers) {
+        self.base = providers;
     }
 
     pub(crate) fn accounts(&self) -> &BTreeMap<String, Account> {
         &self.base.account
     }
 
-    /// The saved profiles with a new account named `name` for `agent`, and its id.
+    /// The saved providers with a new account named `name` for `agent`, and its id.
     pub(crate) fn with_account(&self, name: &str, agent: &str) -> (Providers, String) {
-        let mut profiles = self.base.clone();
-        let id = accounts::new_id(name, |id| profiles.account.contains_key(id));
+        let mut providers = self.base.clone();
+        let id = accounts::new_id(name, |id| providers.account.contains_key(id));
         let account = Account { name: name.trim().to_owned(), agent: agent.to_owned() };
-        profiles.account.insert(id.clone(), account);
-        (profiles, id)
+        providers.account.insert(id.clone(), account);
+        (providers, id)
     }
 
-    /// The saved profiles without account `id`; a profile that used it goes back to the CLI's own
+    /// The saved providers without account `id`; a provider that used it goes back to the CLI's own
     /// folder, in the drafts too.
     pub(crate) fn without_account(&mut self, id: &str) -> Providers {
-        let mut profiles = self.base.clone();
-        profiles.account.remove(id);
-        for profile in profiles.profile.values_mut() {
-            if profile.account.as_deref() == Some(id) {
-                profile.account = None;
+        let mut providers = self.base.clone();
+        providers.account.remove(id);
+        for defaults in providers.provider.values_mut() {
+            if defaults.account.as_deref() == Some(id) {
+                defaults.account = None;
             }
         }
         for draft in &mut self.drafts {
@@ -246,12 +151,13 @@ impl Editor {
                 draft.account.clear();
             }
         }
-        profiles
+        providers
     }
 
     pub(crate) fn revert(&mut self) {
-        self.drafts = self.base.profile.iter().map(|(id, p)| Draft::from_profile(id, p)).collect();
-        self.selected = self.selected.min(self.drafts.len().saturating_sub(1));
+        let agents: Vec<(String, String)> =
+            self.drafts.iter().map(|d| (d.agent.clone(), d.name.clone())).collect();
+        self.drafts = drafts_of(&self.base, &agents);
         self.dirty = false;
         self.error = None;
     }
@@ -262,68 +168,88 @@ impl Editor {
     }
 }
 
+fn drafts_of(providers: &Providers, agents: &[(String, String)]) -> Vec<Draft> {
+    agents
+        .iter()
+        .map(|(id, name)| Draft::from_defaults(id, name, &providers.defaults(id)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tidewatch_core::agents::AgentOverride;
 
     fn agents() -> Vec<(String, String)> {
-        vec![("claude".into(), "Claude Code".into()), ("gemini".into(), "Gemini CLI".into())]
+        vec![
+            ("claude".into(), "Claude Code".into()),
+            ("codex".into(), "Codex".into()),
+            ("gemini".into(), "Gemini CLI".into()),
+        ]
     }
 
     fn editor() -> Editor {
-        Editor::new(&Providers::seeded(&["claude".to_owned()]), agents())
+        Editor::new(&Providers::seeded(&["claude".to_owned(), "codex".to_owned()]), &agents())
     }
 
     #[test]
-    fn drafts_follow_the_file_and_round_trip_to_the_same_profiles() {
-        let profiles = Providers::seeded(&["claude".to_owned()]);
-        let editor = Editor::new(&profiles, agents());
-        let ids: Vec<&str> = editor.drafts.iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["builder", "reviewer"]);
-        assert_eq!(editor.build().unwrap(), profiles);
+    fn there_is_one_draft_per_agent_in_table_order_and_untouched_ones_stay_out_of_the_file() {
+        let providers = Providers::seeded(&["claude".to_owned(), "codex".to_owned()]);
+        let editor = Editor::new(&providers, &agents());
+        let ids: Vec<&str> = editor.drafts.iter().map(|d| d.agent.as_str()).collect();
+        assert_eq!(ids, ["claude", "codex", "gemini"]);
+        assert_eq!(editor.build().unwrap(), providers);
     }
 
     #[test]
-    fn an_account_added_saves_with_the_profiles_and_a_profile_keeps_its_pick() {
+    fn a_changed_default_is_written_even_for_an_agent_the_file_did_not_have() {
         let mut editor = editor();
-        let (profiles, id) = editor.with_account("Work", "claude");
+        editor.drafts[2].level = Level::Plan;
+        let built = editor.build().unwrap();
+        assert_eq!(built.provider["gemini"].level, Level::Plan);
+        editor.drafts[2].level = Level::Edits;
+        assert!(!editor.build().unwrap().provider.contains_key("gemini"));
+    }
+
+    #[test]
+    fn an_account_added_saves_with_the_providers_and_a_provider_keeps_its_pick() {
+        let mut editor = editor();
+        let (providers, id) = editor.with_account("Work", "claude");
         assert_eq!(id, "work");
         assert_eq!(
-            profiles.account["work"],
+            providers.account["work"],
             Account { name: "Work".into(), agent: "claude".into() }
         );
-        editor.accounts_saved(profiles);
+        editor.accounts_saved(providers);
         assert!(!editor.dirty);
         editor.drafts[0].account = "work".into();
         let built = editor.build().unwrap();
-        assert_eq!(built.profile["builder"].account.as_deref(), Some("work"));
-        assert!(built.account.contains_key("work"), "saving profiles keeps the account table");
+        assert_eq!(built.provider["claude"].account.as_deref(), Some("work"));
+        assert!(built.account.contains_key("work"), "saving providers keeps the account table");
         assert_eq!(editor.with_account("Work", "claude").1, "work-2");
     }
 
     #[test]
-    fn removing_an_account_moves_its_profiles_back_to_the_own_sign_in_and_keeps_other_edits() {
+    fn removing_an_account_moves_its_provider_back_to_the_own_sign_in_and_keeps_other_edits() {
         let mut editor = editor();
-        let (mut profiles, _) = editor.with_account("Work", "claude");
-        profiles.profile.get_mut("builder").unwrap().account = Some("work".into());
-        editor = Editor::new(&profiles, agents());
-        editor.drafts[1].name = "Edited".into();
+        let (mut providers, _) = editor.with_account("Work", "claude");
+        providers.provider.get_mut("claude").unwrap().account = Some("work".into());
+        editor = Editor::new(&providers, &agents());
+        editor.drafts[1].model = "gpt-5".into();
         editor.touched();
         let without = editor.without_account("work");
         assert!(without.account.is_empty());
-        assert_eq!(without.profile["builder"].account, None);
+        assert_eq!(without.provider["claude"].account, None);
         assert_eq!(editor.drafts[0].account, "");
         editor.accounts_saved(without);
-        assert!(editor.dirty, "the renamed profile is still unsaved");
-        assert_eq!(editor.build().unwrap().profile["reviewer"].name, "Edited");
+        assert!(editor.dirty, "the edited model is still unsaved");
+        assert_eq!(editor.build().unwrap().provider["codex"].model.as_deref(), Some("gpt-5"));
     }
 
     #[test]
     fn an_effort_nobody_chose_follows_the_model_and_a_chosen_one_stays() {
-        let mut draft = editor().drafts[1].clone();
-        assert_eq!((draft.model.as_str(), draft.effort.as_str()), ("sonnet", "high"));
-        let steps = [("opus", "medium"), ("haiku", "xhigh"), ("gpt-5", ""), ("opus", "medium")];
+        let mut draft = editor().drafts[0].clone();
+        assert_eq!((draft.model.as_str(), draft.effort.as_str()), ("opus", "medium"));
+        let steps = [("haiku", "xhigh"), ("sonnet", "high"), ("gpt-5", ""), ("opus", "medium")];
         for (model, want) in steps {
             let previous = std::mem::replace(&mut draft.model, model.to_owned());
             draft.follow_model(&previous);
@@ -341,73 +267,41 @@ mod tests {
         editor.drafts[0].extra_args = "--add-dir '../shared lib' --verbose".into();
         let built = editor.build().unwrap();
         assert_eq!(
-            built.profile["builder"].extra_args.0,
+            built.provider["claude"].extra_args.0,
             ["--add-dir", "../shared lib", "--verbose"]
         );
-        let reopened = Editor::new(&built, agents());
+        let reopened = Editor::new(&built, &agents());
         assert_eq!(reopened.drafts[0].extra_args, "--add-dir '../shared lib' --verbose");
     }
 
     #[test]
-    fn empty_model_and_effort_are_left_out_and_setup_is_trimmed() {
+    fn empty_model_and_effort_are_left_out() {
         let mut editor = editor();
         editor.drafts[0].model = "  ".into();
         editor.drafts[0].effort = String::new();
-        editor.drafts[0].setup = "  npm ci \n".into();
-        let profile = &editor.build().unwrap().profile["builder"];
-        assert_eq!((profile.model.clone(), profile.effort.clone()), (None, None));
-        assert_eq!(profile.setup, "npm ci");
+        let defaults = &editor.build().unwrap().provider["claude"];
+        assert_eq!((defaults.model.clone(), defaults.effort.clone()), (None, None));
     }
 
     #[test]
-    fn a_bad_profile_blocks_the_save_with_a_reason() {
-        type Change = fn(&mut Draft);
-        let cases: [(Change, &str); 3] = [
-            (|d| d.name = "  ".into(), "needs a name"),
-            (|d| d.extra_args = "--flag 'unclosed".into(), "extra arguments"),
-            (|d| d.agent = "ghost".into(), "unknown agent ghost"),
-        ];
-        for (change, want) in cases {
-            let mut editor = editor();
-            change(&mut editor.drafts[0]);
-            let error = editor.build().unwrap_err();
-            assert!(error.contains(want), "{error}");
-        }
-    }
-
-    #[test]
-    fn adding_makes_a_unique_selected_profile_on_the_first_agent() {
+    fn bad_extra_arguments_block_the_save_with_the_agents_name() {
         let mut editor = editor();
-        assert_eq!(editor.add(), "new-profile");
-        assert_eq!(editor.add(), "new-profile-2");
-        assert_eq!(editor.selected, editor.drafts.len() - 1);
-        assert!(editor.dirty);
-        let added = editor.build().unwrap().profile["new-profile-2"].clone();
-        assert_eq!((added.agent.as_str(), added.level), ("claude", Level::Edits));
+        editor.drafts[0].extra_args = "--flag 'unclosed".into();
+        let error = editor.build().unwrap_err();
+        assert!(error.contains("Claude Code") && error.contains("extra arguments"), "{error}");
     }
 
     #[test]
-    fn removing_keeps_the_selection_in_range() {
-        let mut editor = editor();
-        editor.select(1);
-        editor.remove_selected();
-        assert_eq!(editor.selected, 0);
-        assert_eq!(editor.drafts.len(), 1);
-        editor.remove_selected();
-        editor.remove_selected();
-        assert_eq!((editor.drafts.len(), editor.selected), (0, 0));
-        assert_eq!(editor.build().unwrap(), Providers::default());
-    }
-
-    #[test]
-    fn agent_tables_are_carried_over_untouched() {
-        let mut profiles = Providers::seeded(&["claude".to_owned()]);
-        profiles.agent.insert(
-            "aider".into(),
-            AgentOverride { bin: Some("aider".into()), ..Default::default() },
-        );
-        let built = Editor::new(&profiles, agents()).build().unwrap();
-        assert_eq!(built.agent, profiles.agent);
+    fn the_other_tables_are_carried_over_untouched() {
+        let providers = Providers::parse(
+            "[provider.claude]\nmodel = \"opus\"\n[agent.aider]\nbin = \"aider\"\n\
+             [profile.old]\nagent = \"claude\"\npermissions = \"plan\"\n",
+        )
+        .unwrap();
+        let built = Editor::new(&providers, &agents()).build().unwrap();
+        assert_eq!(built.agent, providers.agent);
+        assert_eq!(built.legacy, providers.legacy);
+        assert!(!built.agent.is_empty() && !built.legacy.is_empty());
     }
 
     #[test]
@@ -425,41 +319,25 @@ mod tests {
     }
 
     #[test]
-    fn revert_puts_back_the_saved_profiles_and_keeps_the_selection_in_range() {
+    fn revert_puts_back_the_saved_defaults_and_keeps_the_selection() {
         let mut editor = editor();
         editor.select(1);
-        editor.drafts[1].name = "Changed".into();
-        editor.remove_selected();
-        editor.add();
-        assert!(editor.dirty);
-        editor.revert();
-        let ids: Vec<&str> = editor.drafts.iter().map(|d| d.id.as_str()).collect();
-        assert_eq!(ids, ["builder", "reviewer"]);
-        assert_eq!(editor.drafts[1].name, "Reviewer");
-        assert_eq!((editor.dirty, editor.error.clone(), editor.selected), (false, None, 1));
+        editor.drafts[1].model = "changed".into();
+        editor.drafts[1].level = Level::Yolo;
+        editor.touched();
         editor.error = Some("x".into());
         editor.revert();
-        assert_eq!(editor.error, None);
+        assert_eq!(editor.drafts[1].model, "");
+        assert_eq!(editor.drafts[1].level, Level::Edits);
+        assert_eq!((editor.dirty, editor.error.clone(), editor.selected), (false, None, 1));
     }
 
     #[test]
-    fn groups_follow_the_agent_table_and_leave_out_agents_without_profiles() {
+    fn selecting_outside_the_list_changes_nothing() {
         let mut editor = editor();
-        let groups = editor.groups();
-        assert_eq!(groups.len(), 1);
-        assert_eq!((groups[0].agent.as_str(), groups[0].name.as_str()), ("claude", "Claude Code"));
-        assert_eq!(groups[0].drafts, [0, 1]);
-        editor.add();
-        editor.drafts[2].agent = "gemini".into();
-        editor.add();
-        editor.drafts[3].agent = "ghost".into();
-        let groups = editor.groups();
-        let names: Vec<(&str, bool, &[usize])> =
-            groups.iter().map(|g| (g.agent.as_str(), g.known, g.drafts.as_slice())).collect();
-        assert_eq!(
-            names,
-            [("claude", true, &[0, 1][..]), ("gemini", true, &[2][..]), ("ghost", false, &[3][..])]
-        );
-        assert_eq!(groups[2].name, "ghost (unknown)");
+        editor.select(2);
+        editor.select(9);
+        assert_eq!(editor.selected, 2);
+        assert!(!editor.dirty, "choosing an agent is not an edit");
     }
 }

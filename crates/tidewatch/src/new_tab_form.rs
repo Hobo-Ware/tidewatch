@@ -11,7 +11,6 @@ use tidewatch_core::agents::Level;
 
 use crate::brand;
 use crate::catalog::Catalog;
-use crate::commands::Command;
 use crate::new_tab::{Kind, NameCheck, NewTab, Request, level_hint, level_refusal};
 use crate::new_tab_fields::{self, NameEdit, text_box};
 use crate::new_tab_lane;
@@ -180,22 +179,22 @@ fn footer_hints() -> [Hint; 3] {
     }
 }
 
-/// What a list with no entries says: where to add one, that it is loading, or that nothing matches.
-fn empty_text(filter: &str, loaded: bool, noun: &str) -> String {
+/// What the list with no agents says: that it is loading, that none was found, or that nothing matches.
+fn empty_text(filter: &str, loaded: bool) -> String {
     if !filter.is_empty() {
-        format!("No {noun} matches \"{filter}\".")
+        format!("No agent matches \"{filter}\".")
     } else if loaded {
-        format!("No {noun}s yet. Add one in Settings ({}).", Command::Settings.keys())
+        "No agent CLI found on PATH. Install Claude Code, Codex or another one.".to_owned()
     } else {
-        format!("The {noun}s are still loading...")
+        "The agents are still loading...".to_owned()
     }
 }
 
 fn start_label(state: &NewTab, catalog: &Catalog) -> String {
     match state.kind() {
         Kind::Agent | Kind::Shell => state
-            .selected_entry(catalog)
-            .map_or_else(|| "Start".to_owned(), |(profile, _)| format!("Start {}", profile.name)),
+            .selected_agent(catalog)
+            .map_or_else(|| "Start".to_owned(), |agent| format!("Start {}", agent.name)),
     }
 }
 
@@ -211,7 +210,7 @@ fn message_hint(state: &NewTab) -> &'static str {
 }
 
 fn any_level_refused(state: &NewTab, catalog: &Catalog) -> bool {
-    state.selected_entry(catalog).is_some_and(|(_, agent)| {
+    state.selected_agent(catalog).is_some_and(|agent| {
         Level::ALL.iter().any(|level| level_refusal(state.group(), agent, *level).is_some())
     })
 }
@@ -253,7 +252,7 @@ impl<'a> Content<'a> {
                 NoteRoom::None
             },
             problem: !state.name_check(facts).is_fine(),
-            has_permission: state.selected_entry(catalog).is_some(),
+            has_permission: state.selected_agent(catalog).is_some(),
             state,
         }
     }
@@ -261,6 +260,7 @@ impl<'a> Content<'a> {
     fn above(&self, ui: &Ui, width: f32) -> Above {
         let mut above = Above::default();
         if self.has_permission {
+            above.model = layout::field_block_h();
             let control =
                 segmented::inline_or_chips_height(ui, &Level::ALL.map(Level::label), width);
             let description =
@@ -317,7 +317,7 @@ pub(crate) fn show(
 
 fn lane(ui: &mut Ui, rect: Rect, state: &mut NewTab, catalog: &Catalog) -> Option<Rect> {
     let entries = new_tab_lane::entries(state, catalog);
-    let empty = empty_text(state.filter(), catalog.is_loaded(), "profile");
+    let empty = empty_text(state.filter(), catalog.is_loaded());
     let scroll = std::mem::take(&mut state.scroll_to_selected);
     let out = new_tab_lane::show(ui, rect, state, &entries, &empty, scroll);
     if let Some(text) = out.filter {
@@ -387,6 +387,8 @@ fn pane(
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             let width = plan.content_w;
             if has_permission {
+                model(ui, state, catalog);
+                ui.add_space(SECTION_GAP);
                 let (control, note) =
                     permission(ui, state, catalog, level_note.as_deref(), level_reserved);
                 placed.permission = control;
@@ -441,7 +443,14 @@ fn message(ui: &mut Ui, state: &mut NewTab, height: f32) -> Rect {
     rect
 }
 
-/// The Account row, shown only when the profile's agent has an account to pick. Whether it drew.
+fn model(ui: &mut Ui, state: &mut NewTab, catalog: &Catalog) {
+    let default = state.selected_defaults(catalog).and_then(|spec| spec.model).unwrap_or_default();
+    if let Some(text) = new_tab_fields::model_field(ui, &state.model(catalog), &default) {
+        state.set_model(&text, catalog);
+    }
+}
+
+/// The Account row, shown only when the agent has an account to pick. Whether it drew.
 fn account(ui: &mut Ui, state: &mut NewTab, catalog: &Catalog) -> bool {
     let choices = state.account_choices(catalog);
     if choices.is_empty() {
@@ -467,7 +476,7 @@ fn permission(
     note: Option<&str>,
     reserved: bool,
 ) -> (Option<Rect>, Option<Rect>) {
-    let Some((_, agent)) = state.selected_entry(catalog) else { return (None, None) };
+    let Some(agent) = state.selected_agent(catalog) else { return (None, None) };
     let width = ui.available_width();
     field_label(ui, "Permission");
     ui.add_space(CAPTION_GAP);

@@ -194,9 +194,9 @@ impl Host {
         }
     }
 
-    /// Starts one startup job for each repo waiting, once the profiles are known.
+    /// Starts one startup job for each repo waiting, once the providers are known.
     pub(crate) fn begin(&mut self, ctx: &egui::Context, paths: &TidewatchPaths, catalog: &Catalog) {
-        let Some(profiles) = catalog.profiles().filter(|_| !self.seeds.is_empty()) else { return };
+        let Some(providers) = catalog.defaults().filter(|_| !self.seeds.is_empty()) else { return };
         self.phase = Phase::Planning;
         self.settling_since = None;
         for seed in self.seeds.drain(..) {
@@ -211,7 +211,7 @@ impl Host {
                     other: seed.other,
                     skip: self.skip,
                     crash_loop: self.crash_loop,
-                    profiles: profiles.clone(),
+                    providers: providers.clone(),
                     path_var: catalog.path.clone(),
                     disk: self.disk.clone(),
                 },
@@ -334,7 +334,7 @@ impl Host {
             TabAction::ShellInstead(_) => {
                 push_shell(tabs, spawn, (plan, group), tab, tab.note().as_deref())
             }
-            TabAction::ResumeAgent { agent, profile, session_id, how } => {
+            TabAction::ResumeAgent { agent, spec, session_id, how } => {
                 let Some(agent) = env.catalog.agent(agent).cloned() else {
                     let note = format!("The agent was not resumed: `{agent}` is not configured.");
                     return push_shell(tabs, spawn, (plan, group), tab, Some(&note));
@@ -343,7 +343,7 @@ impl Host {
                     return push_shell(tabs, spawn, (plan, group), tab, None);
                 };
                 let title = tab.worktree.as_ref().map_or(STARTING_TITLE, |w| w.name()).to_owned();
-                let mut pane = Pane::creating_agent(profile.name.clone(), agent.id.clone(), now);
+                let mut pane = Pane::creating_agent(spec.name.clone(), agent.id.clone(), now);
                 if let Some(creating) = &mut pane.agent {
                     creating.folder_pick.clone_from(&saved.folder_repo);
                     creating.chosen_name.clone_from(&saved.chosen_name);
@@ -359,8 +359,7 @@ impl Host {
                         worktree: tab.worktree.clone(),
                         dir: tab.dir.clone(),
                         agent,
-                        profile_id: saved.profile.clone(),
-                        profile: (**profile).clone(),
+                        spec: (**spec).clone(),
                         session_id: session_id.clone(),
                         fresh: false,
                         yolo_anywhere: false,
