@@ -1,5 +1,5 @@
 //! Draws the Message all agents sheet in the palette's card: a header with how many agents are
-//! ticked, the shared composer, one tick row per agent tab (avatar, name, live state word) and a
+//! ticked, the shared composer, one tick row per agent tab (avatar, name, the repo when the window holds several, live state word) and a
 //! footer with the key hints and the Send to N agents button. Enter and Cmd+Enter send as in the
 //! reply box, Shift+Enter is a new line, Cmd+Shift+Enter sends from anywhere, Esc or a click
 //! outside closes.
@@ -30,6 +30,7 @@ const BOX_CAP: f32 = 160.0;
 const TICK: f32 = 16.0;
 const ROW_PAD: f32 = 10.0;
 const TICK_GAP: f32 = 12.0;
+const REPO_MAX_W: f32 = 110.0;
 const FOOTER_PAD_Y: f32 = 12.0;
 const HINTS: [(&str, &str); 3] = [("Enter", "send"), ("Shift+Enter", "new line"), ("Esc", "close")];
 
@@ -157,7 +158,7 @@ fn list(ui: &mut Ui, rows: &[Row], faces: &[Option<Face>]) -> Option<u64> {
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No agent tabs in this repo",
+            "No agent tabs open",
             body(13.0),
             brand::muted(),
         );
@@ -220,12 +221,28 @@ fn paint_row(ui: &Ui, rect: Rect, row: &Row, face: Option<&Face>, response: &egu
     let right = rect.right() - ROW_PAD;
     painter.galley(pos2(right - word_w, mid - word.size().y / 2.0), word, brand::muted());
     let left = face_at.x + FACE / 2.0 + 10.0;
+    let repo_w = row.repo.as_ref().map_or(0.0, |repo| {
+        let repo = crate::reader_view::ellipsized(
+            &painter,
+            repo,
+            body(TEXT_TAG),
+            brand::faint(),
+            REPO_MAX_W,
+        );
+        let width = repo.size().x;
+        painter.galley(
+            pos2(right - word_w - 12.0 - width, mid - repo.size().y / 2.0),
+            repo,
+            brand::faint(),
+        );
+        width + 12.0
+    });
     let name = crate::reader_view::ellipsized(
         &painter,
         &row.name,
         body(TEXT_BODY),
         ink,
-        (right - word_w - 12.0 - left).max(40.0),
+        (right - word_w - repo_w - 12.0 - left).max(40.0),
     );
     painter.galley(pos2(left, mid - name.size().y / 2.0), name, ink);
 }
@@ -269,7 +286,7 @@ mod tests {
     use tidewatch_core::status::AgentStatus;
 
     fn candidate(id: u64, status: AgentStatus) -> Candidate {
-        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status }
+        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status, repo: None }
     }
 
     struct Harness {
@@ -388,6 +405,64 @@ mod tests {
         harness.typed("rebase on main");
         let sent = harness.frame(vec![chord(Key::Enter, Modifiers::NONE)]);
         assert_eq!(sent, Some(Outcome::Send("rebase on main".into())));
+    }
+
+    #[test]
+    fn cmd_enter_sends_too() {
+        let mut harness = Harness::new("");
+        harness.typed("rebase on main");
+        let sent = harness.frame(vec![chord(Key::Enter, Modifiers::COMMAND)]);
+        assert_eq!(sent, Some(Outcome::Send("rebase on main".into())));
+    }
+
+    #[test]
+    fn the_send_button_sends_the_draft_to_the_ticked_agents() {
+        let mut harness = Harness::new("rebase on main");
+        harness.click(harness.text("tab-2").center());
+        harness.frame(Vec::new());
+        let at = harness.text("Send to 2 agents").center();
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        harness.frame(vec![Event::PointerMoved(at)]);
+        harness.frame(vec![button(true)]);
+        let sent = harness.frame(vec![button(false)]);
+        assert_eq!(sent, Some(Outcome::Send("rebase on main".into())));
+        assert_eq!(crate::broadcast::ticked(&harness.rows()), [1, 3]);
+    }
+
+    #[test]
+    fn a_multi_line_and_a_very_long_message_go_whole() {
+        let long = "word ".repeat(2000);
+        for text in ["one\ntwo\n\nthree", long.trim_end()] {
+            let mut harness = Harness::new(text);
+            let sent = harness.frame(vec![chord(Key::Enter, Modifiers::COMMAND)]);
+            assert_eq!(sent, Some(Outcome::Send(text.into())), "{} chars", text.len());
+        }
+    }
+
+    #[test]
+    fn a_row_names_its_repo_when_the_window_holds_several() {
+        let mut harness = Harness::new("rebase");
+        harness.candidates[1].repo = Some("kelp".into());
+        harness.candidates[1].name = "a very long tab name ".repeat(8);
+        harness.frame(Vec::new());
+        let repo = harness.text("kelp");
+        let word = harness.texts.iter().filter(|(text, _)| text == "idle").map(|(_, rect)| *rect);
+        assert!(
+            word.clone().any(|word| word.left() >= repo.right()),
+            "the repo sits left of the state word"
+        );
+        let name = harness
+            .texts
+            .iter()
+            .find(|(text, _)| text.starts_with("a very long"))
+            .map(|(_, rect)| *rect)
+            .expect("the long name is painted");
+        assert!(name.right() <= repo.left(), "the name is cut before the repo: {name:?} {repo:?}");
     }
 
     #[test]

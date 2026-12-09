@@ -1,4 +1,4 @@
-//! The window's side of Message all agents: open the sheet from the palette, list the repo's agent
+//! The window's side of Message all agents: open the sheet from the palette, list the window's agent
 //! tabs in it, and send the one message to each ticked tab through the reply box's own path.
 
 use super::Tidewatch;
@@ -7,6 +7,7 @@ use crate::broadcast::{self, Candidate, Kind, Sheet};
 use crate::broadcast_view::{self, Outcome};
 use crate::pane::Pane;
 use crate::reader_glue;
+use crate::repo::Workspace;
 
 const DEV_OPEN_AFTER_S: f64 = 4.0;
 
@@ -29,20 +30,22 @@ impl Tidewatch {
         true
     }
 
+    /// Every agent tab of the window, the repo on show first. The repo's name rides along only
+    /// when the window holds more than one, so the owner can tell same-named tabs apart.
     fn broadcast_candidates(&self) -> Vec<Candidate> {
-        self.tabs
-            .in_group(self.tabs.active_group())
-            .map(|(_, tab)| Candidate {
+        let shown = self.tabs.active_group();
+        let several = self.workspaces.len() > 1;
+        let mut tabs: Vec<_> = self.tabs.items().iter().collect();
+        tabs.sort_by_key(|tab| tab.group != shown);
+        tabs.into_iter()
+            .map(|tab| Candidate {
                 id: tab.id,
                 name: crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title),
                 kind: kind_of(&tab.pane),
-                status: tab
-                    .pane
-                    .agent
-                    .as_ref()
-                    .map_or(tidewatch_core::status::AgentStatus::Shell, |agent| {
-                        agent.run.status().clone()
-                    }),
+                status: reader_glue::shown_status(&tab.pane),
+                repo: several
+                    .then(|| self.workspaces.get(tab.group).map(Workspace::chip_label))
+                    .flatten(),
             })
             .collect()
     }
