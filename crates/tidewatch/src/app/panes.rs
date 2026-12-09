@@ -224,6 +224,7 @@ impl Tidewatch {
             pane: pane_mode.then(|| history_pane::PaneIn {
                 file_open: view.as_ref().is_some_and(|view| view.file_open()),
                 previewing: self.preview.showing(active_id),
+                agent: agent.is_some(),
             }),
         };
         let Some(view) = view else {

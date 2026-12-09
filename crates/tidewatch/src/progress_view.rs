@@ -27,7 +27,7 @@ use crate::progress_now_view::{self as now_view, NowCard};
 use crate::progress_sections::{Counts, Section, section_shown};
 use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
-use crate::screen_kit::{Size, heading};
+use crate::screen_kit::{Size, TEXT_BODY, TEXT_SECONDARY, heading};
 
 const WIDE_PAD: f32 = 22.0;
 const NARROW_PAD: f32 = 14.0;
@@ -48,7 +48,7 @@ pub(crate) enum Side {
 impl Side {
     pub(crate) const fn label(self) -> &'static str {
         match self {
-            Self::Progress => "Progress",
+            Self::Progress => "Plan",
             Self::Changes => "Changes",
             Self::History => "History",
         }
@@ -269,6 +269,20 @@ pub(crate) fn show(
     });
     action
 }
+
+/// The Plan tab of an agent that has not reported yet.
+pub(crate) fn show_empty(ui: &mut Ui, rect: Rect) {
+    let pad = pad_of(rect.width());
+    let area = rect.shrink(pad);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(area).id_salt("plan-empty"));
+    child.label(egui::RichText::new(EMPTY_TITLE).font(heading(TEXT_BODY)).color(brand::text()));
+    child.add_space(4.0);
+    child.label(egui::RichText::new(EMPTY_HINT).size(TEXT_SECONDARY).color(brand::muted()));
+}
+
+const EMPTY_TITLE: &str = "No plan yet";
+const EMPTY_HINT: &str =
+    "The agent reports its plan, its steps and where it is as soon as it starts real work.";
 
 /// The space between two blocks: none before the first.
 struct Gaps(bool);
