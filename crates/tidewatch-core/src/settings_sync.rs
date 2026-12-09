@@ -557,7 +557,7 @@ mod tests {
         })
         .unwrap();
         let mut profiles = crate::providers::Providers::seeded(&["claude".to_owned()]);
-        profiles.profile.remove("reviewer");
+        profiles.provider.get_mut("claude").unwrap().model = None;
         profiles.save(&other.paths.profiles_file()).unwrap();
         other.sync(&remote).unwrap();
         assert!(crate::prefs::Prefs::load(&mac.paths).restore_session);

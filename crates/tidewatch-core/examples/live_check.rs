@@ -57,9 +57,7 @@ fn main() {
         model: (agent_id == "claude").then(|| "haiku".to_owned()),
         effort: None,
         level: level_from_env(),
-        setup: String::new(),
         extra_args: ArgList::default(),
-        house_style: false,
         account: None,
     };
     let mcp_file = home.path().join("mcp.json");
@@ -76,7 +74,7 @@ fn main() {
         ..LaunchCtx::default()
     };
     if agent.wiring == Wiring::Gemini {
-        let settings = gemini_system_settings(&profile, &ctx, None).expect("gemini settings");
+        let settings = gemini_system_settings(&ctx, None).expect("gemini settings");
         let file = home.path().join("gemini-settings.json");
         std::fs::write(&file, settings).expect("write settings");
         ctx.gemini_settings = Some(GeminiSettingsFiles {

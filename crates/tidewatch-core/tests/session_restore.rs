@@ -1,16 +1,15 @@
 //! Restore against real throwaway repos and a fake home: a moved repo is repaired and its tabs
 //! come back, a worktree that is gone or cut off from its repo is not resumed.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
-use tidewatch_core::agents::{AgentTable, ArgList, Level};
+use tidewatch_core::agents::{AgentTable, Level};
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::prefs::ResumeAgents;
-use tidewatch_core::providers::{LaunchSpec, Providers};
+use tidewatch_core::providers::Providers;
 use tidewatch_core::restore::{
     self, RealDisk, Reason, RestoreEnv, TabAction, plan_window, repair_moved,
 };
@@ -70,7 +69,9 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
                     dir: worktree.path.clone(),
                     branch: Some(worktree.branch.clone()),
                     agent: "claude".into(),
-                    profile: "builder".into(),
+                    profile: None,
+                    model: Some("opus".into()),
+                    effort: Some("medium".into()),
                     level: Level::Edits,
                     session_id: Some(SESSION_ID.into()),
                     stages: None,
@@ -88,27 +89,15 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
 }
 
 fn plan(f: &Fixture, window: &SavedWindow) -> restore::WindowPlan {
+    plan_with(f, window, &Providers::default())
+}
+
+fn plan_with(f: &Fixture, window: &SavedWindow, providers: &Providers) -> restore::WindowPlan {
     let table = AgentTable::builtin();
-    let profile = LaunchSpec {
-        name: "Builder".into(),
-        agent: "claude".into(),
-        model: None,
-        effort: None,
-        level: Level::Edits,
-        setup: String::new(),
-        extra_args: ArgList::default(),
-        house_style: true,
-        account: None,
-    };
-    let profiles = Providers {
-        profile: BTreeMap::from([("builder".to_owned(), profile)]),
-        agent: BTreeMap::new(),
-        account: BTreeMap::new(),
-    };
     let installed = ["claude".to_owned()];
     let env = RestoreEnv {
         agents: &table,
-        profiles: &profiles,
+        providers,
         installed: &installed,
         resume: ResumeAgents::Auto,
         crash_loop: false,
@@ -147,7 +136,7 @@ fn write_transcript(f: &Fixture, folder: &Path, text: &str) {
 
 fn resumed_level(plan: &restore::WindowPlan) -> Level {
     match &plan.tabs[1].action {
-        TabAction::ResumeAgent { profile, .. } => profile.level,
+        TabAction::ResumeAgent { spec, .. } => spec.level,
         other => panic!("{other:?}"),
     }
 }
@@ -183,8 +172,8 @@ fn a_tab_saved_at_yolo_that_was_switched_down_resumes_without_yolo() {
          {\"type\":\"permission-mode\",\"permissionMode\":\"auto\"}\n",
     );
     let plan = plan(&f, &session.windows[0]);
-    let TabAction::ResumeAgent { profile, how, .. } = &plan.tabs[1].action else { panic!() };
-    assert_eq!((profile.level, *how), (Level::Auto, tidewatch_core::resume_mode::Resume::Run));
+    let TabAction::ResumeAgent { spec, how, .. } = &plan.tabs[1].action else { panic!() };
+    assert_eq!((spec.level, *how), (Level::Auto, tidewatch_core::resume_mode::Resume::Run));
 }
 
 #[test]
@@ -266,4 +255,46 @@ fn a_missing_session_file_reopens_the_worktree_as_a_shell() {
     let plan = plan(&f, &session.windows[0]);
     assert_eq!(plan.tabs[1].action, TabAction::ShellInstead(Reason::TranscriptMissing));
     assert_eq!(plan.tabs[1].dir, f.worktree.path);
+}
+
+const OWNERS_PROFILES: &str = "[profile.builder]\nname = \"Builder\"\nagent = \"claude\"\n\
+    model = \"opus\"\neffort = \"medium\"\npermissions = \"yolo\"\n\
+    [profile.scanner]\nname = \"Scanner\"\nagent = \"claude\"\nmodel = \"haiku\"\n\
+    effort = \"xhigh\"\npermissions = \"plan\"\n\
+    [profile.codex-reviewer]\nagent = \"codex\"\npermissions = \"plan\"\n\
+    [profile.copilot-builder]\nagent = \"copilot\"\npermissions = \"edits\"\n\
+    [profile.copilot-reviewer]\nagent = \"copilot\"\npermissions = \"plan\"\n";
+
+#[test]
+fn a_session_and_profiles_file_from_before_providers_restore_the_tab_with_its_model_effort_and_level()
+ {
+    let f = fixture();
+    fs::create_dir_all(f.paths.config_dir()).unwrap();
+    fs::write(f.paths.profiles_file(), OWNERS_PROFILES).unwrap();
+    for (profile, model, effort, level) in
+        [("scanner", "haiku", "xhigh", Level::Plan), ("builder", "opus", "medium", Level::Yolo)]
+    {
+        let session = format!(
+            "[[window]]\ndir = \"{repo}\"\nactive = 1\n[[window.tab]]\nkind = \"main\"\n\
+             [[window.tab]]\nkind = \"agent\"\ndir = \"{wt}\"\nbranch = \"{branch}\"\n\
+             agent = \"claude\"\nprofile = \"{profile}\"\nlevel = \"{level}\"\n\
+             session_id = \"{SESSION_ID}\"\n",
+            repo = f.repo.display(),
+            wt = f.worktree.path.display(),
+            branch = f.worktree.branch,
+            level = format!("{level:?}").to_lowercase(),
+        );
+        fs::write(f.paths.session_file(), session).unwrap();
+        let providers = Providers::load_or_seed(&f.paths, Some(std::ffi::OsStr::new("")));
+        let loaded = Session::load(&f.paths);
+        let plan = plan_with(&f, &loaded.windows[0], &providers);
+        let TabAction::ResumeAgent { agent, spec, .. } = &plan.tabs[1].action else {
+            panic!("{profile}: {:?}", plan.tabs[1].action)
+        };
+        assert_eq!(
+            (agent.as_str(), spec.model.as_deref(), spec.effort.as_deref(), spec.level),
+            ("claude", Some(model), Some(effort), level),
+            "{profile}"
+        );
+    }
 }
