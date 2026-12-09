@@ -20,6 +20,7 @@ use crate::agent_avatar::Face;
 use crate::agent_ready::Ready;
 use crate::ask_model::Ask;
 use crate::brand;
+use crate::broadcast::Went;
 use crate::choice::{self, Delivery, Route};
 use crate::commands::Command;
 use crate::dev_reader::DevReader;
@@ -648,12 +649,13 @@ fn reply(
     text: &str,
     (ctx, now): (&Context, f64),
 ) -> Option<String> {
+    let ended = tabs.get(tab).is_some_and(|found| process_ended(&found.pane));
     let agent = tabs.agent_mut(tab)?;
     let first = agent.first_prompt == FirstPrompt::Awaiting;
     if first {
         agent.first_prompt = FirstPrompt::Sent;
     }
-    let blocked = reply_blocked(agent);
+    let blocked = reply_blocked(agent).or(ended.then_some(Blocked::Stopped));
     let status = agent.run.status().clone();
     if agent.reader.view.recall.remember(text) {
         agent.reader.store.save_history(agent.reader.view.recall.entries());
@@ -683,15 +685,28 @@ fn reply(
 
 /// The owner's one message to each of `targets`, each copy through `reply` exactly as if typed in
 /// that tab's own box, then marked in the tab's record as sent to all. Returns how many tabs took
-/// it: a tab whose line was full gets its copy back in its box and is not counted.
+/// it at once and how many hold it in their line: a tab whose line was full gets its copy back in
+/// its box and is in neither.
 pub(crate) fn reply_all(
     tabs: &mut Tabs<Pane<PtyTerm>>,
     flow: &mut Flow,
     targets: &[u64],
     text: &str,
     at: (&Context, f64),
-) -> usize {
-    targets.iter().filter(|tab| reply_marked(tabs, flow, **tab, text, at)).count()
+) -> Went {
+    targets.iter().fold(Went::default(), |went, tab| {
+        match reply_marked(tabs, flow, *tab, text, at) {
+            Some(Took::Typed) => Went { typed: went.typed + 1, ..went },
+            Some(Took::Held) => Went { held: went.held + 1, ..went },
+            None => went,
+        }
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Took {
+    Typed,
+    Held,
 }
 
 fn reply_marked(
@@ -700,11 +715,13 @@ fn reply_marked(
     tab: u64,
     text: &str,
     at: (&Context, f64),
-) -> bool {
+) -> Option<Took> {
+    let held_before = tabs.agent(tab)?.reader.view.line.len();
     if reply(tabs, flow, tab, text, at).as_deref() == Some(LINE_FULL_TOAST) {
-        return false;
+        return None;
     }
-    let Some(agent) = tabs.agent_mut(tab) else { return false };
+    let agent = tabs.agent_mut(tab)?;
+    let took = if agent.reader.view.line.len() > held_before { Took::Held } else { Took::Typed };
     let record = Record {
         typed: true,
         hand: true,
@@ -714,7 +731,7 @@ fn reply_marked(
         let _ = sent::append(&sent_file_beside(notes), &record);
     }
     agent.reader.tidewatch_said(record);
-    true
+    Some(took)
 }
 
 /// Types the first held message of each tab when the one send line lets it go.
@@ -732,6 +749,9 @@ pub(crate) fn release_lines(
         .map(|found| found.id)
         .collect();
     for tab in waiting {
+        if tabs.get(tab).is_some_and(|found| process_ended(&found.pane)) {
+            continue;
+        }
         let Some(agent) = tabs.agent_mut(tab) else { continue };
         let status = agent.run.status().clone();
         if crate::dev_reader::pretend_working() {
@@ -825,6 +845,20 @@ pub(crate) fn reply_blocked(agent: &AgentTab) -> Option<Blocked> {
         | AgentStatus::Done
         | AgentStatus::NeedsYou(_)
         | AgentStatus::Paused => None,
+    }
+}
+
+pub(crate) fn process_ended(pane: &Pane<PtyTerm>) -> bool {
+    matches!(&pane.body, Body::Shell(term) if term.exited().is_some())
+}
+
+pub(crate) fn shown_status(pane: &Pane<PtyTerm>) -> AgentStatus {
+    match &pane.agent {
+        None => AgentStatus::Shell,
+        Some(agent) if *agent.run.status() == AgentStatus::Done && process_ended(pane) => {
+            AgentStatus::Stopped
+        }
+        Some(agent) => agent.run.status().clone(),
     }
 }
 
@@ -1095,6 +1129,8 @@ fn permission_by_hook(agent: &mut AgentTab, answer: reader_keys::Answer, now: f6
 
 #[cfg(test)]
 mod tests {
+    mod broadcast_flow;
+
     use super::*;
     use std::sync::mpsc::channel;
     use tidewatch_core::permission_answer::{DENIED_TEXT, Decision, QUESTION_TOOL};
@@ -1868,7 +1904,7 @@ mod tests {
             two_agents(AgentStatus::Done, AgentStatus::Working);
         let ctx = Context::default();
         let went = reply_all(&mut tabs, &mut flow, &[idle, busy], PICTURED, (&ctx, 1.0));
-        assert_eq!(went, 2);
+        assert_eq!(went, Went { typed: 1, held: 1 });
         assert_eq!(queued(&mut tabs, idle), 1, "an idle tab is typed into at once");
         assert_eq!(held(&mut tabs, idle), Vec::<String>::new());
         assert_eq!(held(&mut tabs, busy), [PICTURED], "a busy tab waits for its turn to end");
@@ -1899,7 +1935,7 @@ mod tests {
         let (mut tabs, [first, second], mut flow) =
             two_agents(AgentStatus::Done, AgentStatus::Done);
         let ctx = Context::default();
-        assert_eq!(reply_all(&mut tabs, &mut flow, &[first], "go", (&ctx, 1.0)), 1);
+        assert_eq!(reply_all(&mut tabs, &mut flow, &[first], "go", (&ctx, 1.0)).typed, 1);
         assert_eq!(queued(&mut tabs, second), 0);
         assert_eq!(records_of(&mut tabs, second), []);
         assert_eq!(flow.outbox.spoke(second), 0);
@@ -1935,7 +1971,7 @@ mod tests {
         }
         let ctx = Context::default();
         let went = reply_all(&mut tabs, &mut flow, &[full, open], "one for all", (&ctx, 2.0));
-        assert_eq!(went, 1);
+        assert_eq!(went, Went { typed: 0, held: 1 });
         assert_eq!(tabs.agent_mut(full).unwrap().reader.view.reply, "one for all");
         assert_eq!(records_of(&mut tabs, full), []);
         assert_eq!(records_of(&mut tabs, open).len(), 1);
