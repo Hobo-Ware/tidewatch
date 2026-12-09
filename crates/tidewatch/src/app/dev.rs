@@ -178,10 +178,12 @@ impl Tidewatch {
             view.step_match(1);
             self.dev_panes.search_step = false;
         }
-        if let Some(panel) = self.dev_panes.panel.take() {
+        let agents_wait = self.tabs.agent(view_id).is_none()
+            && self.tabs.items().iter().any(|tab| tab.pane.agent.is_some());
+        if !agents_wait && let Some(panel) = self.dev_panes.panel.take() {
             self.progress_ui.tab(view_id).chosen = Some(panel);
         }
-        if let Some(pane) = self.dev_panes.pane.take() {
+        if !agents_wait && let Some(pane) = self.dev_panes.pane.take() {
             self.progress_ui.tab(view_id).pane = Some(pane);
         }
         if let Some(open) = self.dev_panes.open
