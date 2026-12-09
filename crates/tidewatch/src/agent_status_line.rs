@@ -106,7 +106,7 @@ pub(crate) fn line_of<T>(
     cli_name: &str,
 ) -> Option<Line> {
     let agent = pane.agent.as_ref()?;
-    let ready = is_ready(agent.first_prompt, Tone::of(agent.run.status()));
+    let ready = is_ready(agent.first_prompt, agent.run.shown_tone());
     let tone = agent.run.shown_tone();
     let level = agent.launched.as_ref().map(|launched| launched.level.label());
     let who = [Some(agent.agent_name.as_str()), Some(cli_name), level]

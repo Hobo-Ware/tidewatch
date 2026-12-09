@@ -1069,8 +1069,12 @@ fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
 #[test]
 fn a_row_says_ready_exactly_when_the_header_does() {
     use crate::pane::FirstPrompt;
+    use tidewatch_core::panel_view::Tone;
     use tidewatch_core::status::AgentStatus;
-    assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Working), "Ready");
-    assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Done), "Ready");
-    assert_ne!(status_words(FirstPrompt::Sent, &AgentStatus::Working), "Ready");
+    let working = AgentStatus::Working;
+    assert_eq!(status_words(FirstPrompt::Awaiting, &working, Tone::Working), "Ready");
+    assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Done, Tone::Done), "Ready");
+    assert_ne!(status_words(FirstPrompt::Sent, &working, Tone::Working), "Ready");
+    let asked = status_words(FirstPrompt::Awaiting, &working, Tone::Needs);
+    assert_eq!(asked, crate::status_view::label(Tone::Needs));
 }

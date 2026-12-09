@@ -220,7 +220,7 @@ impl Tidewatch {
     fn today_line(&self) -> String {
         let agents =
             self.tabs.items().iter().filter_map(|tab| tab.pane.agent.as_ref()).filter(|agent| {
-                !agent_status_line::is_ready(agent.first_prompt, Tone::of(agent.run.status()))
+                !agent_status_line::is_ready(agent.first_prompt, agent.run.shown_tone())
             });
         let (needs, working) =
             agents.fold((0, 0), |(needs, working), agent| match agent.run.shown_tone() {
@@ -244,8 +244,9 @@ impl Tidewatch {
         let board = self.job_live.board(id);
         let job_agent = self.job_agent(id);
         let job = board.and_then(|board| tab_job(board, now_ms, job_agent));
-        let status = agent
-            .map_or_else(String::new, |agent| status_words(agent.first_prompt, agent.run.status()));
+        let status = agent.map_or_else(String::new, |agent| {
+            status_words(agent.first_prompt, agent.run.status(), agent.run.shown_tone())
+        });
         let line = row_line(board.and_then(|board| lane_line(board, now_ms, job_agent)), status);
         let plan = self.progress.ledger(id).and_then(|known| position(&known.ledger));
         TabExtras {
@@ -302,10 +303,13 @@ pub(crate) fn rows_right() -> f32 {
     LIST_W - f32::from(PAD_X)
 }
 
-/// The status a chat row says, `Ready` exactly when the tab's header does.
-pub(crate) fn status_words(first_prompt: FirstPrompt, status: &AgentStatus) -> String {
-    if agent_status_line::is_ready(first_prompt, Tone::of(status)) {
+/// The status a chat row says, `Ready` exactly when the tab's header does; an open question or a
+/// report that needs the owner (`shown`) wins over the raw status.
+pub(crate) fn status_words(first_prompt: FirstPrompt, status: &AgentStatus, shown: Tone) -> String {
+    if agent_status_line::is_ready(first_prompt, shown) {
         "Ready".to_owned()
+    } else if shown != Tone::of(status) {
+        status_view::label(shown).to_owned()
     } else {
         status_view::describe(status).replace(" - ", ", ")
     }
