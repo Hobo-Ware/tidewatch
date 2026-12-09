@@ -1065,3 +1065,12 @@ fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
     let without = drawn(None);
     assert!(without.iter().all(|(text, _)| !text.starts_with("Step ")), "{without:?}");
 }
+
+#[test]
+fn a_row_says_ready_exactly_when_the_header_does() {
+    use crate::pane::FirstPrompt;
+    use tidewatch_core::status::AgentStatus;
+    assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Working), "Ready");
+    assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Done), "Ready");
+    assert_ne!(status_words(FirstPrompt::Sent, &AgentStatus::Working), "Ready");
+}

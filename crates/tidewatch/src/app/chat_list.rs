@@ -12,6 +12,7 @@ use stdusk_core::terminal::{CmdState, PtyTerm};
 use stdusk_egui::widgets::style_menu;
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
+use tidewatch_core::status::AgentStatus;
 
 use super::frame::FrameIntent;
 use super::repos::RepoCommand;
@@ -20,12 +21,12 @@ use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
-use crate::pane::{Body, Pane};
+use crate::pane::{Body, FirstPrompt, Pane};
 use crate::progress_model::{TabRing, position, tab_ring};
 use crate::screen_kit::{Size, body, heading, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
-use crate::{overview_view, status_view};
+use crate::{agent_status_line, overview_view, status_view};
 
 mod main_row;
 mod repo_menu;
@@ -217,7 +218,10 @@ impl Tidewatch {
     }
 
     fn today_line(&self) -> String {
-        let agents = self.tabs.items().iter().filter_map(|tab| tab.pane.agent.as_ref());
+        let agents =
+            self.tabs.items().iter().filter_map(|tab| tab.pane.agent.as_ref()).filter(|agent| {
+                !agent_status_line::is_ready(agent.first_prompt, Tone::of(agent.run.status()))
+            });
         let (needs, working) =
             agents.fold((0, 0), |(needs, working), agent| match agent.run.shown_tone() {
                 Tone::Needs | Tone::Blocked => (needs + 1, working),
@@ -240,9 +244,8 @@ impl Tidewatch {
         let board = self.job_live.board(id);
         let job_agent = self.job_agent(id);
         let job = board.and_then(|board| tab_job(board, now_ms, job_agent));
-        let status = agent.map_or_else(String::new, |agent| {
-            status_view::describe(agent.run.status()).replace(" - ", ", ")
-        });
+        let status = agent
+            .map_or_else(String::new, |agent| status_words(agent.first_prompt, agent.run.status()));
         let line = row_line(board.and_then(|board| lane_line(board, now_ms, job_agent)), status);
         let plan = self.progress.ledger(id).and_then(|known| position(&known.ledger));
         TabExtras {
@@ -297,6 +300,15 @@ fn repo_pick(group: usize, pick: repo_menu::Pick) -> (Vec<Action>, Option<RepoCo
 /// The right edge of the list's rows, where the strip's Find an agent field ends too.
 pub(crate) fn rows_right() -> f32 {
     LIST_W - f32::from(PAD_X)
+}
+
+/// The status a chat row says, `Ready` exactly when the tab's header does.
+pub(crate) fn status_words(first_prompt: FirstPrompt, status: &AgentStatus) -> String {
+    if agent_status_line::is_ready(first_prompt, Tone::of(status)) {
+        "Ready".to_owned()
+    } else {
+        status_view::describe(status).replace(" - ", ", ")
+    }
 }
 
 /// A chat row's second line: the lead job's line when a job runs, else the status in words.
