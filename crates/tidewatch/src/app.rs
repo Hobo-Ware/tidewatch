@@ -21,6 +21,7 @@ mod github_events;
 mod image_paste;
 mod keep_awake;
 mod merge_groups;
+mod new_task;
 mod open_link;
 mod overlays;
 mod palette;
@@ -167,6 +168,9 @@ pub(crate) struct Tidewatch {
     picker: Picker,
     open_link: Option<OpenLink>,
     link_jobs: Jobs<LinkDone>,
+    new_task: Option<crate::task_name::NewTask>,
+    dev_new_task: Option<String>,
+    task_jobs: Jobs<Result<std::path::PathBuf, String>>,
     dev_link: Option<DevLink>,
     repo_close: Option<RepoClose>,
     notes_writer: NotesWriter,
@@ -427,6 +431,9 @@ impl Tidewatch {
             picker: Picker::new(),
             open_link: None,
             link_jobs: Jobs::new(),
+            new_task: None,
+            dev_new_task: std::env::var("TIDEWATCH_DEV_NEW_TASK").ok(),
+            task_jobs: Jobs::new(),
             dev_link: DevLink::from_env(),
             repo_close: None,
             notes_writer: NotesWriter::new(),

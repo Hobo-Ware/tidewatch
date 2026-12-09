@@ -246,6 +246,8 @@ mod sync_view;
 mod tab_title;
 mod tab_view;
 mod tabs;
+mod task_name;
+mod task_name_view;
 mod terminal_font;
 #[cfg(all(test, unix))]
 mod test_exec;

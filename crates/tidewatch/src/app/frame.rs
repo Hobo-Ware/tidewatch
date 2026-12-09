@@ -50,6 +50,7 @@ impl Tidewatch {
         self.me.tick(ctx);
         self.drain_picked(ctx);
         self.drain_link_jobs(ctx);
+        self.drain_task_jobs(ctx);
         self.bases.drain();
         for event in self.shell.tick(ctx, self.amphetamine.prompt_open()) {
             self.shell_event(&event, ctx);
@@ -192,6 +193,7 @@ impl Tidewatch {
         let other = self.trust.dialog_open()
             || self.leftovers.is_open()
             || self.open_link.is_some()
+            || self.new_task.is_some()
             || !self.pending_pastes.is_empty()
             || self.flow.modal_open()
             || self.services_ui.dialog_open();
