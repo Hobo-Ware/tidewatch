@@ -25,7 +25,7 @@ pub(crate) fn rows(platform: Platform) -> Vec<Row> {
                     let last = last_tab?.chord(platform)?;
                     Some(Row {
                         group: entry.group,
-                        title: "Switch to main (1) or tab 2 to 9".to_owned(),
+                        title: "Switch to the terminal (1) or agent 2 to 9".to_owned(),
                         keys: range(chord?, last),
                     })
                 }
@@ -63,7 +63,10 @@ pub(crate) fn markdown() -> String {
          the shell. In the form of a new tab, A and S pick Agent or Shell, 1 to 9 pick a \
          card, Left and Right change the permission level and Esc closes the tab, all while no \
          text field has the keyboard; Enter or / then moves into the message box, and Esc leaves \
-         a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed.\n",
+         a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed. \
+         While a repo's terminal is on show, Cmd+T (Ctrl+Shift+T on Linux) opens a shell tab in it \
+         instead of a new agent, Cmd+W closes the shell tab, and 1 to 9 switch between its shell \
+         tabs; Esc and every other key reach the shell.\n",
     );
     let mac = rows(Platform::Mac);
     let linux = rows(Platform::Linux);

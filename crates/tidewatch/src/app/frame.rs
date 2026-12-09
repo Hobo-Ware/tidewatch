@@ -12,7 +12,7 @@ use crate::progress_view;
 use crate::reader_glue;
 use crate::settings_view;
 use crate::tab_view::TabView;
-use crate::tabs::Action;
+use crate::tabs::{Action, Step};
 use crate::updates::Wish;
 
 pub(super) struct KeyRoute {
@@ -26,6 +26,8 @@ pub(super) struct FrameIntent {
     pub(super) actions: Vec<Action>,
     pub(super) repo_command: Option<RepoCommand>,
     pub(super) open_dir: Option<std::path::PathBuf>,
+    pub(super) terminal: Option<usize>,
+    pub(super) new_shell: bool,
     pub(super) toggle_overview: bool,
     pub(super) toggle_settings: bool,
     pub(super) settings_action: Option<settings_view::Action>,
@@ -98,6 +100,7 @@ impl Tidewatch {
         self.drive_away(ctx, now);
         self.drive_progress(ctx);
         self.drive_group_merge(ctx);
+        self.drive_terminals();
         self.drive_avatar_choice(ctx);
         self.drive_jobs(ctx);
         self.drive_links(ctx);
@@ -132,6 +135,7 @@ impl Tidewatch {
         }
         let mut actions = Vec::new();
         let mut toggle_overview = false;
+        let (mut terminal, mut new_shell) = (None, false);
         for command in commands::pressed(ctx, gate) {
             if !gate.allows(command) {
                 continue;
@@ -141,6 +145,8 @@ impl Tidewatch {
             }
             match command {
                 Command::Overview => toggle_overview = true,
+                Command::NewTab if gate.shells => new_shell = true,
+                Command::Terminal => terminal = Some(self.tabs.active_group()),
                 Command::NewTab
                 | Command::CloseTab
                 | Command::SelectTab(_)
@@ -164,6 +170,8 @@ impl Tidewatch {
             actions,
             repo_command: None,
             open_dir: None,
+            terminal,
+            new_shell,
             toggle_overview,
             toggle_settings: false,
             settings_action: None,
@@ -220,6 +228,7 @@ impl Tidewatch {
             } else {
                 Focus::Terminal
             },
+            shells: self.terminal_showing(),
             card: if self.panes_showing()
                 && self.progress_ui.shown(active_id) == Some(progress_view::Side::History)
             {
@@ -243,6 +252,9 @@ impl Tidewatch {
                     self.dispatch(action, ctx);
                 }
             }
+            Command::Terminal => self.toggle_terminal(self.tabs.active_group(), ctx),
+            Command::NextShell => self.step_shell(Step::Right),
+            Command::PrevShell => self.step_shell(Step::Left),
             Command::SplitRight => self.split_main(SplitDir::Row, ctx),
             Command::SplitDown => self.split_main(SplitDir::Column, ctx),
             Command::FocusPane(dir) => self.focus_main_pane(dir),
@@ -272,6 +284,12 @@ impl Tidewatch {
     pub(super) fn apply_frame_intent(&mut self, ctx: &egui::Context, intent: FrameIntent) {
         for action in intent.actions {
             self.dispatch(action, ctx);
+        }
+        if let Some(group) = intent.terminal {
+            self.toggle_terminal(group, ctx);
+        }
+        if intent.new_shell {
+            self.new_shell_tab(ctx);
         }
         if let Some(command) = intent.repo_command {
             self.run_repo_command(command, ctx);

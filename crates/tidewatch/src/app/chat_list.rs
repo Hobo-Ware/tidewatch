@@ -7,8 +7,6 @@ use std::sync::Arc;
 use egui::{
     Align2, CornerRadius, FontId, Id, Margin, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use stdusk_core::progress::Progress;
-use stdusk_core::terminal::{CmdState, PtyTerm};
 use stdusk_egui::widgets::style_menu;
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
@@ -23,13 +21,14 @@ use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::pane::{Body, FirstPrompt, Pane};
 use crate::progress_model::{TabRing, position, tab_ring};
+use crate::repo_terminal;
 use crate::screen_kit::{Size, body, heading, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
 use crate::{agent_status_line, overview_view, status_view};
 
-mod main_row;
 mod repo_menu;
+mod terminal_button;
 
 pub(crate) const LIST_W: f32 = 248.0;
 pub(crate) const ROW_H: f32 = 46.0;
@@ -46,7 +45,6 @@ const TITLE_PX: f32 = 14.0;
 const LINE_PX: f32 = 12.0;
 const LINES_GAP: f32 = 2.0;
 const SIDE_SLOT: f32 = 22.0;
-const DOT: f32 = 8.0;
 const RING_R: f32 = 8.0;
 const RING_W: f32 = 2.5;
 const CARET: f32 = 4.0;
@@ -56,6 +54,7 @@ const CLOSE_PX: f32 = 18.0;
 const FOOTER_H: f32 = 64.0;
 const DOCK_GAP: f32 = 4.0;
 const NEW_AGENT: &str = "New agent";
+const DRAFT_LINE: &str = "New tab, nothing starts until Start";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
 #[derive(Default)]
@@ -87,12 +86,8 @@ pub(crate) struct Section {
     pub(crate) group: usize,
     pub(crate) label: String,
     pub(crate) folded: bool,
-    /// The repo's main row: whether its shell runs a command, and its tooltip.
-    pub(crate) main: (bool, String),
-    /// The second line of the main row: its branch.
-    pub(crate) branch: String,
-    /// Whether the folder is a git repo; a task folder has no main row, since it has no checkout.
-    pub(crate) repo: bool,
+    /// The repo's `>_` button: whether its terminal is on show and what its shells did.
+    pub(crate) terminal: terminal_button::State,
 }
 
 /// The Today row at the top.
@@ -104,12 +99,14 @@ pub(crate) struct Today<'a> {
 
 #[derive(Default)]
 pub(crate) struct ListOut {
-    /// Each drawn tab row with its index in the whole list, the main rows included.
+    /// Each drawn tab row with its index in the whole list.
     pub(crate) rows: Vec<(usize, Rect)>,
     /// The group whose section head was clicked.
     pub(crate) fold: Option<usize>,
     pub(crate) today: bool,
     pub(crate) new_tab: bool,
+    /// The group whose `>_` button was clicked.
+    pub(crate) terminal: Option<usize>,
     /// What a section head's menu asked for, and for which repo.
     pub(crate) repo: Option<(usize, repo_menu::Pick)>,
     /// Which add row at the end of the list was clicked.
@@ -123,12 +120,11 @@ pub(crate) enum Add {
 }
 
 /// What the rows of one frame are drawn from, so the headless tests can build it with plain data.
-pub(crate) struct Inputs<'a, 'b, T, S, E> {
+pub(crate) struct Inputs<'a, 'b, T, E> {
     pub(crate) tabs: &'a Tabs<Pane<T>>,
     pub(crate) sections: &'a [Section],
     pub(crate) today: Today<'a>,
     pub(crate) now: f64,
-    pub(crate) signals: S,
     pub(crate) extras: E,
     pub(crate) marker: std::marker::PhantomData<&'b ()>,
 }
@@ -160,7 +156,6 @@ impl Tidewatch {
                     sections: &sections,
                     today,
                     now,
-                    signals: tab_signals,
                     extras,
                     marker: std::marker::PhantomData,
                 };
@@ -174,6 +169,9 @@ impl Tidewatch {
         }
         if out.new_tab {
             frame.actions.push(Action::New);
+        }
+        if out.terminal.is_some() {
+            frame.terminal = out.terminal;
         }
         if let Some((group, pick)) = out.repo {
             let (actions, command) = repo_pick(group, pick);
@@ -194,24 +192,21 @@ impl Tidewatch {
     }
 
     fn sections(&self) -> Vec<Section> {
+        let showing = self.terminal_showing().then(|| self.tabs.active_group());
         self.workspaces
             .iter()
             .enumerate()
             .map(|(group, workspace)| {
-                let (label, dir) = (workspace.chip_label(), workspace.dir());
-                let branch = self.bases.get(dir);
-                let running = self
-                    .tabs
-                    .in_group(group)
-                    .find(|(_, tab)| tab.pinned)
-                    .is_some_and(|(_, tab)| tab_signals(&tab.pane).1 == CmdState::Running);
+                let shells = repo_terminal::shells(&self.tabs, group);
+                let ids = shells.iter().map(|&index| self.tabs.items()[index].id);
                 Section {
                     group,
-                    main: (running, main_row::tip(&label, branch, running)),
-                    branch: branch.unwrap_or("shell").to_owned(),
-                    repo: workspace.is_repo(),
-                    folded: self.today_folds.has(dir, Fold::ChatsFolded),
-                    label,
+                    terminal: terminal_button::State {
+                        on: showing == Some(group),
+                        mark: self.terminals.mark(ids),
+                    },
+                    folded: self.today_folds.has(workspace.dir(), Fold::ChatsFolded),
+                    label: workspace.chip_label(),
                 }
             })
             .collect()
@@ -326,13 +321,12 @@ struct Slot {
     rect: Rect,
 }
 
-pub(crate) fn chat_list<'a, 'b, T, S, E>(
+pub(crate) fn chat_list<'a, 'b, T, E>(
     ui: &mut egui::Ui,
-    inputs: &Inputs<'a, 'b, T, S, E>,
+    inputs: &Inputs<'a, 'b, T, E>,
     actions: &mut Vec<Action>,
 ) -> ListOut
 where
-    S: Fn(&Pane<T>) -> (Progress, CmdState),
     E: Fn(u64) -> TabExtras<'b>,
 {
     let mut out = ListOut::default();
@@ -366,6 +360,9 @@ where
                 if head.fold {
                     out.fold = Some(section.group);
                 }
+                if head.terminal {
+                    out.terminal = Some(section.group);
+                }
                 if let Some(pick) = head.pick {
                     out.repo = Some((section.group, pick));
                 }
@@ -378,16 +375,7 @@ where
                     if floated.contains(&index) {
                         continue;
                     }
-                    if tab.pinned && !section.repo {
-                        continue;
-                    }
-                    if tab.pinned {
-                        let (rect, clicked) =
-                            main_row::draw(ui, index, selected, &section.main, &section.branch);
-                        if clicked {
-                            actions.push(Action::Select(index));
-                        }
-                        out.rows.push((index, rect));
+                    if repo_terminal::is_shell(&tab.pane) {
                         continue;
                     }
                     let shown = chat_row(ui, inputs, index, selected, actions);
@@ -463,15 +451,14 @@ struct Shown {
     pointer: Option<egui::Pos2>,
 }
 
-fn chat_row<'a, 'b, T, S, E>(
+fn chat_row<'a, 'b, T, E>(
     ui: &mut egui::Ui,
-    inputs: &Inputs<'a, 'b, T, S, E>,
+    inputs: &Inputs<'a, 'b, T, E>,
     index: usize,
     selected: bool,
     actions: &mut Vec<Action>,
 ) -> Shown
 where
-    S: Fn(&Pane<T>) -> (Progress, CmdState),
     E: Fn(u64) -> TabExtras<'b>,
 {
     let tab = &inputs.tabs.items()[index];
@@ -495,16 +482,10 @@ where
                 agent_avatar::hover(ui, face_rect, tab.id, avatar);
             }
         }
-        None => main_row::paint_glyph(&painter, face_rect, brand::soft()),
+        None => terminal_button::paint_plate(&painter, face_rect, brand::soft()),
     }
     let label = crate::tab_title::label(agent, &tab.title);
-    let (pty, cmd) = (inputs.signals)(&tab.pane);
-    let second = match (&tab.pane.body, agent) {
-        (_, Some(_)) => line,
-        (Body::Draft(_), _) => "New tab, nothing starts until Start".to_owned(),
-        _ if cmd == CmdState::Running => "Running a command".to_owned(),
-        _ => "Shell".to_owned(),
-    };
+    let second = if agent.is_some() { line } else { DRAFT_LINE.to_owned() };
     let text_right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
     paint_lines(&painter, rect, (&label, &second, plan.as_deref()), text_right, (selected, draft));
     let side = Rect::from_center_size(
@@ -527,18 +508,13 @@ where
         paint_ring(&painter, side.center(), fraction, stalled);
     } else if let Some(agent) = agent {
         status_view::paint_dot(ui, side.center(), agent.run.shown_tone(), inputs.now);
-    } else if matches!(pty, Progress::Normal(_) | Progress::Indeterminate)
-        || cmd == CmdState::Running
-    {
-        painter.circle_filled(side.center(), DOT / 2.0, brand::teal());
     }
     let menu = avatar_menu(face.as_ref().is_some_and(|face| face.avatar().is_some()), can_draw);
     tab_menu(&resp, tab.id, menu);
-    let number = inputs
-        .tabs
-        .in_group(tab.group)
-        .position(|(i, _)| i == index)
-        .map_or(0, |position| position + 1);
+    let number = repo_terminal::others(inputs.tabs, tab.group)
+        .iter()
+        .position(|&i| i == index)
+        .map_or(0, |position| position + 2);
     let resp = if agent.is_some() {
         resp.on_hover_ui(|ui| {
             let second = crate::tab_title::subtitle(agent, &tab.title);
@@ -661,6 +637,7 @@ fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
 struct Head {
     fold: bool,
     pick: Option<repo_menu::Pick>,
+    terminal: bool,
 }
 
 fn section_head<T>(
@@ -678,21 +655,25 @@ fn section_head<T>(
     let ink = if pointed { brand::soft() } else { brand::faint() };
     let caret = pos2(rect.left() + ROW_INSET + CARET, rect.center().y);
     paint_caret(&painter, caret, section.folded, ink);
-    let tab_count = tabs.in_group(section.group).filter(|(_, tab)| !tab.pinned).count();
-    let count = tabs
-        .in_group(section.group)
-        .filter(|(index, tab)| !tab.pinned && !floated.contains(index))
+    let tab_count = repo_terminal::others(tabs, section.group).len();
+    let count = repo_terminal::others(tabs, section.group)
+        .into_iter()
+        .filter(|index| !floated.contains(index))
         .count();
     let count_galley = painter.layout_no_wrap(count.to_string(), body(HEAD_PX), brand::faint());
     let count_x = rect.right() - ROW_INSET - count_galley.size().x;
     let more = repo_menu::more_rect(rect);
     let x = caret.x + CARET + 8.0;
-    let label_end = count_x.min(more.left());
+    let label_end = count_x.min(terminal_button::rect(rect).left());
     let mut job =
         egui::text::LayoutJob::simple_singleline(section.label.clone(), body(HEAD_PX), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((label_end - x - 8.0).max(1.0));
     let label = painter.layout_job(job);
     painter.galley(pos2(x, rect.center().y - label.size().y / 2.0), label, ink);
+    let terminal =
+        terminal_button::button(ui, section.group, terminal_button::rect(rect), section.terminal)
+            .on_hover_text(terminal_button::tip(section.terminal.mark))
+            .clicked();
     let mut toggled = false;
     if pointed || open {
         toggled = repo_menu::more_button(ui, section.group, more, open)
@@ -719,7 +700,7 @@ fn section_head<T>(
         .on_hover_text(format!("{verb} {}", section.label))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked();
-    Head { fold, pick }
+    Head { fold, pick, terminal }
 }
 
 fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: egui::Color32) {
@@ -808,13 +789,6 @@ pub(super) fn needs_you<T>(pane: &Pane<T>) -> bool {
     pane.agent
         .as_ref()
         .is_some_and(|agent| matches!(agent.run.shown_tone(), Tone::Needs | Tone::Blocked))
-}
-
-fn tab_signals(pane: &Pane<PtyTerm>) -> (Progress, CmdState) {
-    match &pane.body {
-        Body::Shell(term) => (term.progress(), term.cmd_state()),
-        _ => (Progress::default(), CmdState::default()),
-    }
 }
 
 #[cfg(test)]

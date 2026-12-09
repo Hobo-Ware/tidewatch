@@ -36,6 +36,7 @@ mod restart;
 mod review;
 mod services;
 mod settings;
+mod shells;
 mod slow;
 pub(crate) mod strip;
 mod subagents;
@@ -153,6 +154,7 @@ pub(crate) struct Tidewatch {
     paths: Option<TidewatchPaths>,
     tabs: Tabs<Pane<PtyTerm>>,
     main_splits: HashMap<u64, Splits<PtyTerm>>,
+    terminals: crate::repo_terminal::Terminals,
     jobs: Jobs<Done>,
     closing: Option<Closing>,
     leftovers: leftover_glue::Host,
@@ -238,6 +240,7 @@ pub(crate) struct Tidewatch {
     dev_hover: Option<egui::Pos2>,
     dev_hover_files: Option<std::path::PathBuf>,
     dev_copy: Option<DevCopy>,
+    dev_terminal: Option<usize>,
     dev_reader: DevReader,
     trust: Trust,
     saver: Saver,
@@ -416,6 +419,7 @@ impl Tidewatch {
             bell: BellFlash::default(),
             tabs,
             main_splits,
+            terminals: crate::repo_terminal::Terminals::default(),
             jobs: Jobs::new(),
             closing: None,
             leftovers: leftover_glue::Host::new(paths.clone()),
@@ -504,6 +508,7 @@ impl Tidewatch {
             dev_hover: dev_view.hover,
             dev_hover_files: dev_view.hover_files.clone(),
             dev_copy: dev_view.copy,
+            dev_terminal: dev_view.terminal,
             dev_reader: DevReader::from_env(),
             trust,
             saver,

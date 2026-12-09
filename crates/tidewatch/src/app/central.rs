@@ -16,7 +16,7 @@ use crate::tab_view::TabView;
 use crate::tabs::Action;
 use crate::{
     agent_status_line, brand, delivery_view, layout, overview, overview_fake, overview_view,
-    reader_glue, welcome_view,
+    reader_glue, terminal_strip, welcome_view,
 };
 use tidewatch_core::question::{Given, Reply};
 
@@ -54,7 +54,7 @@ impl Tidewatch {
     }
 
     pub(super) fn panes_showing(&self) -> bool {
-        self.workspace_has_panels() && !self.focus
+        self.workspace_has_panels() && !self.focus && !self.terminal_showing()
     }
 
     /// Whether the active tab draws a file's diff where its terminal would be.
@@ -178,9 +178,15 @@ impl Tidewatch {
         area: egui::Rect,
         ctx: &egui::Context,
         now: f64,
-        frame: &FrameIntent,
+        frame: &mut FrameIntent,
     ) {
         let active_id = frame.active_id;
+        let mut area = area;
+        if self.terminal_showing() {
+            let strip = layout::band_above(&mut area, terminal_strip::HEIGHT);
+            self.show_terminal_strip(ui, strip, frame);
+        }
+        let frame = &*frame;
         let panels = self.panes_showing();
         let side = self.side_layout();
         if side && panels {

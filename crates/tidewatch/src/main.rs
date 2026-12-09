@@ -206,6 +206,7 @@ mod reply_store;
 mod repo;
 mod repo_base;
 mod repo_close;
+mod repo_terminal;
 mod report_reminder;
 mod restore_glue;
 mod restore_jobs;
@@ -254,6 +255,7 @@ mod task_name;
 mod task_name_view;
 mod task_undo;
 mod terminal_font;
+mod terminal_strip;
 #[cfg(all(test, unix))]
 mod test_exec;
 #[cfg(test)]

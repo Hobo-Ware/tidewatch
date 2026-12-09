@@ -48,6 +48,7 @@ pub(super) struct Repo<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Placed {
     pub(super) buttons: Vec<(usize, Rect)>,
+    pub(super) terminals: Vec<(usize, Rect)>,
     pub(super) rows: Vec<(&'static str, Rect)>,
 }
 
@@ -61,6 +62,10 @@ pub(super) fn forget_placed(ctx: &egui::Context) {
 
 fn note_placed(ctx: &egui::Context, add: impl FnOnce(&mut Placed)) {
     ctx.data_mut(|data| add(data.get_temp_mut_or_default::<Placed>(placed_id())));
+}
+
+pub(super) fn note_terminal(ctx: &egui::Context, group: usize, rect: Rect) {
+    note_placed(ctx, |placed| placed.terminals.push((group, rect)));
 }
 
 pub(super) fn menu_id(group: usize) -> Id {

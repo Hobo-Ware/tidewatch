@@ -5,14 +5,14 @@ use std::sync::Arc;
 use super::*;
 use crate::test_support::painted_text_rects;
 
-const SHELLS: u32 = 3;
+const AGENTS: u32 = 3;
 const WIDTH: f32 = LIST_W;
 const HEIGHT: f32 = 760.0;
 
 fn tabs() -> Tabs<Pane<u32>> {
     let mut tabs = Tabs::new(Pane::shell(0));
-    for n in 1..=SHELLS {
-        tabs.apply(Action::New, || Pane::shell(n));
+    for n in 1..=AGENTS {
+        tabs.push(format!("task {n}"), agent_pane(n, tidewatch_core::status::AgentStatus::Working));
     }
     tabs
 }
@@ -20,7 +20,7 @@ fn tabs() -> Tabs<Pane<u32>> {
 fn order_of(tab: &crate::tabs::Tab<Pane<u32>>) -> u32 {
     match tab.pane.body {
         Body::Shell(n) => n,
-        _ => unreachable!("only shells here"),
+        _ => unreachable!("only shell bodies here"),
     }
 }
 
@@ -29,14 +29,7 @@ fn order(tabs: &Tabs<Pane<u32>>) -> Vec<u32> {
 }
 
 fn section(group: usize, label: &str, folded: bool) -> Section {
-    Section {
-        group,
-        label: label.to_owned(),
-        folded,
-        main: (false, "main tip".to_owned()),
-        branch: "main".to_owned(),
-        repo: true,
-    }
+    Section { group, label: label.to_owned(), folded, terminal: terminal_button::State::default() }
 }
 
 #[derive(Default)]
@@ -46,6 +39,7 @@ struct Asked {
     repo: Option<(usize, repo_menu::Pick)>,
     add: Option<Add>,
     fold: Option<usize>,
+    terminal: Option<usize>,
 }
 
 /// One frame of the list over plain shells, as the window draws it in its left panel.
@@ -101,7 +95,6 @@ impl List {
                     sections: &self.sections,
                     today: Today { on: self.today_on, line: today_line(0, 0), needs: &needs },
                     now: self.time,
-                    signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
                     extras: |_| TabExtras::default(),
                     marker: std::marker::PhantomData,
                 };
@@ -122,6 +115,7 @@ impl List {
         self.asked.repo = self.asked.repo.or(out.repo);
         self.asked.add = out.add.or(self.asked.add);
         self.asked.fold = self.asked.fold.or(out.fold);
+        self.asked.terminal = self.asked.terminal.or(out.terminal);
         self.out = out;
         for action in actions {
             self.tabs.apply(action, || unreachable!());
@@ -176,6 +170,10 @@ impl List {
         self.menu_placed().buttons.iter().find(|(g, _)| *g == group).map(|(_, rect)| *rect)
     }
 
+    fn terminal_button(&self, group: usize) -> Option<Rect> {
+        self.menu_placed().terminals.iter().find(|(g, _)| *g == group).map(|(_, rect)| *rect)
+    }
+
     fn menu_row(&self, name: &str) -> Option<Rect> {
         self.menu_placed().rows.iter().find(|(n, _)| *n == name).map(|(_, rect)| *rect)
     }
@@ -206,42 +204,47 @@ impl List {
 fn two_repos() -> List {
     let mut list = List::new();
     list.tabs.add_group(Pane::shell(10));
-    list.tabs.push_in(1, "api".into(), Pane::shell(11));
+    list.tabs.push_in(
+        1,
+        "api".into(),
+        agent_pane(11, tidewatch_core::status::AgentStatus::Working),
+    );
     list.sections = vec![section(0, "web", false), section(1, "api", false)];
     list.frame(Vec::new());
     list
 }
 
 #[test]
-fn every_repo_gets_a_section_with_its_main_row_first_then_its_tabs() {
+fn every_repo_gets_a_section_of_agent_rows_and_no_main_row() {
     let list = two_repos();
-    assert_eq!(list.rects.len(), 6, "two main rows and four tabs");
+    assert_eq!(list.rects.len(), 4, "three agents in web and one in api");
     let web = list.text("web").expect("the web head");
     let api = list.text("api").expect("the api head");
-    assert!(web.bottom() <= list.rects[0].top(), "the head sits over its main row");
-    assert!(list.rects[3].bottom() <= api.top(), "web's tabs end before api's head");
-    assert!(api.bottom() <= list.rects[4].top(), "api's main row follows its head");
-    assert!(list.rects[4].bottom() <= list.rects[5].top());
-    let mains = list.texts.iter().filter(|(text, _)| text == "main").count();
-    assert!(mains >= 2, "a main row per repo: {:?}", list.texts);
+    assert!(web.bottom() <= list.rects[0].top(), "the head sits over its rows");
+    assert!(list.rects[2].bottom() <= api.top(), "web's rows end before api's head");
+    assert!(api.bottom() <= list.rects[3].top(), "api's row follows its head");
+    assert!(list.text("main").is_none(), "no main row: {:?}", list.texts);
     for pair in list.rects.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top(), "rows never overlap: {pair:?}");
     }
 }
 
 #[test]
-fn a_task_folder_has_no_main_row_and_keeps_its_agent_rows() {
+fn no_shell_tab_is_a_row_and_none_is_counted() {
     let mut list = two_repos();
-    let mains = |list: &List| list.texts.iter().filter(|(text, _)| text == "main").count();
-    let before = mains(&list);
-    list.sections[1].repo = false;
+    list.tabs.push_in(0, "shell 1".into(), Pane::shell(20));
+    list.tabs.push_in(1, "shell 2".into(), Pane::shell(21));
     list.frame(Vec::new());
-    assert_eq!(list.rects.len(), 5, "api's main row is gone, its tab stays");
-    assert_eq!(mains(&list), before / 2, "only web draws a main row: {:?}", list.texts);
+    assert_eq!(list.rects.len(), 4, "the same rows with two more shells open");
+    for label in ["main", "shell 1", "shell 2", "Shell", "Running a command"] {
+        assert!(list.text(label).is_none(), "{label} in {:?}", list.texts);
+    }
+    assert!(list.text("3").is_some(), "web still counts three: {:?}", list.texts);
+    assert!(list.text("1").is_some(), "api still counts one: {:?}", list.texts);
 }
 
 #[test]
-fn a_section_head_counts_the_repos_tabs_without_its_main_row() {
+fn a_section_head_counts_the_repos_agents() {
     let list = two_repos();
     assert!(list.text("3").is_some(), "web has three tabs: {:?}", list.texts);
     assert!(list.text("1").is_some(), "api has one: {:?}", list.texts);
@@ -255,11 +258,11 @@ fn a_click_on_a_section_head_asks_to_fold_it_and_a_folded_section_draws_no_rows(
     assert_eq!(list.asked.fold, Some(1));
     list.sections[1].folded = true;
     list.frame(Vec::new());
-    assert_eq!(list.rects.len(), 4, "only web's rows");
+    assert_eq!(list.rects.len(), 3, "only web's rows");
     assert!(list.text("api").is_some(), "the head stays to unfold it");
     list.sections[1].folded = false;
     list.frame(Vec::new());
-    assert_eq!(list.rects.len(), 6, "unfolded, the rows come back");
+    assert_eq!(list.rects.len(), 4, "unfolded, the rows come back");
 }
 
 #[test]
@@ -307,7 +310,7 @@ fn a_rows_second_line_is_the_lead_job_else_the_status() {
 fn the_footer_holds_only_new_agent_at_its_place_and_a_click_asks_for_one() {
     let mut list = List::new();
     let button = list.text(NEW_AGENT).expect("the New agent button");
-    assert!(button.top() > list.rects[3].bottom());
+    assert!(button.top() > list.rects[2].bottom());
     let full_bottom = HEIGHT - 8.0;
     let button_top = full_bottom - FOOTER_H + 8.0;
     let want = button_top + Size::Compact.height() / 2.0;
@@ -403,7 +406,7 @@ fn a_right_click_on_a_head_opens_its_menu_and_folds_nothing() {
 fn the_open_repo_row_ends_the_list_with_its_keys_and_asks_to_open_a_repo() {
     let mut list = two_repos();
     let row = list.text(repo_menu::OPEN_REPO).expect("the Open repo row");
-    assert!(row.top() > list.rects[5].bottom(), "after the last section's rows");
+    assert!(row.top() > list.rects[3].bottom(), "after the last section's rows");
     let keys = Command::OpenRepo.keys();
     let last_key = crate::screen_kit::chord_keys(&keys).last().copied().unwrap().to_owned();
     let cap = list.text(&last_key).expect("the chord as key caps");
@@ -428,7 +431,7 @@ fn the_new_task_row_sits_under_open_repo_and_asks_for_a_task_not_a_repo() {
 fn dragging_a_row_past_its_neighbours_middle_moves_it_once_and_it_keeps_the_selection() {
     let mut list = List::new();
     assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
-    let (from, past) = (list.center(2), list.center(3) + vec2(0.0, 10.0));
+    let (from, past) = (list.center(1), list.center(2) + vec2(0.0, 10.0));
     list.drag(from, past);
     assert_eq!(list.moves(), [Action::Move(2, Step::Right)]);
     assert_eq!(order(&list.tabs), [0, 1, 3, 2]);
@@ -443,7 +446,7 @@ fn dragging_a_row_past_its_neighbours_middle_moves_it_once_and_it_keeps_the_sele
 #[test]
 fn a_long_drag_walks_the_row_across_every_row_it_passes() {
     let mut list = List::new();
-    let (from, far) = (list.center(3), list.center(1) - vec2(0.0, 10.0));
+    let (from, far) = (list.center(2), list.center(0) - vec2(0.0, 10.0));
     list.drag(from, far);
     assert_eq!(order(&list.tabs), [0, 3, 1, 2]);
     assert_eq!(list.moves().len(), 2);
@@ -452,13 +455,13 @@ fn a_long_drag_walks_the_row_across_every_row_it_passes() {
 #[test]
 fn a_plain_or_sloppy_click_selects_and_never_reorders() {
     let mut list = List::new();
-    let at = list.center(1);
+    let at = list.center(0);
     list.click(at);
     assert_eq!(list.seen, [Action::Select(1)]);
     assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
 
     let mut sloppy = List::new();
-    let at = sloppy.center(2);
+    let at = sloppy.center(1);
     sloppy.pointer(at);
     sloppy.button(at, true);
     sloppy.pointer(at + vec2(1.0, 3.0));
@@ -470,16 +473,10 @@ fn a_plain_or_sloppy_click_selects_and_never_reorders() {
 }
 
 #[test]
-fn nothing_moves_the_pinned_main_row_or_goes_past_it() {
+fn nothing_moves_the_first_row_up_past_the_pinned_main_shell() {
     let mut list = List::new();
-    let (from, over_main) = (list.center(1), list.center(0) - vec2(0.0, 10.0));
-    list.drag(from, over_main);
-    assert_eq!(list.moves(), Vec::<Action>::new());
-    assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
-
-    let mut list = List::new();
-    let (main, over) = (list.center(0), list.center(2));
-    list.drag(main, over);
+    let (from, above) = (list.center(0), list.center(0) - vec2(0.0, 10.0));
+    list.drag(from, above);
     assert_eq!(list.moves(), Vec::<Action>::new());
     assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
 }
@@ -487,47 +484,13 @@ fn nothing_moves_the_pinned_main_row_or_goes_past_it() {
 #[test]
 fn a_drag_moves_a_row_only_within_its_own_repo() {
     let mut list = two_repos();
-    let (from, past) = (list.center(1), list.center(2) + vec2(0.0, 10.0));
+    let (from, past) = (list.center(0), list.center(1) + vec2(0.0, 10.0));
     list.drag(from, past);
     assert_eq!(order(&list.tabs), [0, 2, 1, 3, 10, 11]);
     let mut list = two_repos();
-    let (from, into_api) = (list.center(3), list.center(5) + vec2(0.0, 10.0));
+    let (from, into_api) = (list.center(2), list.center(3) + vec2(0.0, 10.0));
     list.drag(from, into_api);
     assert_eq!(order(&list.tabs), [0, 1, 2, 3, 10, 11], "never across repos");
-}
-
-#[test]
-fn a_click_on_the_main_row_selects_main_and_never_reorders_or_closes() {
-    let mut list = List::new();
-    list.tabs.apply(Action::Select(2), || unreachable!());
-    list.frame(Vec::new());
-    list.seen.clear();
-    let at = list.center(0);
-    list.click(at);
-    assert_eq!(list.seen, [Action::Select(0)]);
-    assert_eq!(list.tabs.active(), 0);
-    assert_eq!(order(&list.tabs), [0, 1, 2, 3]);
-}
-
-#[test]
-fn a_click_on_another_repos_main_row_selects_it() {
-    let mut list = two_repos();
-    let at = list.center(4);
-    list.click(at);
-    assert_eq!(list.seen, [Action::Select(4)]);
-    assert_eq!(list.tabs.active_group(), 1);
-}
-
-#[test]
-fn cmd_1_selects_main_and_cmd_2_to_9_select_the_agent_tabs_in_order() {
-    let mut list = List::new();
-    list.tabs.apply(Action::Select(3), || unreachable!());
-    let nth = |n: usize| Command::SelectTab(n).action();
-    assert_eq!(nth(0), Some(Action::SelectNth(0)));
-    for (key, want) in [(1, 1), (2, 2), (0, 0)] {
-        list.tabs.apply(nth(key).unwrap(), || unreachable!());
-        assert_eq!(list.tabs.active(), want, "SelectTab({key})");
-    }
 }
 
 fn fills(shape: &Shape, out: &mut Vec<egui::Color32>) {
@@ -565,7 +528,6 @@ fn the_selected_row_has_the_teal_nav_fill_and_no_other_row_does() {
             sections: &list.sections,
             today: Today { on: false, line: String::new(), needs: &needs },
             now: 0.0,
-            signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
             extras: |_| TabExtras::default(),
             marker: std::marker::PhantomData,
         };
@@ -586,62 +548,12 @@ fn while_today_shows_no_tab_row_looks_selected_but_the_today_row_does() {
     assert!(list.rects.iter().all(|rect| !rect.contains(today.center())));
 }
 
-fn main_row_shapes(selected: bool, running: bool) -> (Vec<egui::Color32>, Vec<egui::Color32>) {
-    let ctx = crate::fonts::test_context();
-    let (mut rects, mut circles) = (Vec::new(), Vec::new());
-    for _ in 0..2 {
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, 100.0))),
-            focused: true,
-            ..RawInput::default()
-        };
-        let output = ctx.run_ui(raw, |ui| {
-            main_row::draw(ui, 0, selected, &(running, String::new()), "main");
-        });
-        (rects, circles) = (Vec::new(), Vec::new());
-        for clipped in &output.shapes {
-            fills(&clipped.shape, &mut rects);
-            circle_fills(&clipped.shape, &mut circles);
-        }
-    }
-    (rects, circles)
-}
-
 fn circle_fills(shape: &Shape, out: &mut Vec<egui::Color32>) {
     match shape {
         Shape::Circle(circle) => out.push(circle.fill),
         Shape::Vec(shapes) => shapes.iter().for_each(|shape| circle_fills(shape, out)),
         _ => {}
     }
-}
-
-#[test]
-fn the_main_row_is_filled_only_while_main_is_selected() {
-    let (on, _) = main_row_shapes(true, false);
-    assert_eq!(on, [brand::teal_nav()]);
-    let (off, _) = main_row_shapes(false, false);
-    assert_eq!(off, Vec::<egui::Color32>::new());
-}
-
-#[test]
-fn a_dot_shows_on_the_main_row_only_while_its_shell_runs_a_command() {
-    let (_, running) = main_row_shapes(false, true);
-    assert!(running.ends_with(&[brand::sidebar(), brand::teal()]), "{running:?}");
-    let (_, idle) = main_row_shapes(false, false);
-    assert!(!idle.contains(&brand::teal()), "{idle:?}");
-}
-
-#[test]
-fn the_main_row_tip_names_the_repo_the_branch_the_chord_and_a_running_command() {
-    let keys = Command::SelectTab(0).keys();
-    assert_eq!(
-        main_row::tip("acme-web", Some("feat/auth"), false),
-        format!("main \u{b7} acme-web \u{b7} feat/auth \u{b7} {keys}")
-    );
-    assert_eq!(
-        main_row::tip("notes", None, true),
-        format!("main \u{b7} notes \u{b7} {keys}\nRunning a command")
-    );
 }
 
 #[test]
@@ -732,7 +644,7 @@ fn selecting_a_row_in_another_repo_moves_no_row_and_no_head() {
 #[test]
 fn a_hovered_row_shows_its_close_button_and_a_click_on_it_closes_that_tab() {
     let mut list = List::new();
-    let row = list.rects[2];
+    let row = list.rects[1];
     list.pointer(row.center());
     list.frame(Vec::new());
     let close = list
@@ -765,7 +677,6 @@ fn agent_shapes<'b>(
                 sections: &sections,
                 today: Today { on: false, line: String::new(), needs: &needs },
                 now: 0.0,
-                signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
                 extras: &extras,
                 marker: std::marker::PhantomData,
             };
@@ -906,7 +817,6 @@ fn redraw_in_an_agent_rows_right_click_menu_hands_the_choice_to_the_frame() {
                 sections: &sections,
                 today: Today { on: false, line: String::new(), needs: &needs },
                 now: 0.0,
-                signals: |_: &Pane<u32>| (Progress::default(), CmdState::default()),
                 extras: |_| TabExtras {
                     avatar: Some(avatar.clone()),
                     can_draw: true,
@@ -1077,4 +987,136 @@ fn a_row_says_ready_exactly_when_the_header_does() {
     assert_ne!(status_words(FirstPrompt::Sent, &working, Tone::Working), "Ready");
     let asked = status_words(FirstPrompt::Awaiting, &working, Tone::Needs);
     assert_eq!(asked, crate::status_view::label(Tone::Needs));
+}
+
+#[test]
+fn every_repo_head_has_a_terminal_button_at_the_end_of_its_row_and_a_click_asks_for_that_repo() {
+    let mut list = two_repos();
+    for (group, head) in [(0, "web"), (1, "api")] {
+        let button = list.terminal_button(group).expect("a button on every head");
+        let label = list.text(head).unwrap();
+        assert!(button.left() > label.right(), "{head}: the button is after the name");
+        assert!((button.center().y - label.center().y).abs() < 2.0, "{head}: on the head's line");
+        assert!(button.right() <= LIST_W, "inside the column");
+    }
+    let api = list.terminal_button(1).unwrap();
+    list.click(api.center());
+    assert_eq!(list.asked.terminal, Some(1));
+    assert_eq!(list.asked.fold, None, "the head does not fold under the button");
+    assert_eq!(list.seen, Vec::<Action>::new(), "the window decides what the press does");
+}
+
+#[test]
+fn a_task_folder_head_has_the_terminal_button_too() {
+    let list = List::new();
+    assert!(list.terminal_button(0).is_some());
+}
+
+#[test]
+fn the_terminal_button_stays_beside_the_count_and_the_more_button_and_the_name_makes_room() {
+    let mut list = two_repos();
+    let button = list.terminal_button(1).unwrap();
+    let count = list.text("1").expect("the count");
+    assert!(button.right() <= count.left(), "{button:?} vs {count:?}");
+    list.pointer(list.text("api").unwrap().center());
+    let more = list.more_button(1).expect("the more button under the pointer");
+    assert!(button.right() <= more.left(), "{button:?} vs {more:?}");
+}
+
+#[test]
+fn the_terminal_tooltip_says_terminal_and_what_the_shells_did() {
+    use crate::repo_terminal::Mark;
+    let cases = [
+        (Mark::Quiet, "Terminal"),
+        (Mark::Running, "Terminal\nRunning a command"),
+        (Mark::Done, "Terminal\nA command finished"),
+        (Mark::Failed, "Terminal\nA command failed"),
+    ];
+    for (mark, want) in cases {
+        assert_eq!(terminal_button::tip(mark), want);
+    }
+}
+
+struct ButtonShapes {
+    fills: Vec<egui::Color32>,
+    dots: Vec<egui::Color32>,
+    strokes: Vec<f32>,
+}
+
+fn button_shapes(state: terminal_button::State, hover: bool, focus: bool) -> ButtonShapes {
+    let ctx = crate::fonts::test_context();
+    let head = Rect::from_min_size(pos2(8.0, 10.0), vec2(WIDTH - 16.0, HEAD_H));
+    let at = terminal_button::rect(head).center();
+    let id = Id::new(("repo-terminal", 0));
+    if focus {
+        kelp_ui::widgets::enter_keyboard_mode(&ctx);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+    }
+    let mut shown = ButtonShapes { fills: Vec::new(), dots: Vec::new(), strokes: Vec::new() };
+    for frame in 0..3 {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, 100.0))),
+            events: if hover && frame > 0 { vec![Event::PointerMoved(at)] } else { Vec::new() },
+            focused: true,
+            ..RawInput::default()
+        };
+        let output = ctx.run_ui(raw, |ui| {
+            terminal_button::button(ui, 0, terminal_button::rect(head), state);
+        });
+        shown = ButtonShapes { fills: Vec::new(), dots: Vec::new(), strokes: Vec::new() };
+        for clipped in &output.shapes {
+            fills(&clipped.shape, &mut shown.fills);
+            circle_fills(&clipped.shape, &mut shown.dots);
+            strokes(&clipped.shape, &mut shown.strokes);
+        }
+    }
+    shown
+}
+
+fn strokes(shape: &Shape, out: &mut Vec<f32>) {
+    match shape {
+        Shape::Rect(rect) => out.push(rect.stroke.width),
+        Shape::Vec(shapes) => shapes.iter().for_each(|shape| strokes(shape, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn the_terminal_button_is_filled_teal_only_while_its_terminal_is_on_show() {
+    use crate::repo_terminal::Mark;
+    let on = terminal_button::State { on: true, mark: Mark::Quiet };
+    assert_eq!(button_shapes(on, false, false).fills, [brand::teal_nav()]);
+    let off = button_shapes(terminal_button::State::default(), false, false);
+    assert_eq!(off.fills, [egui::Color32::TRANSPARENT]);
+}
+
+#[test]
+fn a_hovered_terminal_button_takes_the_item_fill() {
+    let hovered = button_shapes(terminal_button::State::default(), true, false);
+    assert_eq!(hovered.fills, [brand::item()]);
+}
+
+#[test]
+fn a_focused_terminal_button_draws_a_focus_ring_and_an_unfocused_one_does_not() {
+    let ring = |shown: &ButtonShapes| shown.strokes.iter().any(|width| *width > 1.0);
+    assert!(ring(&button_shapes(terminal_button::State::default(), false, true)));
+    assert!(!ring(&button_shapes(terminal_button::State::default(), false, false)));
+}
+
+#[test]
+fn the_terminal_button_shows_a_dot_for_a_running_a_finished_and_a_failed_command() {
+    use crate::repo_terminal::Mark;
+    let cases = [
+        (Mark::Quiet, None),
+        (Mark::Running, Some(brand::working())),
+        (Mark::Done, Some(brand::done())),
+        (Mark::Failed, Some(brand::failed())),
+    ];
+    for (mark, want) in cases {
+        let shown = button_shapes(terminal_button::State { on: false, mark }, false, false);
+        match want {
+            Some(ink) => assert!(shown.dots.ends_with(&[brand::sidebar(), ink]), "{mark:?}"),
+            None => assert!(shown.dots.is_empty(), "{mark:?} {:?}", shown.dots),
+        }
+    }
 }
