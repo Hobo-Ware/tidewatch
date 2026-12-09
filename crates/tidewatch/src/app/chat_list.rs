@@ -609,7 +609,7 @@ fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
     let face = face_rect(rect);
     overview_view::paint_today_face(&painter, face);
     let right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
-    paint_lines(&painter, rect, ("Today", &today.line, None), right, (today.on, false));
+    paint_lines(&painter, rect, ("Overview", &today.line, None), right, (today.on, false));
     let total: usize = today.needs.iter().map(|(_, count)| count).sum();
     if total > 0 {
         let side = Rect::from_center_size(

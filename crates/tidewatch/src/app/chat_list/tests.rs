@@ -264,7 +264,7 @@ fn a_folded_repo_comes_back_folded_after_a_restart() {
 #[test]
 fn the_today_row_comes_first_and_a_click_on_it_asks_for_today() {
     let mut list = List::new();
-    let today = list.text("Today").expect("the Today row");
+    let today = list.text("Overview").expect("the Overview row");
     assert!(today.bottom() < list.rects[0].top());
     assert!(list.text("Nothing waits on you").is_some());
     list.click(today.center());
@@ -559,7 +559,7 @@ fn while_today_shows_no_tab_row_looks_selected_but_the_today_row_does() {
     let mut list = List::new();
     list.today_on = true;
     list.frame(Vec::new());
-    let today = list.text("Today").unwrap();
+    let today = list.text("Overview").unwrap();
     assert!(list.rects.iter().all(|rect| !rect.contains(today.center())));
 }
 

@@ -161,16 +161,40 @@ fn the_button_tip_says_what_the_badge_counts() {
 }
 
 #[test]
+fn every_agent_is_one_card_in_the_group_its_state_puts_it_in_and_needs_you_comes_first() {
+    let mut screen = Screen::new(two_repos());
+    screen.click("IDLE \u{b7} 1");
+    let texts = screen.texts();
+    for want in ["NEEDS YOU \u{b7} 1", "WORKING \u{b7} 2", "IDLE \u{b7} 1"] {
+        assert!(has(&texts, want), "{want} in {texts:?}");
+    }
+    for name in ["web-working", "web-asks", "api-working", "api-idle"] {
+        assert_eq!(texts.iter().filter(|text| *text == name).count(), 1, "{name} once");
+    }
+    let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
+    assert!(order("NEEDS YOU \u{b7} 1") < order("WORKING \u{b7} 2"));
+    assert!(order("web-asks") < order("web-working"), "needs you cards first: {texts:?}");
+}
+
+#[test]
+fn the_header_says_how_everyone_is_doing() {
+    let mut screen = Screen::new(two_repos());
+    let texts = screen.texts();
+    assert!(has(&texts, "Overview"), "{texts:?}");
+    assert!(has(&texts, "4 agents \u{b7} 1 need you \u{b7} 2 working \u{b7} 1 idle"), "{texts:?}");
+}
+
+#[test]
 fn a_quiet_agent_is_listed_under_idle_and_nothing_needs_you() {
     let mut screen = Screen::new(overview(vec![
         row(1, "went-quiet", "acme-web", AgentStatus::NeedsYou(Reason::Quiet)),
         row(2, "busy", "acme-web", AgentStatus::Working),
     ]));
     let texts = screen.texts();
-    assert!(has(&texts, "Idle \u{b7} 1"), "{texts:?}");
-    assert!(!texts.iter().any(|text| text.starts_with("Needs you")), "{texts:?}");
+    assert!(has(&texts, "IDLE \u{b7} 1"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.starts_with("NEEDS YOU")), "{texts:?}");
     assert!(!has(&texts, "went-quiet"), "Idle is folded: {texts:?}");
-    screen.click("Idle \u{b7} 1");
+    screen.click("IDLE \u{b7} 1");
     assert!(has(&screen.texts(), "went-quiet"));
 }
 
@@ -212,18 +236,17 @@ fn waiting_agents_have_their_own_group_and_blocked_ones_sit_with_what_needs_you(
     ]));
     let texts = screen.texts();
     for want in [
-        "Waiting",
-        "soonest first",
+        "WAITING \u{b7} 2",
         "Waiting on PR #2340",
         "Waiting until Wed 28",
-        "Needs you now \u{b7} 1",
+        "NEEDS YOU \u{b7} 1",
         "Review",
     ] {
         assert!(has(&texts, want), "{want:?} not drawn in {texts:?}");
     }
     let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
     assert!(order("waits-on-date") < order("waits-on-pr"), "the dated wait is soonest");
-    assert_eq!(screen.click("Review").jump, Some(3));
+    assert_eq!(screen.click("Review").chat, Some(3));
 }
 
 #[test]
@@ -244,44 +267,9 @@ fn a_picked_repo_that_loses_its_last_agent_falls_back_to_all_and_the_chips_agree
     ]);
     let texts = screen.texts();
     assert_eq!(screen.state.repo, None);
-    assert!(has(&texts, "web-working") && has(&texts, "web-asks \u{b7} waiting 10m"), "{texts:?}");
+    assert!(has(&texts, "web-working") && has(&texts, "web-asks"), "{texts:?}");
     assert!(!has(&texts, "Nothing running. Start an agent with"), "{texts:?}");
     assert!(!has(&texts, "All") && !has(&texts, "acme-api"), "one repo needs no chips: {texts:?}");
-}
-
-fn rail_right(screen: &mut Screen) -> f32 {
-    let (_, boxes) = screen.drawn();
-    boxes
-        .iter()
-        .filter(|rect| rect.width() > 100.0 && rect.top() > 56.0)
-        .map(egui::Rect::right)
-        .filter(|right| *right < screen.width - 1.0)
-        .fold(0.0, f32::max)
-}
-
-#[test]
-fn the_rail_reaches_the_header_edge_until_the_body_scrolls_and_then_leaves_the_bar_room() {
-    let now = i64::try_from(tidewatch_core::clock::now_secs()).unwrap();
-    let mut screen = Screen::new(owner_like());
-    screen.now_secs = now;
-    brand::tint_visuals(&screen.ctx);
-    assert_eq!(rail_right(&mut screen), screen.width - SIDE);
-    let rows: Vec<Row> = (0..40)
-        .map(|n| {
-            let name = format!("agent-{n}");
-            shaped_row(
-                (n, &name, "acme-web", AgentStatus::Working),
-                (9, 18, false),
-                ("working", &[]),
-            )
-        })
-        .collect();
-    let mut busy = Screen::new(overview(rows));
-    busy.now_secs = now;
-    busy.state.opened = vec![Fold::Working];
-    brand::tint_visuals(&busy.ctx);
-    let right = rail_right(&mut busy);
-    assert_eq!(right, busy.width - SIDE - brand::SCROLL_ROOM);
 }
 
 #[test]
@@ -302,7 +290,7 @@ fn wrapped_chips_show_three_rows_and_scroll_past_them() {
 }
 
 #[test]
-fn many_repos_in_a_narrow_window_leave_the_rows_on_screen() {
+fn many_repos_in_a_narrow_window_leave_the_cards_on_screen() {
     let rows: Vec<Row> = (0..80)
         .map(|n| row(n, &format!("agent-{n}"), &format!("repo-{n:02}"), AgentStatus::Working))
         .collect();
@@ -310,16 +298,16 @@ fn many_repos_in_a_narrow_window_leave_the_rows_on_screen() {
     screen.width = 600.0;
     let (found, _) = screen.drawn();
     let first = found.iter().find(|(text, _)| text == "agent-0").map(|(_, rect)| *rect);
-    let first = first.expect("the first row is drawn");
-    assert!(first.top() < 360.0, "the chips pushed the rows down to {}", first.top());
+    let first = first.expect("the first card is drawn");
+    assert!(first.top() < 400.0, "the chips pushed the cards down to {}", first.top());
 }
 
 #[test]
-fn a_repo_chip_narrows_every_row_and_all_brings_them_back() {
+fn a_repo_chip_narrows_every_card_and_all_brings_them_back() {
     let mut screen = Screen::new(two_repos());
-    screen.click("Idle \u{b7} 1");
+    screen.click("IDLE \u{b7} 1");
     let texts = screen.texts();
-    for name in ["web-working", "web-asks \u{b7} waiting 10m", "api-working", "api-idle"] {
+    for name in ["web-working", "web-asks", "api-working", "api-idle"] {
         assert!(has(&texts, name), "{name}");
     }
     assert!(has(&texts, "All") && has(&texts, "acme-api") && has(&texts, "acme-web"));
@@ -328,11 +316,11 @@ fn a_repo_chip_narrows_every_row_and_all_brings_them_back() {
     let texts = screen.texts();
     assert!(has(&texts, "api-working") && has(&texts, "api-idle"));
     assert!(!has(&texts, "web-working") && !has(&texts, "web-asks"));
-    assert!(!texts.iter().any(|text| text.starts_with("Needs you")));
-    assert!(has(&texts, "Working") && has(&texts, "Idle \u{b7} 1"));
+    assert!(!texts.iter().any(|text| text.starts_with("NEEDS YOU")));
+    assert!(has(&texts, "WORKING \u{b7} 1") && has(&texts, "IDLE \u{b7} 1"));
     screen.click("All");
     assert_eq!(screen.state.repo, None);
-    assert!(has(&screen.texts(), "web-asks \u{b7} waiting 10m"));
+    assert!(has(&screen.texts(), "web-asks"));
 }
 
 fn eight_working() -> Overview {
@@ -344,10 +332,11 @@ fn eight_working() -> Overview {
 #[test]
 fn working_shows_six_then_show_all_expands_in_place() {
     let mut screen = Screen::new(eight_working());
+    screen.height = 1600.0;
     let texts = screen.texts();
     let shown = |texts: &[String]| (0..8).filter(|n| has(texts, &format!("worker-{n}"))).count();
     assert_eq!(shown(&texts), 6);
-    assert!(has(&texts, "Show all") && has(&texts, "8"), "the count is the group's: {texts:?}");
+    assert!(has(&texts, "WORKING \u{b7} 8") && has(&texts, "Show all"), "{texts:?}");
     screen.click("Show all");
     let texts = screen.texts();
     assert_eq!(shown(&texts), 8);
@@ -365,22 +354,24 @@ fn six_working_agents_have_no_show_all() {
 }
 
 #[test]
-fn a_permission_ask_is_an_inbox_row_whose_review_button_opens_the_tab() {
+fn a_permission_ask_is_a_needs_you_card_whose_review_button_opens_the_chat() {
     let waiting = row(7, "asks-a-thing", "acme-web", AgentStatus::NeedsYou(Reason::Permission));
     let mut screen = Screen::new(overview(vec![waiting]));
     let texts = screen.texts();
-    for want in ["Needs you now \u{b7} 1", "asks-a-thing \u{b7} waiting 10m", "Review"] {
+    for want in ["NEEDS YOU \u{b7} 1", "asks-a-thing", "Wants permission", "waiting 10m", "Review"]
+    {
         assert!(has(&texts, want), "{want} in {texts:?}");
     }
-    assert_eq!(screen.click("Review").jump, Some(7));
+    let out = screen.click("Review");
+    assert_eq!((out.chat, out.jump, out.answer), (Some(7), None, None));
 }
 
 #[test]
-fn an_idle_row_reads_its_idle_line() {
+fn an_idle_card_reads_its_idle_line() {
     let mut idle = row(1, "wakes-later", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
     idle.idle_secs = 3.0 * 3600.0;
     let mut screen = Screen::new(overview(vec![idle]));
-    screen.click("Idle \u{b7} 1");
+    screen.click("IDLE \u{b7} 1");
     assert!(screen.texts().iter().any(|text| text == "Idle 3h"));
 }
 
@@ -393,16 +384,16 @@ fn the_overview_has_no_checklist() {
 }
 
 #[test]
-fn clicking_a_row_asks_for_its_tab_and_empty_space_asks_for_none() {
+fn clicking_a_card_asks_for_its_tab_and_empty_space_asks_for_none() {
     let mut screen = Screen::new(two_repos());
     assert_eq!(screen.click("web-working").jump, Some(1));
-    assert_eq!(screen.click("Today").jump, None);
+    assert_eq!(screen.click("Overview").jump, None);
 }
 
 #[test]
 fn an_empty_overview_has_nothing_to_click() {
     let mut screen = Screen::new(overview(vec![]));
-    assert_eq!(screen.click("Today"), Out::default());
+    assert_eq!(screen.click("Overview"), Out::default());
 }
 
 const RETRY: &str = "# Goal\nx\n\n## Status\nstate: waiting\n\n## Needs you\n- Deploy failed twice: retry or skip? -- the second run broke too -- options: Retry* | Skip | Roll back\n";
@@ -414,54 +405,43 @@ fn asking(id: u64, title: &str, ledger: &str) -> Row {
 }
 
 #[test]
-fn a_lone_question_shows_its_options_in_the_inbox_and_a_click_answers_that_tab() {
+fn a_lone_question_shows_its_recommended_answer_and_a_click_answers_that_tab() {
     let mut screen = Screen::new(overview(vec![asking(7, "deployer", RETRY)]));
     let texts = screen.texts();
-    for want in ["Deploy failed twice: retry or skip?", "Retry", "Skip", "Roll back", "Chat"] {
+    for want in ["Deploy failed twice: retry or skip?", "Retry", "Open chat"] {
         assert!(has(&texts, want), "{want} in {texts:?}");
     }
-    let out = screen.click("Skip");
-    assert_eq!((out.answer, out.jump), (Some((7, Click::Option(1))), None));
-    assert_eq!(screen.click("Retry").answer, Some((7, Click::Option(0))));
+    assert!(!has(&texts, "Skip"), "one main answer, the rest in the chat: {texts:?}");
+    let out = screen.click("Retry");
+    assert_eq!((out.answer, out.jump, out.chat), (Some((7, 0)), None, None));
 }
 
 #[test]
-fn the_chat_button_chats_about_that_tab_and_does_not_open_it() {
+fn open_chat_opens_that_tab_with_its_reply_box_and_answers_nothing() {
     let mut screen = Screen::new(overview(vec![asking(7, "deployer", RETRY)]));
-    let out = screen.click("Chat");
-    assert_eq!((out.answer, out.jump), (Some((7, Click::Chat)), None));
+    let out = screen.click("Open chat");
+    assert_eq!((out.answer, out.chat, out.jump), (None, Some(7), None));
 }
 
 #[test]
-fn options_that_do_not_fit_leave_a_more_button_that_opens_the_tab_card() {
-    let long = "# Goal\nx\n\n## Status\nstate: waiting\n\n## Needs you\n- Which loss should we keep?\n -- options: Keep the new loss and rerun everything | Keep the old loss for now | Blend both losses together | Rerun the benchmark first\n";
-    let long = long.replace("?\n --", "? --");
-    let mut screen = Screen::new(overview(vec![asking(7, "tuner", &long)]));
-    screen.width = 900.0;
-    let texts = screen.texts();
-    assert!(has(&texts, "More"), "{texts:?}");
-    assert_eq!(screen.click("More").answer, Some((7, Click::Open)));
-}
-
-#[test]
-fn two_agents_asking_the_same_question_share_one_row_that_opens_the_first() {
+fn two_agents_asking_the_same_question_are_two_cards() {
     let mut screen =
         Screen::new(overview(vec![asking(7, "deployer", RETRY), asking(8, "releaser", RETRY)]));
     let texts = screen.texts();
-    assert_eq!(texts.iter().filter(|text| text.starts_with("Deploy failed twice")).count(), 1);
-    assert!(has(&texts, "2 agents \u{b7} waiting 10m") && has(&texts, "Needs you now \u{b7} 1"));
-    assert!(!has(&texts, "Skip"), "options of two agents are not answered inline");
-    let out = screen.click("Open");
-    assert_eq!((out.jump, out.answer), (Some(7), None));
+    assert_eq!(texts.iter().filter(|text| text.starts_with("Deploy failed twice")).count(), 2);
+    assert!(
+        has(&texts, "NEEDS YOU \u{b7} 2") && has(&texts, "deployer") && has(&texts, "releaser")
+    );
 }
 
 #[test]
-fn a_failed_agent_is_an_inbox_row_that_opens_its_tab() {
+fn a_failed_agent_is_a_needs_you_card_that_opens_its_chat() {
     let failed = row(3, "importer", "acme-web", AgentStatus::Failed("exit 1".into()));
     let mut screen = Screen::new(overview(vec![failed]));
     let texts = screen.texts();
-    assert!(has(&texts, "Needs you now \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"));
-    assert_eq!(screen.click("Open").jump, Some(3));
+    assert!(has(&texts, "NEEDS YOU \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.starts_with("IDLE")), "{texts:?}");
+    assert_eq!(screen.click("Open").chat, Some(3));
 }
 
 fn steps(done: usize, total: usize, you: bool) -> Vec<serde_json::Value> {
@@ -538,67 +518,36 @@ fn owner_like() -> Overview {
     ])
 }
 
-/// The panels of the main column: the boxes at its left edge that are not the scroll area's own.
-fn main_panel(boxes: &[Rect]) -> Rect {
-    let panels = boxes
-        .iter()
-        .filter(|rect| (rect.left() - SIDE).abs() < 2.0 && rect.height() > 150.0)
-        .min_by(|a, b| a.width().total_cmp(&b.width()));
-    *panels.expect("a panel at the left edge")
-}
-
 #[test]
-fn the_owner_shaped_overview_asks_only_the_questions() {
+fn a_card_says_what_the_agent_does_now_and_where_it_is_in_its_plan() {
     let mut screen = Screen::new(owner_like());
     let texts = screen.texts();
-    assert!(has(&texts, "Needs you now \u{b7} 2"), "the two questions only: {texts:?}");
-    assert!(!has(&texts, MAC), "an owner step is no inbox row: {texts:?}");
-    for name in ["fix-login-redirect", "album-covers", "import-backfill \u{b7} waiting 10m"] {
-        assert!(has(&texts, name), "{name}");
-    }
-    assert!(has(&texts, "9 of 18 \u{b7} 567M tokens") && has(&texts, "0 of 5 \u{b7} 567M tokens"));
+    assert!(has(&texts, "doing it"), "the report's now line: {texts:?}");
+    let places: Vec<&String> =
+        texts.iter().filter(|text| text.starts_with("Step 1 of 2 \u{b7} Build")).collect();
+    assert_eq!(places.len(), 3, "every card with a report shows its position: {texts:?}");
+    assert!(has(&texts, "Deploy failed twice: retry or skip? (+1 more)"), "{texts:?}");
+    assert!(!has(&texts, MAC), "an owner step is no card line: {texts:?}");
+}
+
+fn card_tops(found: &[(String, Rect)], names: &[&str]) -> Vec<(f32, f32)> {
+    names
+        .iter()
+        .map(|name| found.iter().find(|(text, _)| text == name).expect(name).1)
+        .map(|rect| (rect.left(), rect.top()))
+        .collect()
 }
 
 #[test]
-fn agent_rows_span_the_main_column_at_every_width() {
-    for width in [900.0, 1280.0, 1512.0, 1920.0] {
+fn cards_share_a_row_as_the_width_allows_up_to_three() {
+    let names = ["fix-login-redirect", "album-covers"];
+    for (width, shared) in [(500.0, false), (700.0, true), (1920.0, true)] {
         let mut screen = Screen::new(owner_like());
         screen.width = width;
         screen.height = 1400.0;
-        let (found, boxes) = screen.drawn();
-        let panel = main_panel(&boxes);
-        let stacked = width < STACK_BELOW;
-        let want = if stacked {
-            width - 2.0 * SIDE
-        } else {
-            width - 2.0 * SIDE - rail_width(width) - COLUMN_GAP
-        };
-        assert!((panel.width() - want).abs() < 1.0, "{width}: panel {} want {want}", panel.width());
-        let at = |label: &str| found.iter().find(|(text, _)| text == label).expect(label).1;
-        let name = at("album-covers");
-        let progress = at("9 of 18 \u{b7} 567M tokens");
-        assert!(name.left() < panel.left() + 70.0, "{width}: name at {}", name.left());
-        assert!(
-            progress.left() > panel.center().x - 150.0,
-            "{width}: progress at {}",
-            progress.left()
-        );
-        let times: Vec<&Rect> = found
-            .iter()
-            .filter(|(text, rect)| {
-                text.ends_with('m')
-                    && text.len() <= 4
-                    && rect.center().y > name.top() - 10.0
-                    && rect.center().y < name.bottom() + 20.0
-            })
-            .map(|(_, rect)| rect)
-            .collect();
-        let right = times.iter().map(|rect| rect.right()).fold(0.0, f32::max);
-        assert!(
-            right > panel.right() - 40.0,
-            "{width}: time ends at {right}, panel at {}",
-            panel.right()
-        );
+        let (found, _) = screen.drawn();
+        let tops = card_tops(&found, &names);
+        assert_eq!((tops[0].1 - tops[1].1).abs() < 1.0, shared, "{width}: {tops:?}");
     }
 }
 
@@ -614,22 +563,8 @@ fn no_text_overlaps_in_the_owner_shaped_overview_at_any_width() {
     }
 }
 
-fn step_lines(texts: &[String]) -> usize {
-    texts.iter().filter(|text| text.starts_with("Step ")).count()
-}
-
-#[test]
-fn rows_expand_to_four_step_lines_in_a_tall_window_and_collapse_to_two_in_a_short_one() {
-    let mut tall = Screen::new(owner_like());
-    tall.height = 1500.0;
-    let texts = tall.texts();
-    assert!(step_lines(&texts) >= 8, "expanded rows list their steps: {texts:?}");
-    assert!(!texts.iter().any(|text| text.starts_with("next: ")), "{texts:?}");
-    let mut short = Screen::new(owner_like());
-    short.height = 500.0;
-    let texts = short.texts();
-    assert!(texts.iter().any(|text| text.starts_with("next: ")), "{texts:?}");
-    assert!(step_lines(&texts) < 8, "{texts:?}");
+fn ticked_steps(texts: &[String]) -> usize {
+    texts.iter().filter(|text| text.starts_with("Step ") && !text.contains(" of ")).count()
 }
 
 #[test]
@@ -640,73 +575,40 @@ fn finished_today_is_folded_and_lists_steps_ticked_today_once_open() {
     let texts = screen.texts();
     let head = texts.iter().find(|text| text.starts_with("Finished today \u{b7} ")).cloned();
     let head = head.expect("a folded Finished today head");
-    let ticked = |texts: &[String]| texts.iter().filter(|text| text.starts_with("Step ")).count();
-    let before = ticked(&texts);
+    let before = ticked_steps(&texts);
     screen.click(&head);
     let texts = screen.texts();
-    assert!(ticked(&texts) > before, "{texts:?}");
+    assert!(ticked_steps(&texts) > before, "{texts:?}");
     assert!(!texts.iter().any(|text| text.ends_with(" more")), "{texts:?}");
     screen.click(&head);
-    assert_eq!(ticked(&screen.texts()), before);
+    assert_eq!(ticked_steps(&screen.texts()), before);
 }
 
 #[test]
 fn a_fold_click_is_kept_in_the_open_sections_and_a_restored_set_draws_open_from_the_first_frame() {
     let quiet = row(1, "went-quiet", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
     let mut screen = Screen::new(overview(vec![quiet.clone()]));
-    screen.click("Idle \u{b7} 1");
+    screen.click("IDLE \u{b7} 1");
     assert_eq!(screen.state.opened, [Fold::Idle]);
     let mut restored = Screen::new(overview(vec![quiet]));
     restored.state.opened = screen.state.opened.clone();
     let (_, found) = restored.frame(vec![]);
     assert!(found.iter().any(|(text, _)| text == "went-quiet"), "{found:?}");
-    restored.click("Idle \u{b7} 1");
+    restored.click("IDLE \u{b7} 1");
     assert_eq!(restored.state.opened, []);
 }
 
 #[test]
-fn no_list_has_its_count_drawn_twice_on_the_fake_today_screen() {
+fn no_text_overlaps_on_the_fake_screens() {
     use crate::overview_fake::{Scenario, build};
     for scenario in [Scenario::Busy(5), Scenario::Busy(8), Scenario::Triage] {
-        for (width, height) in [(1512.0, 900.0), (1280.0, 800.0)] {
+        for (width, height) in [(1512.0, 900.0), (1280.0, 800.0), (700.0, 900.0)] {
             let all_open = vec![Fold::Working, Fold::Idle, Fold::Finished];
             for opened in [Vec::new(), all_open] {
-                let fake = build(scenario);
-                let board = fake.overview.board(None);
-                let mut screen = Screen::new(fake.overview);
+                let mut screen = Screen::new(build(scenario).overview);
                 (screen.width, screen.height) = (width, height);
-                screen.state.opened = opened.clone();
-                let texts = screen.texts();
-                let seen = format!("{scenario:?} {width}x{height} {opened:?}: {texts:?}");
-                let times = |want: &str| texts.iter().filter(|text| *text == want).count();
-                let needs = texts
-                    .iter()
-                    .find_map(|text| text.strip_prefix("Needs you now \u{b7} "))
-                    .and_then(|n| n.parse::<usize>().ok());
-                for text in &texts {
-                    let summary = text.split(" \u{b7} ").any(|part| {
-                        part.split_once(' ').is_some_and(|(n, word)| {
-                            n.parse::<usize>().is_ok()
-                                && ["need you", "working", "waiting", "idle"].contains(&word)
-                        })
-                    });
-                    assert!(!summary, "a summary line repeats the section counts: {seen}");
-                    assert!(!text.starts_with("Show all "), "Show all repeats a count: {seen}");
-                    assert!(!text.ends_with(" more"), "N more repeats a count: {seen}");
-                    assert!(!text.starts_with("From finished work \u{b7}"), "{seen}");
-                    let held =
-                        text.split(" \u{b7} ").find_map(|part| part.strip_prefix("holds up "));
-                    let held = held.and_then(|rest| rest.split(' ').next()?.parse::<usize>().ok());
-                    assert!(held.is_none() || held != needs, "holds up repeats Needs you: {seen}");
-                }
-                assert_eq!(
-                    times("Needs you"),
-                    0,
-                    "the agents that need you are the inbox's: {seen}"
-                );
-                if board.working.len() > WORKING_CAP {
-                    assert_eq!(times(&board.working.len().to_string()), 1, "{seen}");
-                }
+                screen.state.opened = opened;
+                screen.assert_no_overlap();
             }
         }
     }
