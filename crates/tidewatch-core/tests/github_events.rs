@@ -25,21 +25,19 @@ echo "$*" >> "$D/calls.log"
 [ "$1" = '--version' ] && { echo 'gh version fake'; exit 0; }
 case "$1 $2" in
   'webhook forward')
+    trap 'echo terminated >> "$D/term.log"; exit 0' TERM
     echo "$*" >> "$D/forward.log"
     mode=$(cat "$D/mode")
     case "$mode" in
       live)
-        trap 'echo terminated >> "$D/term.log"; exit 0' TERM
         sleep 600 &
         wait;;
       missing)
         [ -f "$D/installed" ] || { echo 'unknown command "webhook" for "gh"' >&2; exit 1; }
-        trap 'echo terminated >> "$D/term.log"; exit 0' TERM
         sleep 600 &
         wait;;
       taken)
         [ -f "$D/deleted" ] || { echo 'error creating webhook: HTTP 422: Validation Failed' >&2; echo 'Hook already exists on this repository' >&2; exit 1; }
-        trap 'echo terminated >> "$D/term.log"; exit 0' TERM
         sleep 600 &
         wait;;
       admin) echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1;;
