@@ -11,7 +11,7 @@ use tidewatch_core::prefs::NewTabPrefs;
 use tidewatch_core::providers::LaunchSpec;
 use tidewatch_core::start_base;
 
-use crate::catalog::{Availability, Catalog};
+use crate::catalog::Catalog;
 use crate::repo_base::RepoFacts;
 use crate::slash::Entry as SlashEntry;
 use crate::tokens;
@@ -50,8 +50,7 @@ pub(crate) struct Placement {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentRequest {
-    pub(crate) profile_id: String,
-    pub(crate) profile: LaunchSpec,
+    pub(crate) spec: LaunchSpec,
     pub(crate) agent: Agent,
     /// Given to the agent at launch as its first prompt (`prepare::task_args`); empty starts it idle.
     pub(crate) task: String,
@@ -140,7 +139,7 @@ pub(crate) struct NewTab {
     label: String,
     repo: PathBuf,
     kind: Kind,
-    last_profile: Option<String>,
+    last_agent: Option<String>,
     filter: String,
     agent_pick: usize,
     level: Level,
@@ -160,9 +159,12 @@ pub(crate) struct NewTab {
     pub(crate) scroll_to_selected: bool,
     pub(crate) error: Option<String>,
     level_note: Option<String>,
-    /// The account picked for this tab and the profile it was picked on; another profile follows
-    /// its own account again.
+    /// The account picked for this tab and the agent it was picked on; another agent follows its
+    /// own default account again.
     account: Option<(String, String)>,
+    /// The model typed for this tab and the agent it was typed on; another agent follows its own
+    /// default model again.
+    model: Option<(String, String)>,
 }
 
 impl NewTab {
@@ -171,7 +173,7 @@ impl NewTab {
         label: String,
         repo: PathBuf,
         running_here: Vec<String>,
-        last_profile: Option<&str>,
+        last_agent: Option<&str>,
         seed: u64,
     ) -> Self {
         Self {
@@ -179,7 +181,7 @@ impl NewTab {
             label,
             repo,
             kind: Kind::Agent,
-            last_profile: last_profile.map(str::to_owned),
+            last_agent: last_agent.map(str::to_owned),
             filter: String::new(),
             agent_pick: 0,
             level: Level::Auto,
@@ -197,6 +199,7 @@ impl NewTab {
             error: None,
             level_note: None,
             account: None,
+            model: None,
         }
     }
 
@@ -277,7 +280,7 @@ impl NewTab {
         self.makes_a_worktree()
     }
 
-    /// Settles the form on the catalog the first time it is known: the default profile, else the
+    /// Settles the form on the catalog the first time it is known: the default agent, else the
     /// last used one, with its level or the default permission.
     pub(crate) fn settle(&mut self, catalog: &Catalog) {
         if self.settled || !catalog.is_loaded() {
@@ -285,15 +288,16 @@ impl NewTab {
         }
         self.settled = true;
         let visible = self.visible(catalog);
-        let default = self.defaults.agent.clone().filter(|id| visible.contains(id));
-        let wanted = default.or_else(|| self.last_profile.clone());
+        let default = self.defaults.agent.as_deref().and_then(|saved| agent_of(saved, catalog));
+        let default = default.filter(|id| visible.contains(id));
+        let wanted = default.or_else(|| self.last_agent.clone());
         if let Some(wanted) = wanted {
             self.select_id(&wanted, catalog);
         }
         self.apply_selection(catalog);
         if let Some(level) = self.defaults.permission
             && !self.set_level(level, catalog)
-            && let Some((_, agent)) = self.selected_entry(catalog)
+            && let Some(agent) = self.selected_agent(catalog)
         {
             let fallback = opening_level(self.group, agent, Level::Auto);
             let reason = self.level_note.take().unwrap_or_default();
@@ -334,52 +338,37 @@ impl NewTab {
         }
     }
 
-    /// The profiles that match the filter, grouped by CLI in the table's order.
-    pub(crate) fn agent_groups(&self, catalog: &Catalog) -> Vec<(String, Vec<String>)> {
-        let entries = catalog.entries();
-        catalog
-            .agent_names()
-            .into_iter()
-            .filter_map(|(agent_id, _)| {
-                let ids: Vec<String> = entries
-                    .iter()
-                    .filter(|(_, profile, agent)| {
-                        agent.id == agent_id
-                            && matches_filter(
-                                &self.filter,
-                                &[
-                                    &profile.name,
-                                    &agent.name,
-                                    profile.model.as_deref().unwrap_or_default(),
-                                    profile.level.label(),
-                                ],
-                            )
-                    })
-                    .map(|(id, _, _)| (*id).to_owned())
-                    .collect();
-                (!ids.is_empty()).then_some((agent_id, ids))
-            })
-            .collect()
-    }
-
-    /// The ids of the cards the form shows, in order: what the number keys pick from.
+    /// The ids of the agents that match the filter, in the table's order: what the number keys pick from.
     pub(crate) fn visible(&self, catalog: &Catalog) -> Vec<String> {
-        self.agent_groups(catalog).into_iter().flat_map(|(_, ids)| ids).collect()
+        catalog
+            .launchable()
+            .into_iter()
+            .filter(|agent| {
+                let spec = catalog.spec(&agent.id);
+                let model = spec.as_ref().and_then(|spec| spec.model.as_deref());
+                let level = spec.as_ref().map(|spec| spec.level.label());
+                matches_filter(
+                    &self.filter,
+                    &[&agent.name, &agent.id, model.unwrap_or_default(), level.unwrap_or_default()],
+                )
+            })
+            .map(|agent| agent.id.clone())
+            .collect()
     }
 
     pub(crate) fn selected_id(&self, catalog: &Catalog) -> Option<String> {
         self.visible(catalog).into_iter().nth(self.selected())
     }
 
-    /// `(id, name)` of each account the selected profile's agent can run on, its own sign-in
-    /// first with an empty id. Empty when it has no account to pick.
+    /// `(id, name)` of each account the selected agent can run on, its own sign-in first with an
+    /// empty id. Empty when it has no account to pick.
     pub(crate) fn account_choices(&self, catalog: &Catalog) -> Vec<(String, String)> {
-        let Some((profile, _)) = self.selected_entry(catalog) else { return Vec::new() };
-        let Some(profiles) = catalog.profiles() else { return Vec::new() };
-        let named: Vec<(String, String)> = profiles
+        let Some(agent) = self.selected_agent(catalog) else { return Vec::new() };
+        let Some(providers) = catalog.defaults() else { return Vec::new() };
+        let named: Vec<(String, String)> = providers
             .account
             .iter()
-            .filter(|(_, account)| account.agent == profile.agent)
+            .filter(|(_, account)| account.agent == agent.id)
             .map(|(id, account)| (id.clone(), account.name.clone()))
             .collect();
         if named.is_empty() {
@@ -388,36 +377,57 @@ impl NewTab {
         std::iter::once((String::new(), "Own sign-in".to_owned())).chain(named).collect()
     }
 
-    /// The account the tab starts on: the one picked here for this profile, else the profile's.
+    /// The account the tab starts on: the one picked here for this agent, else its default.
     pub(crate) fn account(&self, catalog: &Catalog) -> String {
         let id = self.selected_id(catalog);
         match &self.account {
-            Some((profile, account)) if Some(profile) == id.as_ref() => account.clone(),
-            _ => self
-                .selected_entry(catalog)
-                .and_then(|(p, _)| p.account.clone())
-                .unwrap_or_default(),
+            Some((agent, account)) if Some(agent) == id.as_ref() => account.clone(),
+            _ => self.selected_defaults(catalog).and_then(|spec| spec.account).unwrap_or_default(),
         }
     }
 
     pub(crate) fn set_account(&mut self, account: String, catalog: &Catalog) {
-        self.account = self.selected_id(catalog).map(|profile| (profile, account));
+        self.account = self.selected_id(catalog).map(|agent| (agent, account));
     }
 
-    pub(crate) fn selected_entry<'a>(
-        &self,
-        catalog: &'a Catalog,
-    ) -> Option<(&'a LaunchSpec, &'a Agent)> {
+    /// The model the tab starts on, empty for the CLI's own: the one typed here for this agent, else
+    /// its default.
+    pub(crate) fn model(&self, catalog: &Catalog) -> String {
+        let id = self.selected_id(catalog);
+        match &self.model {
+            Some((agent, model)) if Some(agent) == id.as_ref() => model.clone(),
+            _ => self.selected_defaults(catalog).and_then(|spec| spec.model).unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn set_model(&mut self, model: &str, catalog: &Catalog) {
+        self.model = self.selected_id(catalog).map(|agent| (agent, model.to_owned()));
+        self.error = None;
+    }
+
+    /// What the selected agent's provider defaults say, before this tab's picks.
+    pub(crate) fn selected_defaults(&self, catalog: &Catalog) -> Option<LaunchSpec> {
+        if self.kind != Kind::Agent {
+            return None;
+        }
+        catalog.spec(&self.selected_id(catalog)?)
+    }
+
+    /// The launch the form would start: the defaults with this tab's model, level and account.
+    pub(crate) fn launch(&self, catalog: &Catalog) -> Option<LaunchSpec> {
+        let defaults = self.selected_defaults(catalog)?;
+        let model = Some(self.model(catalog).trim().to_owned()).filter(|model| !model.is_empty());
+        let account = Some(self.account(catalog)).filter(|account| !account.is_empty());
+        Some(LaunchSpec { level: self.level, account, ..defaults.with_model(model) })
+    }
+
+    /// The agent CLI the form would start.
+    pub(crate) fn selected_agent<'a>(&self, catalog: &'a Catalog) -> Option<&'a Agent> {
         if self.kind != Kind::Agent {
             return None;
         }
         let id = self.selected_id(catalog)?;
-        catalog.entries().into_iter().find(|(x, _, _)| *x == id).map(|(_, p, a)| (p, a))
-    }
-
-    /// The agent CLI the form would start: the picked profile's.
-    pub(crate) fn selected_agent<'a>(&self, catalog: &'a Catalog) -> Option<&'a Agent> {
-        self.selected_entry(catalog).map(|(_, agent)| agent)
+        catalog.agent(&id)
     }
 
     pub(crate) fn select_id(&mut self, id: &str, catalog: &Catalog) {
@@ -439,15 +449,17 @@ impl NewTab {
         self.error = None;
         self.level_note = None;
         self.scroll_to_selected = true;
-        if let Some((profile, agent)) = self.selected_entry(catalog) {
-            self.level = opening_level(self.group, agent, profile.level);
+        if let (Some(spec), Some(agent)) =
+            (self.selected_defaults(catalog), self.selected_agent(catalog))
+        {
+            self.level = opening_level(self.group, agent, spec.level);
         }
     }
 
     /// Picks `level` when it is open for the selected agent. Returns whether it was taken; a
     /// refusal leaves its reason in [`NewTab::level_note`].
     pub(crate) fn set_level(&mut self, level: Level, catalog: &Catalog) -> bool {
-        let Some((_, agent)) = self.selected_entry(catalog) else { return false };
+        let Some(agent) = self.selected_agent(catalog) else { return false };
         if let Some(reason) = level_refusal(self.group, agent, level) {
             self.level_note = Some(reason);
             return false;
@@ -465,7 +477,7 @@ impl NewTab {
 
     /// Left and Right: the next open level in that direction, staying put at the end.
     pub(crate) fn step_level(&mut self, forward: bool, catalog: &Catalog) -> bool {
-        let Some((_, agent)) = self.selected_entry(catalog) else { return false };
+        let Some(agent) = self.selected_agent(catalog) else { return false };
         let at = Level::ALL.iter().position(|level| *level == self.level).unwrap_or_default();
         let candidates: Vec<Level> = if forward {
             Level::ALL[at + 1..].to_vec()
@@ -561,7 +573,7 @@ impl NewTab {
         self.request(catalog, facts)
     }
 
-    /// The request for the picked profile, whatever the fields say about the name and the message.
+    /// The request for the picked agent, whatever the fields say about the name and the message.
     pub(crate) fn request(
         &self,
         catalog: &Catalog,
@@ -587,24 +599,19 @@ impl NewTab {
         facts: Option<&RepoFacts>,
     ) -> Result<Request, String> {
         if !catalog.is_loaded() {
-            return Err("Providers are still loading.".to_owned());
+            return Err("Agents are still loading.".to_owned());
         }
         let Some(id) = self.selected_id(catalog) else {
-            return Err("No profile to start. Add one in Settings.".to_owned());
+            return Err("No agent CLI found on PATH.".to_owned());
         };
-        let (profile, agent) = self
-            .selected_entry(catalog)
-            .ok_or_else(|| format!("profile {id} is no longer available"))?;
+        let (Some(spec), Some(agent)) = (self.launch(catalog), self.selected_agent(catalog)) else {
+            return Err(format!("{id} is no longer available"));
+        };
         if let Some(reason) = level_refusal(self.group, agent, self.level) {
             return Err(reason);
         }
         Ok(Request::Agent(Box::new(AgentRequest {
-            profile_id: id,
-            profile: LaunchSpec {
-                level: self.level,
-                account: Some(self.account(catalog)).filter(|account| !account.is_empty()),
-                ..profile.clone()
-            },
+            spec,
             agent: agent.clone(),
             task: tokens::sendable(self.message.trim()),
             placement: self.placement(facts),
@@ -614,12 +621,6 @@ impl NewTab {
     pub(crate) fn warnings(&self, catalog: &Catalog) -> Vec<String> {
         let Some(agent) = self.selected_agent(catalog) else { return Vec::new() };
         let mut warnings = Vec::new();
-        if catalog.availability(&agent.id) == Availability::Missing {
-            warnings.push(format!(
-                "{} was not found on PATH. Starting will still try your login shell.",
-                agent.bin
-            ));
-        }
         if !agent.verified {
             warnings.push(format!("{} support is experimental.", agent.name));
         }
@@ -631,6 +632,13 @@ impl NewTab {
         }
         warnings
     }
+}
+
+/// The agent a saved new-tab setting names: an agent id, or the key of a profile from before
+/// providers, which runs that profile's agent.
+fn agent_of(saved: &str, catalog: &Catalog) -> Option<String> {
+    let legacy = catalog.defaults().and_then(|providers| providers.legacy_agent(saved));
+    catalog.agent(saved).map(|agent| agent.id.clone()).or_else(|| legacy.map(str::to_owned))
 }
 
 const HEAD: &str = "HEAD";

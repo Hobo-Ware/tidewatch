@@ -1,4 +1,4 @@
-//! Agent profiles and probes, listener messages and per-frame agent status.
+//! Agent providers and probes, listener messages and per-frame agent status.
 
 use std::time::Duration;
 
@@ -23,8 +23,8 @@ use crate::wake::{WAKE_SLACK_S, request_wake};
 impl Tidewatch {
     pub(super) fn apply_agent_done(&mut self, done: agent_jobs::Done, ctx: &egui::Context) {
         match done {
-            agent_jobs::Done::Loaded { profiles } => {
-                let probes = self.catalog.set_profiles(profiles);
+            agent_jobs::Done::Loaded { providers } => {
+                let probes = self.catalog.set_providers(providers);
                 self.probe_agents(probes, ctx);
                 self.refresh_trust(ctx);
                 if let Some(paths) = &self.paths {
@@ -32,41 +32,41 @@ impl Tidewatch {
                 }
                 self.run_dev_agent(ctx);
             }
-            agent_jobs::Done::Reloaded { profiles } => {
-                let probes = self.catalog.set_profiles(profiles.clone());
+            agent_jobs::Done::Reloaded { providers } => {
+                let probes = self.catalog.set_providers(providers.clone());
                 self.probe_agents(probes, ctx);
                 let agents = self.catalog.agent_names();
                 if let Some(settings) = &mut self.settings {
-                    settings.pulled(&profiles, agents);
+                    settings.pulled(&providers, &agents);
                 }
             }
             agent_jobs::Done::Probed { agent, availability } => {
                 self.catalog.set_availability(&agent, availability);
             }
-            agent_jobs::Done::AccountsSaved { result, profiles } => match result {
+            agent_jobs::Done::AccountsSaved { result, providers } => match result {
                 Ok(()) => {
-                    let probes = self.catalog.set_profiles(profiles.clone());
+                    let probes = self.catalog.set_providers(providers.clone());
                     self.probe_agents(probes, ctx);
                     if let Some(settings) = &mut self.settings {
-                        settings.profiles.accounts_saved(profiles);
+                        settings.providers.accounts_saved(providers);
                     }
                 }
                 Err(message) => {
                     self.show_toast(format!("Could not save the accounts: {message}"), ctx);
                 }
             },
-            agent_jobs::Done::Saved { result, profiles } => match result {
+            agent_jobs::Done::Saved { result, providers } => match result {
                 Ok(()) => {
-                    let probes = self.catalog.set_profiles(profiles.clone());
+                    let probes = self.catalog.set_providers(providers.clone());
                     self.probe_agents(probes, ctx);
                     if let Some(settings) = &mut self.settings {
-                        settings.profiles_saved(&profiles);
+                        settings.providers_saved(&providers);
                     }
                     self.show_toast("Providers saved", ctx);
                 }
                 Err(message) => {
                     if let Some(settings) = &mut self.settings {
-                        settings.profiles.save_failed(format!("Could not save: {message}"));
+                        settings.providers.save_failed(format!("Could not save: {message}"));
                     }
                 }
             },

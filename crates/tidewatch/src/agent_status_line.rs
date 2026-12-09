@@ -109,7 +109,7 @@ pub(crate) fn line_of<T>(
     let ready = is_ready(agent.first_prompt, Tone::of(agent.run.status()));
     let tone = agent.run.shown_tone();
     let level = agent.launched.as_ref().map(|launched| launched.level.label());
-    let who = [Some(agent.profile_name.as_str()), Some(cli_name), level]
+    let who = [Some(agent.agent_name.as_str()), Some(cli_name), level]
         .into_iter()
         .flatten()
         .filter(|part| !part.is_empty())
@@ -121,7 +121,7 @@ pub(crate) fn line_of<T>(
         tone,
         ready,
         who,
-        profile: agent.profile_name.clone(),
+        profile: agent.agent_name.clone(),
         reader_on: shown == Shown::Reader,
         reader_available,
         facts: Vec::new(),
@@ -336,7 +336,8 @@ mod tests {
         let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
         agent.first_prompt = first;
         agent.launched = Some(Launched {
-            profile_id: "builder".into(),
+            model: None,
+            effort: None,
             level: Level::Edits,
             session_id: None,
             dir: None,

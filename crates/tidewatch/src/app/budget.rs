@@ -78,8 +78,8 @@ impl Tidewatch {
     /// The name the owner gave account `id`, or the id when it is gone from `profiles.toml`.
     pub(super) fn account_name(&self, id: &str) -> String {
         self.catalog
-            .profiles()
-            .and_then(|profiles| profiles.account.get(id))
+            .defaults()
+            .and_then(|providers| providers.account.get(id))
             .map_or_else(|| id.to_owned(), |account| account.name.clone())
     }
 

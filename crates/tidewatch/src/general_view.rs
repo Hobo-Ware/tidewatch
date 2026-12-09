@@ -11,7 +11,7 @@ use crate::font_view;
 use crate::github_view;
 use crate::login_item;
 use crate::macos::LoginItem;
-use crate::new_tab_prefs_view::{self, ProfileOption};
+use crate::new_tab_prefs_view::{self, AgentOption};
 use crate::overview_checklist::Checklist;
 use crate::panel_blocks::OnTime;
 use crate::screen_kit::{Size, quiet_button};
@@ -41,7 +41,7 @@ pub(crate) struct General {
     pub(crate) budget: BudgetState,
     /// `None` where Amphetamine has no lid mode (Linux): the row is not offered.
     pub(crate) touch_id: Option<TouchId>,
-    pub(crate) profiles: Vec<ProfileOption>,
+    pub(crate) agents: Vec<AgentOption>,
     /// The active repo's remote default branch, for the Start from label.
     pub(crate) default_branch: Option<String>,
     pub(crate) terminal: font_view::View,
@@ -97,7 +97,7 @@ pub(crate) fn page(
     let new_tab = new_tab_prefs_view::card(
         ui,
         &general.new_tab,
-        &general.profiles,
+        &general.agents,
         general.default_branch.as_deref(),
     )
     .map(Action::NewTab);

@@ -33,7 +33,7 @@ fn remove_staged(dir: &std::path::Path) {
 
 impl Tidewatch {
     /// Opens a draft tab: the new-tab form, with nothing made until Start. Without a home
-    /// directory there are no profiles to pick from, so the tab opens as a plain shell.
+    /// directory there are no agents to pick from, so the tab opens as a plain shell.
     fn new_tab(&mut self, ctx: &egui::Context) {
         self.new_tab_on(ctx, None);
     }
@@ -65,7 +65,7 @@ impl Tidewatch {
             }
         };
         let running = agent_tabs_in_folder(&self.tabs);
-        let last = self.last_profile.as_deref();
+        let last = self.last_agent.as_deref();
         let mut state = NewTab::open(group, label, dir, running, last, random_seed())
             .with_defaults(self.new_tab_prefs.clone());
         state.settle(&self.catalog);
@@ -78,7 +78,7 @@ impl Tidewatch {
     /// Turns the tab `tab` into what the draft asked for.
     pub(super) fn start_draft(&mut self, ctx: &egui::Context, tab: u64, request: Request) {
         match &request {
-            Request::Agent(agent) => self.last_profile = Some(agent.profile_id.clone()),
+            Request::Agent(agent) => self.last_agent = Some(agent.agent.id.clone()),
             Request::Shell => self.discard_draft_files(tab),
         }
         self.open_tab_in(ctx, request, Some(tab));
@@ -123,7 +123,7 @@ impl Tidewatch {
         let now = ctx.input(|i| i.time);
         let pane = match &agent {
             Some(request) => {
-                Pane::creating_agent(request.profile.name.clone(), request.agent.id.clone(), now)
+                Pane::creating_agent(request.spec.name.clone(), request.agent.id.clone(), now)
             }
             None => Pane::creating(),
         };

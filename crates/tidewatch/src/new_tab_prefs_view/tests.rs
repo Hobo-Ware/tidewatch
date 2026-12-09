@@ -5,12 +5,12 @@ use super::*;
 struct Harness {
     ctx: egui::Context,
     prefs: NewTabPrefs,
-    profiles: Vec<ProfileOption>,
+    agents: Vec<AgentOption>,
     clock: f64,
 }
 
-fn profile(id: &str, name: &str, agent: &str) -> ProfileOption {
-    ProfileOption { id: id.into(), name: name.into(), agent_id: agent.into() }
+fn agent(id: &str, name: &str) -> AgentOption {
+    AgentOption { id: id.into(), name: name.into() }
 }
 
 fn press(at: Pos2, pressed: bool) -> Event {
@@ -24,12 +24,12 @@ fn press(at: Pos2, pressed: bool) -> Event {
 
 impl Harness {
     fn new(prefs: NewTabPrefs) -> Self {
-        let profiles = vec![
-            profile("builder", "Builder", "claude"),
-            profile("reviewer", "Reviewer", "claude"),
-            profile("copilot-builder", "Copilot Builder", "copilot"),
+        let agents = vec![
+            agent("claude", "Claude Code"),
+            agent("codex", "Codex"),
+            agent("copilot", "GitHub Copilot"),
         ];
-        let mut harness = Self { ctx: crate::fonts::test_context(), prefs, profiles, clock: 0.0 };
+        let mut harness = Self { ctx: crate::fonts::test_context(), prefs, agents, clock: 0.0 };
         harness.frame(Vec::new());
         harness.frame(Vec::new());
         harness
@@ -45,9 +45,8 @@ impl Harness {
             ..RawInput::default()
         };
         let mut changed = None;
-        let _ = self
-            .ctx
-            .run_ui(raw, |ui| changed = card(ui, &self.prefs, &self.profiles, Some("main")));
+        let _ =
+            self.ctx.run_ui(raw, |ui| changed = card(ui, &self.prefs, &self.agents, Some("main")));
         changed
     }
 
@@ -155,20 +154,20 @@ fn open_dropdown(harness: &mut Harness) -> Vec<Rect> {
 }
 
 #[test]
-fn the_agent_dropdown_lists_last_used_and_every_profile_and_picks_one() {
+fn the_agent_dropdown_lists_last_used_and_every_agent_and_picks_one() {
     let mut harness = Harness::new(NewTabPrefs::default());
     let options = open_dropdown(&mut harness);
     assert_eq!(options.len(), 4);
     let changed = harness.click(options[2].center());
     assert_eq!(
         changed,
-        Some(NewTabPrefs { agent: Some("reviewer".into()), ..NewTabPrefs::default() })
+        Some(NewTabPrefs { agent: Some("codex".into()), ..NewTabPrefs::default() })
     );
 }
 
 #[test]
 fn last_used_clears_the_default_agent() {
-    let prefs = NewTabPrefs { agent: Some("builder".into()), ..NewTabPrefs::default() };
+    let prefs = NewTabPrefs { agent: Some("claude".into()), ..NewTabPrefs::default() };
     let mut harness = Harness::new(prefs);
     let options = open_dropdown(&mut harness);
     assert_eq!(harness.click(options[0].center()), Some(NewTabPrefs::default()));

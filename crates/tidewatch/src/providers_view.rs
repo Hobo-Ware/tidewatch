@@ -1,10 +1,11 @@
-//! The Agents and profiles page: profiles grouped by agent on the left, the editor card on the right.
+//! The Providers page: the agents on the left, the card with the defaults a new agent of that CLI
+//! starts with on the right.
 
 use std::collections::{BTreeMap, HashMap};
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, ScrollArea, Sense, Ui,
-    UiBuilder, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, ScrollArea, Ui, UiBuilder,
+    vec2,
 };
 use tidewatch_core::accounts::Account;
 use tidewatch_core::agents::Level;
@@ -12,14 +13,14 @@ use tidewatch_core::providers::default_effort_for;
 
 use crate::brand;
 use crate::catalog::Availability;
-use crate::profile_editor::{Draft, Editor, Group};
+use crate::provider_editor::{Draft, Editor};
 use crate::screen_kit::{badge_colors, badge_letter, field_label};
 use crate::segmented;
 use crate::settings_ui::editor::{
     Bar, BarAction, Item, card_header, columns, list_item, page_area, page_top, save_bar,
     split_card,
 };
-use crate::settings_ui::{caption, disclosure, fade_edges, field, note, switch_line};
+use crate::settings_ui::{caption, disclosure, fade_edges, field, note};
 use crate::settings_view::Action;
 
 pub(crate) type Probes = HashMap<String, Availability>;
@@ -102,55 +103,55 @@ pub(crate) fn page(
     file: &str,
 ) -> Option<Action> {
     let inner = page_area(area);
-    let (bottom, new) = page_top(
-        ui,
-        area,
-        inner,
-        (
-            "Agents and profiles",
-            "A profile is an agent with its model, effort and permission level.",
-            file,
-        ),
-        "New profile",
-    );
-    if new {
-        editor.add();
+    let bottom =
+        page_top(ui, area, inner, ("Providers", "What a new agent of each CLI starts with.", file));
+    let shown = shown(editor, probes);
+    if !shown.contains(&editor.selected)
+        && let Some(first) = shown.first()
+    {
+        editor.select(*first);
     }
     let (list, card) = columns(inner, bottom);
-    list_column(ui, list, editor, probes);
-    editor_card(ui, card, editor, file)
+    list_column(ui, list, editor, &shown);
+    editor_card(ui, card, editor, probes.get(&selected_agent(editor)), &shown, file)
 }
 
-fn list_column(ui: &mut Ui, rect: Rect, editor: &mut Editor, probes: &Probes) {
-    let groups = editor.groups();
+/// The drafts the page lists: every agent not known to be missing.
+fn shown(editor: &Editor, probes: &Probes) -> Vec<usize> {
+    editor
+        .drafts
+        .iter()
+        .enumerate()
+        .filter(|(_, draft)| !matches!(probes.get(&draft.agent), Some(Availability::Missing)))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn selected_agent(editor: &Editor) -> String {
+    editor.drafts.get(editor.selected).map_or_default(|draft| draft.agent.clone())
+}
+
+fn list_column(ui: &mut Ui, rect: Rect, editor: &mut Editor, shown: &[usize]) {
     let mut picked = None;
     let mut column =
         ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
-    ScrollArea::vertical().id_salt("profile_list").auto_shrink(false).show(&mut column, |ui| {
+    ScrollArea::vertical().id_salt("provider_list").auto_shrink(false).show(&mut column, |ui| {
         ui.set_width(rect.width());
         ui.spacing_mut().item_spacing.y = 6.0;
-        for (position, group) in groups.iter().enumerate() {
-            if position > 0 {
-                ui.add_space(6.0);
-            }
-            let availability = probes.get(&group.agent);
-            group_header(ui, group, availability);
-            let missing = matches!(availability, Some(Availability::Missing));
-            for &index in &group.drafts {
-                let draft = &editor.drafts[index];
-                let (letter, colors) = tint(&draft.agent);
-                let selected = index == editor.selected;
-                let item = Item {
-                    badge: Some((&letter, colors)),
-                    name: &draft.name,
-                    tag: draft.level.label(),
-                    tag_color: if selected { brand::teal_text() } else { brand::muted() },
-                    selected,
-                    dimmed: missing,
-                };
-                if list_item(ui, &item).clicked() {
-                    picked = Some(index);
-                }
+        for &index in shown {
+            let draft = &editor.drafts[index];
+            let (letter, colors) = tint(&draft.agent);
+            let selected = index == editor.selected;
+            let item = Item {
+                badge: Some((&letter, colors)),
+                name: &draft.name,
+                tag: draft.level.label(),
+                tag_color: if selected { brand::teal_text() } else { brand::muted() },
+                selected,
+                dimmed: false,
+            };
+            if list_item(ui, &item).clicked() {
+                picked = Some(index);
             }
         }
     });
@@ -159,48 +160,26 @@ fn list_column(ui: &mut Ui, rect: Rect, editor: &mut Editor, probes: &Probes) {
     }
 }
 
-fn group_header(ui: &mut Ui, group: &Group, availability: Option<&Availability>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-    let painter = ui.painter();
-    painter.text(
-        rect.left_center() + vec2(4.0, 2.0),
-        Align2::LEFT_CENTER,
-        group.name.to_uppercase(),
-        FontId::proportional(12.0),
-        brand::faint(),
-    );
-    let (text, color) = if group.known {
-        probe_label(availability)
-    } else {
-        ("not in the agent table".to_owned(), brand::orange())
-    };
-    let right = painter.text(
-        rect.right_center() + vec2(-4.0, 2.0),
-        Align2::RIGHT_CENTER,
-        text,
-        FontId::proportional(12.0),
-        color,
-    );
-    let dot = match availability {
-        Some(Availability::Found(_)) if group.known => brand::green(),
-        _ => color,
-    };
-    painter.circle_filled(pos2(right.left() - 8.0, rect.center().y + 2.0), 3.0, dot);
-}
-
-fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Option<Action> {
-    let Some(selected) = editor.drafts.get(editor.selected).cloned() else {
+fn editor_card(
+    ui: &mut Ui,
+    rect: Rect,
+    editor: &mut Editor,
+    probe: Option<&Availability>,
+    shown: &[usize],
+    file: &str,
+) -> Option<Action> {
+    let Some(selected) = editor.drafts.get(editor.selected).filter(|_| !shown.is_empty()).cloned()
+    else {
         ui.painter().rect_filled(rect, CornerRadius::same(14), brand::card());
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No profiles. Add one with New profile.",
+            "No agent CLI found on PATH. Install Claude Code, Codex or another one.",
             FontId::proportional(14.0),
             brand::muted(),
         );
         return None;
     };
-    let agents = editor.agents().to_vec();
     let accounts = editor.accounts().clone();
     let error = editor.error.clone();
     let bar = Bar {
@@ -212,17 +191,16 @@ fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Opti
     };
     let parts = split_card(ui, rect, bar.shows());
     let (letter, colors) = tint(&selected.agent);
-    let delete =
-        card_header(ui, parts.header, Some((&letter, colors)), &selected.name, &summary(&selected));
+    card_header(ui, parts.header, Some((&letter, colors)), &selected.name, &summary(&selected));
     let mut changed = false;
     let mut body =
         ui.new_child(UiBuilder::new().max_rect(parts.body).layout(Layout::top_down(Align::Min)));
     let form_scroll =
-        ScrollArea::vertical().id_salt("profile_form").auto_shrink(false).show(&mut body, |ui| {
+        ScrollArea::vertical().id_salt("provider_form").auto_shrink(false).show(&mut body, |ui| {
             egui::Frame::new().inner_margin(Margin::symmetric(20, 18)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(draft) = editor.selected_draft() {
-                    changed = form(ui, draft, &agents, &accounts);
+                    changed = form(ui, draft, probe, &accounts);
                 }
             });
         });
@@ -239,39 +217,25 @@ fn editor_card(ui: &mut Ui, rect: Rect, editor: &mut Editor, file: &str) -> Opti
     if changed {
         editor.touched();
     }
-    if delete {
-        editor.remove_selected();
-    }
     action
 }
 
 fn form(
     ui: &mut Ui,
     draft: &mut Draft,
-    agents: &[(String, String)],
+    probe: Option<&Availability>,
     accounts: &BTreeMap<String, Account>,
 ) -> bool {
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 20.0;
+    let (found, color) = probe_label(probe);
+    note(ui, &found, color);
+    ui.add_space(12.0);
     let previous_model = draft.model.clone();
-    ui.columns(2, |columns| {
-        changed |= field(&mut columns[0], "Name", &mut draft.name, "Builder");
-        changed |= field(&mut columns[1], "Model", &mut draft.model, "empty: the agent's default");
-    });
+    changed |= field(ui, "Model", &mut draft.model, "empty: the agent's default");
     if draft.model != previous_model {
         draft.follow_model(&previous_model);
     }
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-    ui.add_space(12.0);
-    field_label(ui, "Agent");
-    ui.add_space(2.0);
-    let names: Vec<&str> = agents.iter().map(|(_, name)| name.as_str()).collect();
-    let active = agents.iter().position(|(id, _)| *id == draft.agent).unwrap_or(usize::MAX);
-    let id = ui.id().with("profile_agent");
-    if let Some(index) = segmented::inline_or_chips(ui, id, &names, &[], &[], active) {
-        draft.agent.clone_from(&agents[index].0);
-        changed = true;
-    }
     changed |= account_pick(ui, draft, accounts);
     ui.add_space(12.0);
     field_label(ui, "Effort");
@@ -281,7 +245,7 @@ fn form(
     let labels: Vec<&str> = efforts.iter().map(|(_, label)| label.as_str()).collect();
     let current = draft.effort.trim();
     let active = efforts.iter().position(|(value, _)| value == current).unwrap_or(usize::MAX);
-    let id = ui.id().with("profile_effort");
+    let id = ui.id().with("provider_effort");
     if let Some(index) = segmented::inline_or_chips(ui, id, &labels, &[], &[], active) {
         draft.effort.clone_from(&efforts[index].0);
         changed = true;
@@ -292,34 +256,20 @@ fn form(
     ui.add_space(2.0);
     changed |= levels(ui, draft);
     ui.add_space(12.0);
-    disclosure(
-        ui,
-        "profile_advanced",
-        "Advanced: setup command, extra arguments, house style",
-        |ui| {
-            ui.add_space(8.0);
-            ui.spacing_mut().item_spacing.y = 12.0;
-            changed |= field(
-                ui,
-                "Setup command",
-                &mut draft.setup,
-                "runs in the worktree before the agent, for example npm ci",
-            );
-            changed |= field(
-                ui,
-                "Extra arguments",
-                &mut draft.extra_args,
-                "added to the agent's command line, quote words with spaces",
-            );
-            ui.add_space(2.0);
-            changed |= switch_line(ui, "Add the Tidewatch house style", &mut draft.house_style);
-        },
-    );
+    disclosure(ui, "provider_advanced", "Advanced: extra arguments", |ui| {
+        ui.add_space(8.0);
+        changed |= field(
+            ui,
+            "Extra arguments",
+            &mut draft.extra_args,
+            "added to the agent's command line, quote words with spaces",
+        );
+    });
     changed
 }
 
-/// The account row, shown once the profile's agent has an account. A profile on another agent's
-/// account goes back to the CLI's own folder.
+/// The account row, shown once the agent has an account. A default on another agent's account
+/// goes back to the CLI's own folder.
 fn account_pick(ui: &mut Ui, draft: &mut Draft, accounts: &BTreeMap<String, Account>) -> bool {
     let choices = account_choices(accounts, &draft.agent);
     if !draft.account.is_empty() && !choices.iter().any(|(id, _)| *id == draft.account) {
@@ -334,7 +284,7 @@ fn account_pick(ui: &mut Ui, draft: &mut Draft, accounts: &BTreeMap<String, Acco
     ui.add_space(2.0);
     let labels: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
     let active = choices.iter().position(|(id, _)| *id == draft.account).unwrap_or(0);
-    let id = ui.id().with("profile_account");
+    let id = ui.id().with("provider_account");
     let picked = segmented::inline_or_chips(ui, id, &labels, &[], &[], active)
         .map(|index| draft.account.clone_from(&choices[index].0));
     picked.is_some()
@@ -354,16 +304,12 @@ fn levels(ui: &mut Ui, draft: &mut Draft) -> bool {
     let labels = Level::ALL.map(Level::label);
     let tones = Level::ALL.map(|level| (level == Level::Yolo).then_some(brand::red()));
     let active = Level::ALL.iter().position(|level| *level == draft.level).unwrap_or(usize::MAX);
-    let id = ui.id().with("profile_level");
+    let id = ui.id().with("provider_level");
     let picked = segmented::inline_or_chips(ui, id, &labels, &tones, &[], active);
     if let Some(index) = picked {
         draft.level = Level::ALL[index];
     }
     caption(ui, level_note(draft.level));
-    if draft.level == Level::Yolo {
-        ui.add_space(2.0);
-        note(ui, "YOLO only runs in agent worktree tabs; Other refuses it.", brand::red());
-    }
     picked.is_some()
 }
 

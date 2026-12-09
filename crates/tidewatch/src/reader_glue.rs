@@ -276,14 +276,14 @@ pub(crate) fn draw(
     let Some(agent) = pane.agent.as_mut() else { return Vec::new() };
     let prompt = prompt_waiting(agent);
     let ready = (agent.first_prompt == FirstPrompt::Awaiting)
-        .then_some(Ready { profile: &agent.profile_name, agent_id: &agent.run.agent_id });
+        .then_some(Ready { profile: &agent.agent_name, agent_id: &agent.run.agent_id });
     let root = pane.worktree.as_ref().map(|worktree| worktree.path.as_path());
     let turn = match agent.run.status() {
         _ if dev.working => Turn::Running,
         AgentStatus::Working | AgentStatus::NeedsYou(_) => Turn::Running,
         _ => Turn::Finished,
     };
-    let face = Face::of(&agent.profile_name, &agent.run.agent_id, avatar);
+    let face = Face::of(&agent.agent_name, &agent.run.agent_id, avatar);
     let agents = crate::subagents_model::list(agents, now_ms());
     agent.reader.view.pastes = agent
         .run
@@ -300,7 +300,7 @@ pub(crate) fn draw(
         review,
         pr,
         ask,
-        profile: &agent.profile_name,
+        profile: &agent.agent_name,
         face: Some(&face),
         turn,
         working: *agent.run.status() == AgentStatus::Working || dev.working,
@@ -1756,7 +1756,8 @@ mod tests {
             let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
             let agent = tabs.agent_mut(id).unwrap();
             agent.launched = Some(crate::pane::Launched {
-                profile_id: "builder".into(),
+                model: None,
+                effort: None,
                 level,
                 session_id: None,
                 dir: None,

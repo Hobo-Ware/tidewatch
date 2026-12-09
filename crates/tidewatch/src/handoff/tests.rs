@@ -43,7 +43,8 @@ fn credential(token: &str) -> Credential {
 
 fn launched(session: &str) -> Launched {
     Launched {
-        profile_id: "builder".into(),
+        model: None,
+        effort: None,
         level: Level::Edits,
         session_id: Some(session.into()),
         dir: None,
@@ -118,7 +119,7 @@ fn an_agent_tab_carries_what_it_needs_to_keep_running_and_a_shell_carries_nothin
 
     let agent = handover.groups[0].tabs[1].agent.as_ref().unwrap();
     assert_eq!(agent.agent_id, "claude");
-    assert_eq!(agent.profile_name, "Builder");
+    assert_eq!(agent.agent_name, "Builder");
     assert_eq!(agent.launched, Some(launched("sess-1")));
     assert_eq!(agent.first_prompt, FirstPrompt::Sent);
     assert_eq!(agent.notes_file, Some(PathBuf::from("/notes/otter.json")));
@@ -441,7 +442,7 @@ fn an_agent_tab_comes_back_running_with_its_reader_session_and_credential_under_
 
     let tab = rebuilt.tabs.items().iter().find(|tab| tab.title == "otter").unwrap();
     let agent = tab.pane.agent.as_ref().unwrap();
-    assert_eq!(agent.profile_name, "Builder");
+    assert_eq!(agent.agent_name, "Builder");
     assert_eq!(agent.run.agent_id, "claude");
     assert_eq!(agent.run.notes_file, Some(PathBuf::from("/notes/otter.json")));
     assert_eq!(agent.launched, Some(launched("sess-1")));

@@ -2,15 +2,16 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 
 use tidewatch_core::agents::{AgentOverride, ArgList, LevelOverrides};
-use tidewatch_core::providers::Providers;
+use tidewatch_core::providers::{ProviderDefaults, Providers};
 
 use tidewatch_core::prefs::{NewTabPrefs, StartFrom};
 
 use super::*;
+use crate::catalog::Availability;
 
-fn catalog_with(profiles: Providers) -> Catalog {
+fn catalog_with(providers: Providers) -> Catalog {
     let mut catalog = Catalog::new(OsString::from("/usr/bin"));
-    catalog.set_profiles(profiles);
+    catalog.set_providers(providers);
     catalog
 }
 
@@ -55,66 +56,71 @@ fn each_kind_labels_its_tab() {
     assert_eq!(titles, ["New agent", "New shell"]);
 }
 
+fn with_defaults_for(change: impl FnOnce(&mut Providers)) -> Catalog {
+    let mut providers = Providers::seeded(&["claude".to_owned(), "copilot".to_owned()]);
+    change(&mut providers);
+    catalog_with(providers)
+}
+
 #[test]
-fn the_profiles_are_grouped_by_cli_in_table_order() {
+fn the_agents_are_listed_in_table_order_and_the_first_opens_on_its_defaults() {
     let catalog = catalog();
     let state = in_agent_form(Group::Repo, &catalog, None);
-    let groups = state.agent_groups(&catalog);
-    let names: Vec<&str> = groups.iter().map(|(agent, _)| agent.as_str()).collect();
-    assert_eq!(names, ["claude", "copilot"]);
-    assert_eq!(groups[0].1, ["builder", "reviewer"]);
-    assert_eq!(groups[1].1, ["copilot-builder", "copilot-reviewer"]);
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("builder"));
+    assert_eq!(state.visible(&catalog), ["claude", "codex", "gemini", "copilot"]);
+    assert_eq!(state.selected_id(&catalog).as_deref(), Some("claude"));
     assert_eq!(state.level(), Level::Edits);
+    assert_eq!(state.model(&catalog), "opus");
 }
 
 #[test]
-fn the_form_starts_on_the_last_used_profile_when_it_still_exists() {
-    let catalog = catalog();
-    let state = in_agent_form(Group::Repo, &catalog, Some("reviewer"));
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("reviewer"));
+fn the_form_starts_on_the_last_used_agent_when_it_still_exists() {
+    let catalog = with_defaults_for(|p| p.provider.get_mut("copilot").unwrap().level = Level::Plan);
+    let state = in_agent_form(Group::Repo, &catalog, Some("copilot"));
+    assert_eq!(state.selected_id(&catalog).as_deref(), Some("copilot"));
     assert_eq!(state.level(), Level::Plan);
     let state = in_agent_form(Group::Repo, &catalog, Some("deleted"));
-    assert_eq!(state.selected_id(&catalog).as_deref(), Some("builder"));
+    assert_eq!(state.selected_id(&catalog).as_deref(), Some("claude"));
 }
 
 #[test]
-fn a_form_opened_before_the_profiles_load_settles_when_they_do() {
+fn a_form_opened_before_the_providers_load_settles_when_they_do() {
     let empty = Catalog::new(OsString::from("/usr/bin"));
-    let mut state = open(Group::Repo, Some("reviewer"));
+    let mut state = open(Group::Repo, Some("codex"));
     state.settle(&empty);
     assert_eq!(state.selected_id(&empty), None);
     let loaded = catalog();
     state.settle(&loaded);
-    assert_eq!(state.selected_id(&loaded).as_deref(), Some("reviewer"));
-    state.select_id("builder", &loaded);
+    assert_eq!(state.selected_id(&loaded).as_deref(), Some("codex"));
+    state.select_id("claude", &loaded);
     state.settle(&loaded);
-    assert_eq!(state.selected_id(&loaded).as_deref(), Some("builder"), "settles once");
+    assert_eq!(state.selected_id(&loaded).as_deref(), Some("claude"), "settles once");
 }
 
 #[test]
 fn the_filter_narrows_by_name_cli_model_or_level_and_resets_the_pick() {
-    let catalog = catalog();
+    let catalog = with_defaults_for(|p| p.provider.get_mut("copilot").unwrap().level = Level::Plan);
     let mut state = in_agent_form(Group::Repo, &catalog, None);
-    state.select(1, &catalog);
+    state.select(2, &catalog);
     state.set_filter("copilot", &catalog);
-    assert_eq!(state.visible(&catalog).len(), 2);
+    assert_eq!(state.visible(&catalog), ["copilot"]);
     assert_eq!(state.selected(), 0);
     state.set_filter("read only", &catalog);
-    assert_eq!(state.visible(&catalog), ["reviewer", "copilot-reviewer"]);
-    state.set_filter("copilot read", &catalog);
-    assert_eq!(
-        state.visible(&catalog),
-        Vec::<String>::new(),
-        "each word is not matched on its own"
-    );
+    assert_eq!(state.visible(&catalog), ["copilot"]);
     state.set_filter("opus", &catalog);
-    assert_eq!(state.visible(&catalog), ["builder"]);
+    assert_eq!(state.visible(&catalog), ["claude"]);
     state.set_filter("nothing like this", &catalog);
     assert_eq!(state.visible(&catalog), Vec::<String>::new());
     assert!(state.request(&catalog, None).is_err());
     state.set_filter("", &catalog);
     assert_eq!(state.visible(&catalog).len(), 4);
+}
+
+#[test]
+fn an_agent_missing_from_the_path_is_not_offered() {
+    let mut catalog = catalog();
+    catalog.set_availability("codex", Availability::Missing);
+    let state = in_agent_form(Group::Repo, &catalog, None);
+    assert_eq!(state.visible(&catalog), ["claude", "gemini", "copilot"]);
 }
 
 #[test]
@@ -127,8 +133,8 @@ fn an_agent_request_carries_the_level_the_message_and_where_the_worktree_goes() 
     let Ok(Request::Agent(request)) = state.start_request(&catalog, Some(&repo)) else {
         panic!("agent request")
     };
-    assert_eq!(request.profile_id, "builder");
-    assert_eq!(request.profile.level, Level::Auto);
+    assert_eq!(request.spec.level, Level::Auto);
+    assert_eq!(request.spec.model.as_deref(), Some("opus"));
     assert_eq!(request.agent.id, "claude");
     assert_eq!(request.task, "fix the login bug", "the message is the agent's first prompt");
     assert_eq!(
@@ -148,6 +154,23 @@ fn an_empty_message_starts_the_agent_idle() {
 }
 
 #[test]
+fn the_model_typed_for_a_tab_goes_into_its_launch_and_follows_the_agent() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    assert_eq!(state.model(&catalog), "opus");
+    state.set_model("haiku", &catalog);
+    let launch = state.launch(&catalog).unwrap();
+    assert_eq!((launch.model.as_deref(), launch.effort.as_deref()), (Some("haiku"), None));
+    assert_eq!(launch.effective_effort(), Some("xhigh"));
+    state.set_model("", &catalog);
+    assert_eq!(state.launch(&catalog).unwrap().model, None);
+    state.select_id("codex", &catalog);
+    assert_eq!(state.model(&catalog), "", "another agent follows its own default");
+    state.select_id("claude", &catalog);
+    assert_eq!(state.model(&catalog), "", "the pick was for this agent");
+}
+
+#[test]
 fn the_account_row_offers_the_agents_accounts_and_the_request_carries_the_pick() {
     use tidewatch_core::accounts::Account;
     let plain = catalog();
@@ -158,36 +181,32 @@ fn the_account_row_offers_the_agents_accounts_and_the_request_carries_the_pick()
         "no accounts, no row"
     );
 
-    let mut profiles = Providers::seeded(&["claude".to_owned(), "copilot".to_owned()]);
-    let work = Account { name: "Work".into(), agent: "claude".into() };
-    let side = Account { name: "Side".into(), agent: "codex".into() };
-    profiles.account = [("work".to_owned(), work), ("side".to_owned(), side)].into();
-    profiles.profile.get_mut("reviewer").unwrap().account = Some("work".into());
-    let catalog = catalog_with(profiles);
+    let catalog = with_defaults_for(|providers| {
+        let work = Account { name: "Work".into(), agent: "claude".into() };
+        let side = Account { name: "Side".into(), agent: "codex".into() };
+        providers.account = [("work".to_owned(), work), ("side".to_owned(), side)].into();
+        providers.provider.get_mut("claude").unwrap().account = Some("work".into());
+    });
     let mut state = in_agent_form(Group::Repo, &catalog, None);
-    state.select_id("builder", &catalog);
     let names: Vec<String> = state.account_choices(&catalog).into_iter().map(|c| c.1).collect();
     assert_eq!(names, ["Own sign-in", "Work"], "only the claude account");
-    assert_eq!(state.account(&catalog), "");
-    state.set_account("work".into(), &catalog);
+    assert_eq!(state.account(&catalog), "work", "the default account");
     let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
-    assert_eq!(request.profile.account.as_deref(), Some("work"));
+    assert_eq!(request.spec.account.as_deref(), Some("work"));
 
-    state.select_id("reviewer", &catalog);
-    assert_eq!(state.account(&catalog), "work", "the reviewer's own account");
     state.set_account(String::new(), &catalog);
     let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
-    assert_eq!(request.profile.account, None, "picked the own sign-in for this tab");
+    assert_eq!(request.spec.account, None, "picked the own sign-in for this tab");
 }
 
 #[test]
-fn picking_a_profile_takes_its_level_and_clears_the_error() {
-    let catalog = catalog();
+fn picking_an_agent_takes_its_level_and_clears_the_error() {
+    let catalog = with_defaults_for(|p| p.provider.get_mut("copilot").unwrap().level = Level::Plan);
     let mut state = in_agent_form(Group::Repo, &catalog, None);
     state.error = Some("old".into());
-    state.select_id("reviewer", &catalog);
+    state.select_id("copilot", &catalog);
     assert_eq!((state.level(), state.error.clone()), (Level::Plan, None));
-    state.select_id("builder", &catalog);
+    state.select_id("claude", &catalog);
     assert_eq!(state.level(), Level::Edits);
 }
 
@@ -221,11 +240,9 @@ fn yolo_is_open_in_a_repo_worktree_and_refused_in_other_with_a_reason() {
 }
 
 #[test]
-fn in_other_a_yolo_profile_opens_on_auto_and_the_arrows_never_reach_yolo() {
-    let mut profiles = Providers::seeded(&["claude".to_owned()]);
-    profiles.profile.get_mut("builder").unwrap().level = Level::Yolo;
-    let catalog = catalog_with(profiles);
-    let mut state = in_agent_form(Group::Other, &catalog, Some("builder"));
+fn in_other_a_yolo_default_opens_on_auto_and_the_arrows_never_reach_yolo() {
+    let catalog = with_defaults_for(|p| p.provider.get_mut("claude").unwrap().level = Level::Yolo);
+    let mut state = in_agent_form(Group::Other, &catalog, Some("claude"));
     assert_eq!(state.level(), Level::Auto);
     assert!(!state.set_level(Level::Yolo, &catalog));
     assert!(!state.step_level(true, &catalog));
@@ -236,7 +253,7 @@ fn in_other_a_yolo_profile_opens_on_auto_and_the_arrows_never_reach_yolo() {
 #[test]
 fn a_yolo_request_in_other_is_refused_even_if_the_level_was_forced() {
     let catalog = catalog();
-    let mut state = in_agent_form(Group::Other, &catalog, Some("builder"));
+    let mut state = in_agent_form(Group::Other, &catalog, Some("claude"));
     state.level = Level::Yolo;
     let error = state.start_request(&catalog, None).unwrap_err();
     assert!(error.starts_with("YOLO only runs"), "{error}");
@@ -262,31 +279,31 @@ fn every_level_has_a_hint() {
 }
 
 #[test]
-fn with_no_profiles_the_form_is_empty_and_says_where_to_add_one() {
-    let catalog = catalog_with(Providers::default());
+fn with_no_agent_on_the_path_the_form_is_empty_and_says_so() {
+    let mut catalog = catalog();
+    for id in ["claude", "codex", "gemini", "copilot"] {
+        catalog.set_availability(id, Availability::Missing);
+    }
     let state = in_agent_form(Group::Repo, &catalog, None);
     assert_eq!(state.visible(&catalog), Vec::<String>::new());
-    assert_eq!(
-        state.start_request(&catalog, None),
-        Err("No profile to start. Add one in Settings.".to_owned())
-    );
+    assert_eq!(state.start_request(&catalog, None), Err("No agent CLI found on PATH.".to_owned()));
 }
 
 #[test]
-fn before_the_profiles_load_start_says_so() {
+fn before_the_providers_load_start_says_so() {
     let empty = Catalog::new(OsString::from("/usr/bin"));
     let state = open(Group::Repo, None);
-    assert_eq!(state.start_request(&empty, None), Err("Providers are still loading.".to_owned()));
+    assert_eq!(state.start_request(&empty, None), Err("Agents are still loading.".to_owned()));
 }
 
 #[test]
-fn a_jump_picks_a_profile_by_id() {
+fn a_jump_picks_an_agent_by_id() {
     let catalog = catalog();
     let mut jumped = open(Group::Repo, None);
     jumped.settle(&catalog);
-    jumped.jump("reviewer", &catalog);
+    jumped.jump("gemini", &catalog);
     assert_eq!(jumped.kind(), Kind::Agent);
-    assert_eq!(jumped.selected_id(&catalog).as_deref(), Some("reviewer"));
+    assert_eq!(jumped.selected_id(&catalog).as_deref(), Some("gemini"));
     assert!(!jumped.focus_message);
 }
 
@@ -411,8 +428,8 @@ fn the_branch_list_starts_with_the_remote_default_then_the_checked_out_branch_or
 }
 
 fn custom_catalog() -> Catalog {
-    let mut profiles = Providers::default();
-    profiles.agent.insert(
+    let mut providers = Providers::default();
+    providers.agent.insert(
         "aider".into(),
         AgentOverride {
             bin: Some("aider".into()),
@@ -423,21 +440,11 @@ fn custom_catalog() -> Catalog {
             ..AgentOverride::default()
         },
     );
-    profiles.profile.insert(
+    providers.provider.insert(
         "aider".into(),
-        LaunchSpec {
-            name: "Aider".into(),
-            agent: "aider".into(),
-            model: None,
-            effort: None,
-            level: Level::Ask,
-            setup: String::new(),
-            extra_args: ArgList::default(),
-            house_style: false,
-            account: None,
-        },
+        ProviderDefaults { level: Level::Ask, ..ProviderDefaults::default() },
     );
-    catalog_with(profiles)
+    catalog_with(providers)
 }
 
 #[test]
@@ -458,26 +465,23 @@ fn a_custom_agent_can_only_pick_levels_it_has_flags_for() {
 }
 
 #[test]
-fn a_profile_whose_level_has_no_flags_opens_on_a_level_that_does() {
+fn a_default_level_without_flags_opens_on_a_level_that_does() {
     let mut catalog = custom_catalog();
-    let mut profiles = catalog.profiles().unwrap().clone();
-    profiles.profile.get_mut("aider").unwrap().level = Level::Yolo;
-    catalog.set_profiles(profiles);
+    let mut providers = catalog.defaults().unwrap().clone();
+    providers.provider.get_mut("aider").unwrap().level = Level::Yolo;
+    catalog.set_providers(providers);
     let state = in_agent_form(Group::Repo, &catalog, Some("aider"));
     assert_eq!(state.level(), Level::Ask);
 }
 
 #[test]
-fn warnings_cover_a_missing_cli_an_unverified_one_copilot_and_a_shared_folder() {
-    let mut catalog = custom_catalog();
-    catalog.set_availability("aider", Availability::Missing);
+fn warnings_cover_an_unverified_cli_copilot_and_a_shared_folder() {
+    let catalog = custom_catalog();
     let state = in_agent_form(Group::Repo, &catalog, Some("aider"));
-    let warnings = state.warnings(&catalog);
-    assert!(warnings[0].starts_with("aider was not found on PATH"), "{warnings:?}");
-    assert_eq!(warnings[1], "aider support is experimental.");
+    assert_eq!(state.warnings(&catalog), ["aider support is experimental."]);
 
     let catalog = catalog_with(Providers::seeded(&["copilot".to_owned()]));
-    let repo = in_agent_form(Group::Repo, &catalog, None);
+    let repo = in_agent_form(Group::Repo, &catalog, Some("copilot"));
     assert!(repo.warnings(&catalog).iter().any(|w| w.starts_with("Copilot asks to trust")));
     let mut other = NewTab::open(
         Group::Other,
@@ -524,15 +528,15 @@ fn opened_with(prefs: NewTabPrefs, last: Option<&str>, catalog: &Catalog) -> New
 }
 
 #[test]
-fn the_form_opens_on_the_default_profile_else_the_last_used_one_else_the_first() {
+fn the_form_opens_on_the_default_agent_else_the_last_used_one_else_the_first() {
     let catalog = all_clis();
     let cases = [
-        (None, None, "builder"),
-        (None, Some("codex-builder"), "codex-builder"),
-        (Some("gemini-builder"), Some("codex-builder"), "gemini-builder"),
-        (Some("gemini-builder"), None, "gemini-builder"),
-        (Some("deleted"), Some("codex-builder"), "codex-builder"),
-        (Some("deleted"), None, "builder"),
+        (None, None, "claude"),
+        (None, Some("codex"), "codex"),
+        (Some("gemini"), Some("codex"), "gemini"),
+        (Some("gemini"), None, "gemini"),
+        (Some("deleted"), Some("codex"), "codex"),
+        (Some("deleted"), None, "claude"),
     ];
     for (agent, last, want) in cases {
         let state = opened_with(defaults(|p| p.agent = agent.map(str::to_owned)), last, &catalog);
@@ -541,15 +545,15 @@ fn the_form_opens_on_the_default_profile_else_the_last_used_one_else_the_first()
 }
 
 #[test]
-fn the_default_permission_replaces_the_profiles_level_when_the_agent_allows_it() {
-    let catalog = all_clis();
+fn a_default_permission_replaces_the_providers_level_when_the_agent_allows_it() {
+    let catalog = with_defaults_for(|p| p.provider.get_mut("copilot").unwrap().level = Level::Plan);
     let cases = [
-        (None, "builder", Level::Edits),
-        (None, "reviewer", Level::Plan),
-        (Some(Level::Auto), "builder", Level::Auto),
-        (Some(Level::Auto), "reviewer", Level::Auto),
-        (Some(Level::Plan), "builder", Level::Plan),
-        (Some(Level::Ask), "gemini-builder", Level::Ask),
+        (None, "claude", Level::Edits),
+        (None, "copilot", Level::Plan),
+        (Some(Level::Auto), "claude", Level::Auto),
+        (Some(Level::Auto), "copilot", Level::Auto),
+        (Some(Level::Plan), "claude", Level::Plan),
+        (Some(Level::Ask), "gemini", Level::Ask),
     ];
     for (permission, agent, want) in cases {
         let prefs = defaults(|p| {
@@ -562,7 +566,22 @@ fn the_default_permission_replaces_the_profiles_level_when_the_agent_allows_it()
 }
 
 #[test]
-fn a_default_permission_the_agent_lacks_leaves_the_profiles_level() {
+fn a_default_agent_saved_as_an_old_profile_key_opens_that_profiles_agent() {
+    let providers = Providers::parse(
+        "[profile.codex-reviewer]\nagent = \"codex\"\npermissions = \"plan\"\n\
+         [profile.gone]\nagent = \"vanished\"\npermissions = \"plan\"\n",
+    )
+    .unwrap();
+    let catalog = catalog_with(providers);
+    for (saved, want) in [("codex-reviewer", "codex"), ("gone", "claude"), ("codex", "codex")] {
+        let prefs = defaults(|p| p.agent = Some(saved.to_owned()));
+        let state = opened_with(prefs, None, &catalog);
+        assert_eq!(state.selected_id(&catalog).as_deref(), Some(want), "{saved}");
+    }
+}
+
+#[test]
+fn a_default_permission_the_agent_lacks_leaves_the_providers_level() {
     let catalog = custom_catalog();
     let prefs = defaults(|p| {
         p.agent = Some("aider".to_owned());
@@ -665,8 +684,8 @@ fn a_yolo_default_opens_the_other_form_at_auto_and_says_why() {
         state.level_note(),
         Some("YOLO only runs in an agent worktree tab, not in Other. Opened at Auto instead.")
     );
-    state.select_id("reviewer", &catalog);
-    assert_eq!(state.level_note(), None, "picking another profile drops the note");
+    state.select_id("copilot", &catalog);
+    assert_eq!(state.level_note(), None, "picking another agent drops the note");
 }
 
 #[test]

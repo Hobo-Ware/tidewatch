@@ -87,7 +87,7 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
     let prepared = prepare(&PrepareInput {
         paths: &spec.paths,
         agent: &request.agent,
-        profile: &request.profile,
+        spec: &request.spec,
         repo: &repo,
         tab: &tab_key,
         dir: &dir,
@@ -116,16 +116,17 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
             dir,
             base_note,
             started: Some(Box::new(Started {
-                profile_name: request.profile.name.clone(),
-                profile_id: request.profile_id.clone(),
-                level: request.profile.level,
+                agent_name: request.spec.name.clone(),
+                model: request.spec.model.clone(),
+                effort: request.spec.effort.clone(),
+                level: request.spec.level,
                 agent_id: request.agent.id.clone(),
                 notes_file: Some(spec.paths.notes_file(&repo, &tab_key)),
                 session_id,
                 awaiting_prompt: request.task.trim().is_empty(),
                 resumed: false,
                 prepared,
-                account: request.profile.account.clone(),
+                account: request.spec.account.clone(),
             })),
         }),
         Err(e) => Err(match worktree {
@@ -280,16 +281,10 @@ mod tests {
     }
 
     fn request(level: Level, task: &str) -> Box<AgentRequest> {
-        let profiles = Providers::seeded(&["claude".to_owned()]);
-        let agent = profiles.agent_table().get("claude").unwrap().clone();
-        let profile = LaunchSpec { level, ..profiles.profile["builder"].clone() };
-        Box::new(AgentRequest {
-            profile_id: "builder".into(),
-            profile,
-            agent,
-            task: task.into(),
-            placement: Placement::default(),
-        })
+        let providers = Providers::seeded(&["claude".to_owned()]);
+        let agent = providers.agent_table().get("claude").unwrap().clone();
+        let spec = LaunchSpec { level, ..providers.spec(&agent) };
+        Box::new(AgentRequest { spec, agent, task: task.into(), placement: Placement::default() })
     }
 
     #[test]
@@ -308,7 +303,7 @@ mod tests {
         let worktree = opened.worktree.expect("a worktree");
         assert_eq!(opened.dir, worktree.path);
         let started = opened.started.expect("an agent");
-        assert_eq!(started.profile_name, "Builder");
+        assert_eq!(started.agent_name, "Claude Code");
         let line = started.prepared.launch.shell_line();
         assert!(line.starts_with("claude --permission-mode acceptEdits"), "{line}");
         assert!(line.ends_with("-- 'write a haiku'"), "{line}");

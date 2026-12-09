@@ -43,7 +43,7 @@ pub(crate) struct StartupSpec {
     /// `--no-restore`: read nothing back, whatever the settings say.
     pub(crate) skip: bool,
     pub(crate) crash_loop: bool,
-    pub(crate) profiles: Providers,
+    pub(crate) providers: Providers,
     pub(crate) path_var: OsString,
     pub(crate) disk: RealDisk,
 }
@@ -82,11 +82,11 @@ fn run_startup(spec: &StartupSpec) -> Startup {
         .then(|| session.window(&spec.dir))
         .flatten()
         .map(|window| {
-            let agents = spec.profiles.agent_table();
+            let agents = spec.providers.agent_table();
             let installed = agents.found_on_path(Some(&spec.path_var));
             let env = RestoreEnv {
                 agents: &agents,
-                profiles: &spec.profiles,
+                providers: &spec.providers,
                 installed: &installed,
                 resume: prefs.resume_agents,
                 crash_loop: spec.crash_loop,
@@ -126,10 +126,8 @@ pub(crate) struct ReopenSpec {
     pub(crate) worktree: Option<Worktree>,
     pub(crate) dir: PathBuf,
     pub(crate) agent: Agent,
-    /// The `profiles.toml` key the tab was saved with.
-    pub(crate) profile_id: String,
-    /// The profile at the level the tab ran at.
-    pub(crate) profile: LaunchSpec,
+    /// What the tab ran with, at the level it ran at.
+    pub(crate) spec: LaunchSpec,
     pub(crate) session_id: String,
     pub(crate) fresh: bool,
     /// The owner picked the level in a tab change: YOLO keeps its flags outside a worktree too.
@@ -186,7 +184,7 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
     let input = PrepareInput {
         paths: &spec.paths,
         agent: &spec.agent,
-        profile: &spec.profile,
+        spec: &spec.spec,
         repo: &spec.repo,
         tab: &tab_key,
         dir: &spec.dir,
@@ -202,16 +200,17 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
     let (started, note) = match prepared {
         Ok(prepared) => {
             let started = Started {
-                profile_name: spec.profile.name.clone(),
-                profile_id: spec.profile_id.clone(),
-                level: spec.profile.level,
+                agent_name: spec.spec.name.clone(),
+                model: spec.spec.model.clone(),
+                effort: spec.spec.effort.clone(),
+                level: spec.spec.level,
                 agent_id: spec.agent.id.clone(),
                 notes_file: Some(spec.paths.notes_file(&spec.repo, &tab_key)),
                 session_id: if spec.fresh { new_session } else { Some(spec.session_id.clone()) },
                 awaiting_prompt: spec.fresh,
                 resumed: !spec.fresh,
                 prepared,
-                account: spec.profile.account.clone(),
+                account: spec.spec.account.clone(),
             };
             (Some(Box::new(started)), None)
         }

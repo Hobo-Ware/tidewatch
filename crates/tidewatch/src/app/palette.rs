@@ -26,11 +26,11 @@ impl Tidewatch {
     }
 
     fn palette_sources(&self) -> Sources {
-        let profiles = self
+        let agents = self
             .catalog
-            .entries()
+            .launchable()
             .into_iter()
-            .map(|(id, profile, _)| (id.to_owned(), profile.name.clone()))
+            .map(|agent| (agent.id.clone(), agent.name.clone()))
             .collect();
         let tabs = self
             .tabs
@@ -58,14 +58,14 @@ impl Tidewatch {
             active: self.tabs.active(),
             repos: self.workspaces.iter().map(Workspace::chip_label).collect(),
             repo: self.tabs.active_group(),
-            profiles,
+            agents,
         }
     }
 
     pub(super) fn tab_face(&self, id: u64) -> Option<Face> {
         let tab = self.tabs.get(id)?;
         tab.pane.agent.as_ref().map(|agent| {
-            Face::of(&agent.profile_name, &agent.run.agent_id, self.avatar_live.get(id).cloned())
+            Face::of(&agent.agent_name, &agent.run.agent_id, self.avatar_live.get(id).cloned())
         })
     }
 
@@ -91,7 +91,7 @@ impl Tidewatch {
             Target::MessageAll => self.open_broadcast(),
             Target::OpenRepo => self.run_repo_command(RepoCommand::Open, ctx),
             Target::CloseRepo => self.run_repo_command(RepoCommand::Close, ctx),
-            Target::Profile(id) => self.open_new_tab_dialog(ctx, Some(&id)),
+            Target::Agent(id) => self.open_new_tab_dialog(ctx, Some(&id)),
         }
     }
 

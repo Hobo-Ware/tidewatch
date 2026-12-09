@@ -30,8 +30,11 @@ pub(crate) enum Body<T> {
 /// How an agent was started, which is what a restart needs to start it again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Launched {
-    /// The `profiles.toml` key.
-    pub(crate) profile_id: String,
+    /// What the agent ran with, which a saved session records so a restart opens it the same way.
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) effort: Option<String>,
     pub(crate) level: Level,
     /// The id given to the agent's `--session-id`, when its CLI takes one.
     pub(crate) session_id: Option<String>,
@@ -57,9 +60,9 @@ pub(crate) enum FirstPrompt {
     Sent,
 }
 
-/// The profile an agent tab was started from and what the agent is doing. Plain shells have none.
+/// The agent a tab runs and what it is doing. Plain shells have none.
 pub(crate) struct AgentTab {
-    pub(crate) profile_name: String,
+    pub(crate) agent_name: String,
     pub(crate) run: AgentRun,
     pub(crate) reader: Reader,
     /// Set once the agent has started.
@@ -81,10 +84,10 @@ pub(crate) struct AgentTab {
 }
 
 impl AgentTab {
-    pub(crate) fn new(profile_name: String, run: AgentRun) -> Self {
+    pub(crate) fn new(agent_name: String, run: AgentRun) -> Self {
         let reader = Reader::for_agent(&run.agent_id, None, PathBuf::new());
         Self {
-            profile_name,
+            agent_name,
             run,
             reader,
             launched: None,
@@ -122,8 +125,9 @@ pub(crate) struct Opened {
 }
 
 pub(crate) struct Started {
-    pub(crate) profile_name: String,
-    pub(crate) profile_id: String,
+    pub(crate) agent_name: String,
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
     pub(crate) level: Level,
     pub(crate) agent_id: String,
     pub(crate) notes_file: Option<PathBuf>,
@@ -139,7 +143,8 @@ pub(crate) struct Started {
 impl Started {
     fn launched(&self, dir: &Path) -> Launched {
         Launched {
-            profile_id: self.profile_id.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
             level: self.level,
             session_id: self.session_id.clone(),
             dir: Some(dir.to_path_buf()),
@@ -188,9 +193,9 @@ impl<T> Pane<T> {
     }
 
     /// A tab whose worktree is being made for an agent: its status is "setting up" from the start.
-    pub(crate) fn creating_agent(profile_name: String, agent_id: String, now: f64) -> Self {
+    pub(crate) fn creating_agent(agent_name: String, agent_id: String, now: f64) -> Self {
         let run = AgentRun::setting_up(agent_id, now);
-        Self { body: Body::Creating, worktree: None, agent: Some(AgentTab::new(profile_name, run)) }
+        Self { body: Body::Creating, worktree: None, agent: Some(AgentTab::new(agent_name, run)) }
     }
 
     pub(crate) fn close_policy(&self) -> ClosePolicy {
@@ -253,7 +258,7 @@ pub(crate) fn finish_open<T>(
             let notes = opened.started.as_ref().map_or_default(|s| s.prepared.notes.clone());
             let title = match (&opened.worktree, &opened.started) {
                 (Some(worktree), _) => worktree.name().to_owned(),
-                (None, Some(started)) => started.profile_name.clone(),
+                (None, Some(started)) => started.agent_name.clone(),
                 (None, None) => tab.title.clone(),
             };
             title.clone_into(&mut tab.title);
@@ -280,7 +285,7 @@ pub(crate) fn finish_open<T>(
                         opened.dir.clone(),
                     );
                     AgentTab {
-                        profile_name: started.profile_name,
+                        agent_name: started.agent_name,
                         run,
                         reader,
                         launched: Some(launched),
@@ -353,8 +358,9 @@ mod tests {
 
     fn started(notes: &[&str]) -> Box<Started> {
         Box::new(Started {
-            profile_name: "Builder".into(),
-            profile_id: "builder".into(),
+            agent_name: "Builder".into(),
+            model: None,
+            effort: None,
             level: Level::Edits,
             agent_id: "claude".into(),
             notes_file: None,
@@ -411,7 +417,7 @@ mod tests {
         assert_eq!(notes, ["house style: x"]);
         let tab = tabs.get_mut(id).unwrap();
         assert_eq!(tab.title, "brave-otter");
-        assert_eq!(tab.pane.agent.as_ref().map(|a| a.profile_name.as_str()), Some("Builder"));
+        assert_eq!(tab.pane.agent.as_ref().map(|a| a.agent_name.as_str()), Some("Builder"));
         assert_eq!(tab.pane.agent.as_ref().unwrap().run.status(), &AgentStatus::SettingUp);
         assert_eq!(tab.pane.close_policy(), ClosePolicy::Confirm(worktree()));
     }
@@ -438,11 +444,11 @@ mod tests {
         let shell = tabs.items()[0].id;
         let agent = tabs
             .push("Builder".into(), Pane::creating_agent("Builder".into(), "claude".into(), 0.0));
-        assert_eq!(tabs.agent(agent).map(|a| a.profile_name.as_str()), Some("Builder"));
-        assert_eq!(tabs.agent_mut(agent).map(|a| a.profile_name.clone()), Some("Builder".into()));
-        assert_eq!(tabs.agent(shell).map(|a| a.profile_name.as_str()), None);
-        assert_eq!(tabs.agent_mut(shell).map(|a| a.profile_name.clone()), None);
-        assert_eq!(tabs.agent(agent + 100).map(|a| a.profile_name.as_str()), None);
+        assert_eq!(tabs.agent(agent).map(|a| a.agent_name.as_str()), Some("Builder"));
+        assert_eq!(tabs.agent_mut(agent).map(|a| a.agent_name.clone()), Some("Builder".into()));
+        assert_eq!(tabs.agent(shell).map(|a| a.agent_name.as_str()), None);
+        assert_eq!(tabs.agent_mut(shell).map(|a| a.agent_name.clone()), None);
+        assert_eq!(tabs.agent(agent + 100).map(|a| a.agent_name.as_str()), None);
     }
 
     #[test]
@@ -604,7 +610,7 @@ mod tests {
     fn a_tab_created_for_an_agent_is_setting_up_until_the_agent_starts() {
         let pane = Pane::<u32>::creating_agent("Builder".into(), "claude".into(), 1.0);
         let agent = pane.agent.as_ref().unwrap();
-        assert_eq!(agent.profile_name, "Builder");
+        assert_eq!(agent.agent_name, "Builder");
         assert_eq!(agent.run.status(), &AgentStatus::SettingUp);
         assert!(matches!(pane.body, Body::Creating));
     }

@@ -327,7 +327,7 @@ mod tests {
                 active: 0,
                 repos: vec!["web".into()],
                 repo: 0,
-                profiles: vec![("builder".into(), "Builder".into())],
+                agents: vec![("builder".into(), "Builder".into())],
             };
             Self::over(&sources, query, vec![None, Some(Face::of("Zed", "claude", None))])
         }
@@ -422,7 +422,7 @@ mod tests {
         up.frame(vec![key(Key::ArrowUp)]);
         assert_eq!(
             up.frame(vec![key(Key::Enter)]),
-            Some(Outcome::Run(Target::Profile("builder".into())))
+            Some(Outcome::Run(Target::Agent("builder".into())))
         );
     }
 
@@ -440,7 +440,7 @@ mod tests {
         assert_eq!(harness.palette.query, "builder");
         assert_eq!(
             harness.frame(vec![key(Key::Enter)]),
-            Some(Outcome::Run(Target::Profile("builder".into())))
+            Some(Outcome::Run(Target::Agent("builder".into())))
         );
     }
 
@@ -475,7 +475,7 @@ mod tests {
             active: tabs.active(),
             repos: vec!["web".into(), "api".into()],
             repo: tabs.active_group(),
-            profiles: Vec::new(),
+            agents: Vec::new(),
         };
         (tabs, sources)
     }

@@ -252,7 +252,7 @@ impl Tidewatch {
             .pane
             .agent
             .as_ref()
-            .map(|agent| agent.profile_name.clone());
+            .map(|agent| agent.agent_name.clone());
         let card = agent_name.as_deref().and_then(|name| {
             let state = self.flow.tab(active_id)?;
             state.delivery.card(state.after_merge(), name)

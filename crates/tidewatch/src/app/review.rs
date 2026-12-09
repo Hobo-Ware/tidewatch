@@ -50,7 +50,7 @@ impl Tidewatch {
             draft: Draft::of(&view.notes, &agent.run.agent_id, me),
             send: SendState::of(review_gate(Some(status)), self.flow.review_held(active_id)),
             agent_id: agent.run.agent_id.clone(),
-            profile: agent.profile_name.clone(),
+            profile: agent.agent_name.clone(),
             working: *status == AgentStatus::Working,
         })
     }

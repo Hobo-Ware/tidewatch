@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
 use tidewatch_core::prefs::NewTabPrefs;
-use tidewatch_core::providers::Providers;
+use tidewatch_core::providers::{ProviderDefaults, Providers};
 
 use super::*;
 use crate::new_tab::Group;
@@ -35,12 +35,17 @@ impl Harness {
 
     fn sized(group: Group, width: f32, height: f32) -> Self {
         let mut catalog = Catalog::new(OsString::from("/usr/bin"));
-        catalog.set_profiles(Providers::seeded(&[
+        let mut providers = Providers::seeded(&[
             "claude".to_owned(),
             "codex".to_owned(),
             "gemini".to_owned(),
             "copilot".to_owned(),
-        ]));
+        ]);
+        providers.provider.insert(
+            "copilot".into(),
+            ProviderDefaults { level: Level::Plan, ..ProviderDefaults::default() },
+        );
+        catalog.set_providers(providers);
         let state =
             NewTab::open(group, "web".into(), PathBuf::from("/work/web"), Vec::new(), None, 3);
         let ctx = egui::Context::default();
@@ -159,11 +164,8 @@ impl Harness {
 
     fn row_center(&self, index: usize) -> egui::Pos2 {
         let entries = new_tab_lane::entries(&self.state, &self.catalog);
-        let (slots, _) = layout::lane_slots(&new_tab_lane::slots(&entries));
-        let at = entries
-            .iter()
-            .position(|entry| matches!(entry, new_tab_lane::Entry::Row(row) if row.index == index))
-            .expect("a row");
+        let (slots, _) = layout::lane_slots(entries.len());
+        let at = entries.iter().position(|row| row.index == index).expect("a row");
         let list = layout::lane_parts(self.placed().lane.unwrap()).1;
         let (top, height) = slots[at];
         pos2(list.left() + 40.0, list.top() + top + height / 2.0)
@@ -286,11 +288,11 @@ fn a_and_s_pick_the_kind_or_open_a_plain_shell() {
 #[test]
 fn number_keys_pick_the_nth_card_and_take_its_level() {
     let mut harness = Harness::unfocused(Group::Repo);
-    harness.press(Key::Num2);
-    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("reviewer"));
+    harness.press(Key::Num4);
+    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("copilot"));
     assert_eq!(harness.state.level(), Level::Plan);
     harness.press(Key::Num1);
-    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("builder"));
+    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("claude"));
     harness.press(Key::Num9);
     assert_eq!(harness.state.selected(), 0, "no ninth card");
 }
@@ -310,7 +312,7 @@ fn clicking_a_lane_row_picks_it() {
     let mut harness = Harness::new(Group::Repo);
     assert_eq!(harness.click_row(3), None);
     assert_eq!(harness.state.selected(), 3);
-    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("codex-reviewer"));
+    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("copilot"));
 }
 
 #[test]
@@ -321,7 +323,7 @@ fn cmd_enter_starts_from_the_message_box_with_the_message_and_a_name_from_it() {
     let Request::Agent(request) = started(out) else { panic!("agent") };
     assert_eq!(request.task, "Add retry to the stage gates");
     assert_eq!(request.placement.name.as_deref(), Some("add-retry-stage-gates"));
-    assert_eq!(request.profile_id, "builder");
+    assert_eq!(request.agent.id, "claude");
 }
 
 #[test]
@@ -365,13 +367,13 @@ fn nothing_is_read_while_a_dialog_is_over_the_window() {
 }
 
 #[test]
-fn the_start_label_names_the_profile() {
+fn the_start_label_names_the_agent() {
     let harness = Harness::new(Group::Repo);
-    assert_eq!(start_label(&harness.state, &harness.catalog), "Start Builder");
+    assert_eq!(start_label(&harness.state, &harness.catalog), "Start Claude Code");
 }
 
 #[test]
-fn the_form_draws_with_no_profiles_loaded() {
+fn the_form_draws_with_no_providers_loaded() {
     let mut harness = Harness::new(Group::Repo);
     harness.catalog = Catalog::new(OsString::from("/usr/bin"));
     harness.frame(Vec::new());
@@ -461,7 +463,7 @@ fn nothing_meets_with_a_taken_name_a_warning_and_a_typed_message() {
     for (width, height) in [(980.0, 560.0), (638.0, 660.0)] {
         let mut harness = Harness::sized(Group::Repo, width, height);
         harness.facts = Some(dup_facts());
-        harness.state.select(6, &harness.catalog);
+        harness.state.select(3, &harness.catalog);
         harness.state.type_name("dup");
         harness
             .type_text("A first message that is long enough to matter for the hint under the box");
@@ -505,7 +507,7 @@ fn up_and_down_move_the_pick_and_stop_at_the_ends() {
     harness.press(Key::ArrowDown);
     harness.press(Key::ArrowDown);
     assert_eq!(harness.state.selected(), 2);
-    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("codex-builder"));
+    assert_eq!(harness.state.selected_id(&harness.catalog).as_deref(), Some("gemini"));
     harness.press(Key::ArrowUp);
     assert_eq!(harness.state.selected(), 1);
     for _ in 0..12 {
@@ -646,9 +648,9 @@ fn hovering_the_greyed_yolo_segment_shows_its_reason_as_a_tooltip_and_an_open_on
 
 #[test]
 fn an_empty_list_says_why() {
-    assert_eq!(empty_text("zz", true, "profile"), "No profile matches \"zz\".");
-    assert!(empty_text("", true, "agent").starts_with("No agents yet. Add one in Settings ("));
-    assert_eq!(empty_text("", false, "profile"), "The profiles are still loading...");
+    assert_eq!(empty_text("zz", true), "No agent matches \"zz\".");
+    assert!(empty_text("", true).starts_with("No agent CLI found on PATH."));
+    assert_eq!(empty_text("", false), "The agents are still loading...");
 }
 
 #[test]

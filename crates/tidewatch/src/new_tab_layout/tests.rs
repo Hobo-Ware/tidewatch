@@ -78,20 +78,13 @@ fn the_lane_gives_its_top_to_the_filter_and_the_rest_to_the_list() {
 }
 
 #[test]
-fn lane_slots_stack_groups_and_rows_with_their_gaps() {
-    use Slot::{Group, Row};
-    let (placed, total) = lane_slots(&[Group, Row, Row, Group, Row]);
-    let want = [
-        (0.0, GROUP_H),
-        (GROUP_H + ROW_GAP, ROW_H),
-        (GROUP_H + 2.0 * ROW_GAP + ROW_H, ROW_H),
-        (GROUP_H + 2.0 * ROW_GAP + 2.0 * ROW_H + GROUP_GAP, GROUP_H),
-        (2.0 * GROUP_H + 3.0 * ROW_GAP + 2.0 * ROW_H + GROUP_GAP, ROW_H),
-    ];
+fn lane_slots_stack_rows_with_their_gap() {
+    let (placed, total) = lane_slots(3);
+    let want = [(0.0, ROW_H), (ROW_H + ROW_GAP, ROW_H), (2.0 * (ROW_H + ROW_GAP), ROW_H)];
     assert_eq!(placed, want);
-    assert_eq!(total, 2.0 * GROUP_H + 3.0 * ROW_GAP + 3.0 * ROW_H + GROUP_GAP);
-    assert_eq!(lane_slots(&[]), (Vec::new(), 0.0));
-    assert_eq!(lane_slots(&[Row]), (vec![(0.0, ROW_H)], ROW_H));
+    assert_eq!(total, 3.0 * ROW_H + 2.0 * ROW_GAP);
+    assert_eq!(lane_slots(0), (Vec::new(), 0.0));
+    assert_eq!(lane_slots(1), (vec![(0.0, ROW_H)], ROW_H));
 }
 
 #[test]
@@ -122,9 +115,9 @@ fn a_taken_name_makes_its_block_taller_by_the_problem_line() {
 #[test]
 fn what_stands_above_the_message_is_the_blocks_present_and_a_gap_after_each() {
     assert_eq!(Above::default().height(), 0.0);
-    let above = Above { permission: 70.0, warnings: 0.0, fields: 54.0 };
+    let above = Above { permission: 70.0, warnings: 0.0, fields: 54.0, ..Above::default() };
     assert_eq!(above.height(), 70.0 + 54.0 + 2.0 * SECTION_GAP);
-    let all = Above { permission: 1.0, warnings: 3.0, fields: 4.0 };
+    let all = Above { permission: 1.0, warnings: 3.0, fields: 4.0, ..Above::default() };
     assert_eq!(all.height(), 8.0 + 3.0 * SECTION_GAP);
 }
 
@@ -134,7 +127,7 @@ fn measure(above: Above, hint: f32) -> impl Fn(f32) -> (Above, f32) {
 
 #[test]
 fn the_message_box_takes_the_rest_of_the_pane_above_the_pinned_footer() {
-    let above = Above { permission: 142.0, warnings: 0.0, fields: 54.0 };
+    let above = Above { permission: 142.0, warnings: 0.0, fields: 54.0, ..Above::default() };
     for (name, area) in areas() {
         let pane_rect = columns(form_rect(area)).pane;
         let plan = pane(pane_rect, measure(above, 34.0));
@@ -155,7 +148,7 @@ fn the_message_box_takes_the_rest_of_the_pane_above_the_pinned_footer() {
 
 #[test]
 fn a_pane_too_short_for_the_minimum_box_scrolls_as_a_whole_and_keeps_its_footer() {
-    let above = Above { permission: 142.0, warnings: 30.0, fields: 54.0 };
+    let above = Above { permission: 142.0, warnings: 30.0, fields: 54.0, ..Above::default() };
     let pane_rect = columns(form_rect(sized(900.0, 330.0))).pane;
     let plan = pane(pane_rect, measure(above, 34.0));
     assert!(plan.scrolls);
