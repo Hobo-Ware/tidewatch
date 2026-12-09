@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 
 use tidewatch_core::agents::{Agent, AgentTable};
-use tidewatch_core::profiles::{Profile, Profiles};
+use tidewatch_core::providers::{LaunchSpec, Providers};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Availability {
@@ -15,7 +15,7 @@ pub(crate) enum Availability {
 }
 
 pub(crate) struct Catalog {
-    profiles: Option<Profiles>,
+    profiles: Option<Providers>,
     table: AgentTable,
     availability: HashMap<String, Availability>,
     pub(crate) path: OsString,
@@ -30,7 +30,7 @@ impl Catalog {
         self.profiles.is_some()
     }
 
-    pub(crate) fn profiles(&self) -> Option<&Profiles> {
+    pub(crate) fn profiles(&self) -> Option<&Providers> {
         self.profiles.as_ref()
     }
 
@@ -49,7 +49,7 @@ impl Catalog {
 
     /// Takes the loaded (or saved) profiles and returns the agents still to probe as `(id, bin)`:
     /// every agent seen for the first time, and any whose binary changed.
-    pub(crate) fn set_profiles(&mut self, profiles: Profiles) -> Vec<(String, String)> {
+    pub(crate) fn set_profiles(&mut self, profiles: Providers) -> Vec<(String, String)> {
         let previous: HashMap<String, String> =
             self.table.iter().map(|a| (a.id.clone(), a.bin.clone())).collect();
         self.table = profiles.agent_table();
@@ -76,9 +76,9 @@ impl Catalog {
         self.availability.get(agent).cloned().unwrap_or(Availability::Missing)
     }
 
-    /// Profiles in file order, with the agent each one runs. A profile naming an agent that is not
+    /// Providers in file order, with the agent each one runs. A profile naming an agent that is not
     /// in the table is left out: it cannot start anything.
-    pub(crate) fn entries(&self) -> Vec<(&str, &Profile, &Agent)> {
+    pub(crate) fn entries(&self) -> Vec<(&str, &LaunchSpec, &Agent)> {
         let Some(profiles) = &self.profiles else { return Vec::new() };
         profiles
             .profile
@@ -99,8 +99,8 @@ mod tests {
         Catalog::new(OsString::from("/usr/bin"))
     }
 
-    fn seeded() -> Profiles {
-        Profiles::seeded(&["claude".to_owned(), "gemini".to_owned()])
+    fn seeded() -> Providers {
+        Providers::seeded(&["claude".to_owned(), "gemini".to_owned()])
     }
 
     #[test]

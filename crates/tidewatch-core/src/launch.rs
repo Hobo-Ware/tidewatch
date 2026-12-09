@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::agents::{Agent, Level, Wiring};
 use crate::guard_ledger::LedgerCtx;
 use crate::listener::ASK_TIMEOUT;
-use crate::profiles::Profile;
+use crate::providers::LaunchSpec;
 use crate::statusline_run::STATUSLINE_FLAG;
 
 /// Name of the MCP server Tidewatch attaches to every agent.
@@ -197,7 +197,7 @@ impl std::error::Error for LaunchError {}
 /// arguments. Append a task prompt after a literal `--`: list-valued flags would swallow it otherwise.
 pub fn launch_command(
     agent: &Agent,
-    profile: &Profile,
+    profile: &LaunchSpec,
     ctx: &LaunchCtx,
 ) -> Result<Launch, LaunchError> {
     if profile.level == Level::Yolo && !ctx.worktree_tab && !ctx.yolo_in_folder {
@@ -505,7 +505,7 @@ pub fn copilot_plugin_files(listener: &HookListener) -> [(&'static str, String);
 /// Gemini merges this system file over the repo's settings, so `base` (the system file already in place) is kept inside it.
 #[must_use]
 pub fn gemini_system_settings(
-    profile: &Profile,
+    profile: &LaunchSpec,
     ctx: &LaunchCtx,
     base: Option<&Value>,
 ) -> Option<String> {
@@ -580,8 +580,8 @@ mod tests {
     use super::*;
     use crate::agents::AgentTable;
 
-    fn profile(agent: &str, level: Level) -> Profile {
-        Profile {
+    fn profile(agent: &str, level: Level) -> LaunchSpec {
+        LaunchSpec {
             name: "p".into(),
             agent: agent.into(),
             model: None,
@@ -624,7 +624,7 @@ mod tests {
         AgentTable::builtin()
     }
 
-    fn run(agent: &str, profile: &Profile, ctx: &LaunchCtx) -> Launch {
+    fn run(agent: &str, profile: &LaunchSpec, ctx: &LaunchCtx) -> Launch {
         launch_command(table().get(agent).unwrap(), profile, ctx).unwrap()
     }
 
@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn a_custom_agent_without_a_level_cannot_launch_at_it() {
-        let overrides = toml::from_str::<crate::profiles::Profiles>(
+        let overrides = toml::from_str::<crate::providers::Providers>(
             "[agent.aider]\nbin = \"aider\"\n[agent.aider.permissions]\nplan = \"--chat-mode ask\"\n",
         )
         .unwrap();

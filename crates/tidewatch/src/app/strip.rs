@@ -106,7 +106,7 @@ impl Tidewatch {
                     if strip_button(
                         ui,
                         icons::GEAR,
-                        &format!("Profiles ({})", Command::Settings.keys()),
+                        &format!("Providers ({})", Command::Settings.keys()),
                         ROUND_RADIUS,
                     )
                     .clicked()
@@ -175,7 +175,7 @@ impl Tidewatch {
         if strip_button(
             ui,
             icons::GEAR,
-            &format!("Profiles ({})", Command::Settings.keys()),
+            &format!("Providers ({})", Command::Settings.keys()),
             ROUND_RADIUS,
         )
         .clicked()

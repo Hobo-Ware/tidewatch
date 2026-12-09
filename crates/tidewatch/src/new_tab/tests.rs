@@ -2,20 +2,20 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 
 use tidewatch_core::agents::{AgentOverride, ArgList, LevelOverrides};
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use tidewatch_core::prefs::{NewTabPrefs, StartFrom};
 
 use super::*;
 
-fn catalog_with(profiles: Profiles) -> Catalog {
+fn catalog_with(profiles: Providers) -> Catalog {
     let mut catalog = Catalog::new(OsString::from("/usr/bin"));
     catalog.set_profiles(profiles);
     catalog
 }
 
 fn catalog() -> Catalog {
-    catalog_with(Profiles::seeded(&["claude".to_owned(), "copilot".to_owned()]))
+    catalog_with(Providers::seeded(&["claude".to_owned(), "copilot".to_owned()]))
 }
 
 fn open(group: Group, last: Option<&str>) -> NewTab {
@@ -158,7 +158,7 @@ fn the_account_row_offers_the_agents_accounts_and_the_request_carries_the_pick()
         "no accounts, no row"
     );
 
-    let mut profiles = Profiles::seeded(&["claude".to_owned(), "copilot".to_owned()]);
+    let mut profiles = Providers::seeded(&["claude".to_owned(), "copilot".to_owned()]);
     let work = Account { name: "Work".into(), agent: "claude".into() };
     let side = Account { name: "Side".into(), agent: "codex".into() };
     profiles.account = [("work".to_owned(), work), ("side".to_owned(), side)].into();
@@ -222,7 +222,7 @@ fn yolo_is_open_in_a_repo_worktree_and_refused_in_other_with_a_reason() {
 
 #[test]
 fn in_other_a_yolo_profile_opens_on_auto_and_the_arrows_never_reach_yolo() {
-    let mut profiles = Profiles::seeded(&["claude".to_owned()]);
+    let mut profiles = Providers::seeded(&["claude".to_owned()]);
     profiles.profile.get_mut("builder").unwrap().level = Level::Yolo;
     let catalog = catalog_with(profiles);
     let mut state = in_agent_form(Group::Other, &catalog, Some("builder"));
@@ -263,7 +263,7 @@ fn every_level_has_a_hint() {
 
 #[test]
 fn with_no_profiles_the_form_is_empty_and_says_where_to_add_one() {
-    let catalog = catalog_with(Profiles::default());
+    let catalog = catalog_with(Providers::default());
     let state = in_agent_form(Group::Repo, &catalog, None);
     assert_eq!(state.visible(&catalog), Vec::<String>::new());
     assert_eq!(
@@ -276,7 +276,7 @@ fn with_no_profiles_the_form_is_empty_and_says_where_to_add_one() {
 fn before_the_profiles_load_start_says_so() {
     let empty = Catalog::new(OsString::from("/usr/bin"));
     let state = open(Group::Repo, None);
-    assert_eq!(state.start_request(&empty, None), Err("Profiles are still loading.".to_owned()));
+    assert_eq!(state.start_request(&empty, None), Err("Providers are still loading.".to_owned()));
 }
 
 #[test]
@@ -411,7 +411,7 @@ fn the_branch_list_starts_with_the_remote_default_then_the_checked_out_branch_or
 }
 
 fn custom_catalog() -> Catalog {
-    let mut profiles = Profiles::default();
+    let mut profiles = Providers::default();
     profiles.agent.insert(
         "aider".into(),
         AgentOverride {
@@ -425,7 +425,7 @@ fn custom_catalog() -> Catalog {
     );
     profiles.profile.insert(
         "aider".into(),
-        Profile {
+        LaunchSpec {
             name: "Aider".into(),
             agent: "aider".into(),
             model: None,
@@ -476,7 +476,7 @@ fn warnings_cover_a_missing_cli_an_unverified_one_copilot_and_a_shared_folder() 
     assert!(warnings[0].starts_with("aider was not found on PATH"), "{warnings:?}");
     assert_eq!(warnings[1], "aider support is experimental.");
 
-    let catalog = catalog_with(Profiles::seeded(&["copilot".to_owned()]));
+    let catalog = catalog_with(Providers::seeded(&["copilot".to_owned()]));
     let repo = in_agent_form(Group::Repo, &catalog, None);
     assert!(repo.warnings(&catalog).iter().any(|w| w.starts_with("Copilot asks to trust")));
     let mut other = NewTab::open(
@@ -503,7 +503,7 @@ fn the_same_folder_warning_names_every_agent_tab() {
 }
 
 fn all_clis() -> Catalog {
-    catalog_with(Profiles::seeded(&[
+    catalog_with(Providers::seeded(&[
         "claude".to_owned(),
         "codex".to_owned(),
         "gemini".to_owned(),

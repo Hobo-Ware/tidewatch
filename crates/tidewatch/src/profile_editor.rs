@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use tidewatch_core::accounts::{self, Account};
 use tidewatch_core::agents::{ArgList, Level};
-use tidewatch_core::profiles::{Profile, Profiles, default_effort};
+use tidewatch_core::providers::{LaunchSpec, Providers, default_effort};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
@@ -26,7 +26,7 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    fn from_profile(id: &str, profile: &Profile) -> Self {
+    fn from_profile(id: &str, profile: &LaunchSpec) -> Self {
         Self {
             id: id.to_owned(),
             name: profile.name.clone(),
@@ -48,7 +48,7 @@ impl Draft {
         }
     }
 
-    fn to_profile(&self) -> Result<Profile, String> {
+    fn to_profile(&self) -> Result<LaunchSpec, String> {
         let name = self.name.trim();
         if name.is_empty() {
             return Err(format!("profile {} needs a name", self.id));
@@ -56,7 +56,7 @@ impl Draft {
         let extra = shell_words::split(&self.extra_args)
             .map_err(|e| format!("{name}: extra arguments: {e}"))?;
         let optional = |text: &str| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
-        Ok(Profile {
+        Ok(LaunchSpec {
             name: name.to_owned(),
             agent: self.agent.clone(),
             model: optional(&self.model),
@@ -79,7 +79,7 @@ pub(crate) struct Group {
 }
 
 pub(crate) struct Editor {
-    base: Profiles,
+    base: Providers,
     pub(crate) drafts: Vec<Draft>,
     pub(crate) selected: usize,
     agents: Vec<(String, String)>,
@@ -90,7 +90,7 @@ pub(crate) struct Editor {
 
 impl Editor {
     /// `agents` are `(id, display name)` for every agent in the table.
-    pub(crate) fn new(profiles: &Profiles, agents: Vec<(String, String)>) -> Self {
+    pub(crate) fn new(profiles: &Providers, agents: Vec<(String, String)>) -> Self {
         let drafts = profiles.profile.iter().map(|(id, p)| Draft::from_profile(id, p)).collect();
         Self {
             base: profiles.clone(),
@@ -189,7 +189,7 @@ impl Editor {
     }
 
     /// The profiles to write: every draft validated, the agent tables as loaded.
-    pub(crate) fn build(&self) -> Result<Profiles, String> {
+    pub(crate) fn build(&self) -> Result<Providers, String> {
         let mut profile = BTreeMap::new();
         for draft in &self.drafts {
             if !self.agents.iter().any(|(id, _)| *id == draft.agent) {
@@ -197,11 +197,15 @@ impl Editor {
             }
             profile.insert(draft.id.clone(), draft.to_profile()?);
         }
-        Ok(Profiles { profile, agent: self.base.agent.clone(), account: self.base.account.clone() })
+        Ok(Providers {
+            profile,
+            agent: self.base.agent.clone(),
+            account: self.base.account.clone(),
+        })
     }
 
     /// Saved: the written profiles become the baseline.
-    pub(crate) fn saved(&mut self, profiles: Profiles) {
+    pub(crate) fn saved(&mut self, profiles: Providers) {
         self.base = profiles;
         self.saving = false;
         self.dirty = false;
@@ -210,7 +214,7 @@ impl Editor {
 
     /// The Accounts page saved `profiles`: its account table and the profiles that lost a removed
     /// account become the baseline, and unsaved edits to other profiles stay unsaved.
-    pub(crate) fn accounts_saved(&mut self, profiles: Profiles) {
+    pub(crate) fn accounts_saved(&mut self, profiles: Providers) {
         self.base = profiles;
     }
 
@@ -219,7 +223,7 @@ impl Editor {
     }
 
     /// The saved profiles with a new account named `name` for `agent`, and its id.
-    pub(crate) fn with_account(&self, name: &str, agent: &str) -> (Profiles, String) {
+    pub(crate) fn with_account(&self, name: &str, agent: &str) -> (Providers, String) {
         let mut profiles = self.base.clone();
         let id = accounts::new_id(name, |id| profiles.account.contains_key(id));
         let account = Account { name: name.trim().to_owned(), agent: agent.to_owned() };
@@ -229,7 +233,7 @@ impl Editor {
 
     /// The saved profiles without account `id`; a profile that used it goes back to the CLI's own
     /// folder, in the drafts too.
-    pub(crate) fn without_account(&mut self, id: &str) -> Profiles {
+    pub(crate) fn without_account(&mut self, id: &str) -> Providers {
         let mut profiles = self.base.clone();
         profiles.account.remove(id);
         for profile in profiles.profile.values_mut() {
@@ -268,12 +272,12 @@ mod tests {
     }
 
     fn editor() -> Editor {
-        Editor::new(&Profiles::seeded(&["claude".to_owned()]), agents())
+        Editor::new(&Providers::seeded(&["claude".to_owned()]), agents())
     }
 
     #[test]
     fn drafts_follow_the_file_and_round_trip_to_the_same_profiles() {
-        let profiles = Profiles::seeded(&["claude".to_owned()]);
+        let profiles = Providers::seeded(&["claude".to_owned()]);
         let editor = Editor::new(&profiles, agents());
         let ids: Vec<&str> = editor.drafts.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["builder", "reviewer"]);
@@ -392,12 +396,12 @@ mod tests {
         editor.remove_selected();
         editor.remove_selected();
         assert_eq!((editor.drafts.len(), editor.selected), (0, 0));
-        assert_eq!(editor.build().unwrap(), Profiles::default());
+        assert_eq!(editor.build().unwrap(), Providers::default());
     }
 
     #[test]
     fn agent_tables_are_carried_over_untouched() {
-        let mut profiles = Profiles::seeded(&["claude".to_owned()]);
+        let mut profiles = Providers::seeded(&["claude".to_owned()]);
         profiles.agent.insert(
             "aider".into(),
             AgentOverride { bin: Some("aider".into()), ..Default::default() },
@@ -416,7 +420,7 @@ mod tests {
             (editor.dirty, editor.saving, editor.error.as_deref()),
             (true, false, Some("disk full"))
         );
-        editor.saved(Profiles::default());
+        editor.saved(Providers::default());
         assert_eq!((editor.dirty, editor.error.clone()), (false, None));
     }
 

@@ -47,8 +47,8 @@ fn fixture() -> Fixture {
     Fixture { _dir: dir, home, repo, paths, worktree, path_var: bin.into_os_string() }
 }
 
-fn profiles() -> Profiles {
-    Profiles::seeded(&["claude".to_owned()])
+fn profiles() -> Providers {
+    Providers::seeded(&["claude".to_owned()])
 }
 
 fn agent_tab(worktree: &Worktree, level: Level) -> SavedTab {
@@ -305,7 +305,7 @@ fn reopen_spec(f: &Fixture, level: Level, listener: Option<Arc<Listener>>) -> Re
         dir: f.worktree.path.clone(),
         agent,
         profile_id: "builder".into(),
-        profile: Profile { level, ..profiles.profile["builder"].clone() },
+        profile: LaunchSpec { level, ..profiles.profile["builder"].clone() },
         session_id: SESSION_ID.into(),
         fresh: false,
         yolo_anywhere: false,

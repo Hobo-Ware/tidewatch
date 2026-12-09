@@ -1,14 +1,14 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use super::*;
 use crate::new_tab::Group;
 
 fn catalog() -> Catalog {
     let mut catalog = Catalog::new(OsString::from("/usr/bin"));
-    catalog.set_profiles(Profiles::seeded(&[
+    catalog.set_profiles(Providers::seeded(&[
         "claude".to_owned(),
         "codex".to_owned(),
         "gemini".to_owned(),
@@ -34,10 +34,10 @@ fn rows(entries: &[Entry]) -> Vec<&Row> {
 
 #[test]
 fn the_subtitle_is_the_model_and_effort_or_says_the_cli_is_missing() {
-    let profiles = Profiles::seeded(&["claude".to_owned(), "codex".to_owned()]).profile;
+    let profiles = Providers::seeded(&["claude".to_owned(), "codex".to_owned()]).profile;
     let codex = profiles.values().find(|profile| profile.agent == "codex").unwrap();
     let found = Availability::Found(None);
-    let unset = Profile { effort: None, ..profiles["reviewer"].clone() };
+    let unset = LaunchSpec { effort: None, ..profiles["reviewer"].clone() };
     let cases = [
         (&unset, found.clone(), "sonnet \u{b7} default (high)"),
         (&profiles["builder"], Availability::Found(None), "opus \u{b7} medium"),

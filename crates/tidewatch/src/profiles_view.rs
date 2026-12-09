@@ -8,7 +8,7 @@ use egui::{
 };
 use tidewatch_core::accounts::Account;
 use tidewatch_core::agents::Level;
-use tidewatch_core::profiles::default_effort_for;
+use tidewatch_core::providers::default_effort_for;
 
 use crate::brand;
 use crate::catalog::Availability;

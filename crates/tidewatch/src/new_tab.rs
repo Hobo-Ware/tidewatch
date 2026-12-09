@@ -8,7 +8,7 @@ use tidewatch_core::agents::{Agent, Level};
 use tidewatch_core::branch_name::{self, Problem};
 use tidewatch_core::names;
 use tidewatch_core::prefs::NewTabPrefs;
-use tidewatch_core::profiles::Profile;
+use tidewatch_core::providers::LaunchSpec;
 use tidewatch_core::start_base;
 
 use crate::catalog::{Availability, Catalog};
@@ -51,7 +51,7 @@ pub(crate) struct Placement {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentRequest {
     pub(crate) profile_id: String,
-    pub(crate) profile: Profile,
+    pub(crate) profile: LaunchSpec,
     pub(crate) agent: Agent,
     /// Given to the agent at launch as its first prompt (`prepare::task_args`); empty starts it idle.
     pub(crate) task: String,
@@ -407,7 +407,7 @@ impl NewTab {
     pub(crate) fn selected_entry<'a>(
         &self,
         catalog: &'a Catalog,
-    ) -> Option<(&'a Profile, &'a Agent)> {
+    ) -> Option<(&'a LaunchSpec, &'a Agent)> {
         if self.kind != Kind::Agent {
             return None;
         }
@@ -587,7 +587,7 @@ impl NewTab {
         facts: Option<&RepoFacts>,
     ) -> Result<Request, String> {
         if !catalog.is_loaded() {
-            return Err("Profiles are still loading.".to_owned());
+            return Err("Providers are still loading.".to_owned());
         }
         let Some(id) = self.selected_id(catalog) else {
             return Err("No profile to start. Add one in Settings.".to_owned());
@@ -600,7 +600,7 @@ impl NewTab {
         }
         Ok(Request::Agent(Box::new(AgentRequest {
             profile_id: id,
-            profile: Profile {
+            profile: LaunchSpec {
                 level: self.level,
                 account: Some(self.account(catalog)).filter(|account| !account.is_empty()),
                 ..profile.clone()

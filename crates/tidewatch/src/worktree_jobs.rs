@@ -229,7 +229,7 @@ mod tests {
     use crate::test_support::git;
     use std::time::{Duration, Instant};
     use tidewatch_core::agents::Level;
-    use tidewatch_core::profiles::{Profile, Profiles};
+    use tidewatch_core::providers::{LaunchSpec, Providers};
     use tidewatch_core::worktree::{BranchChoice, RemoveMode};
     use tidewatch_core::worktree_safety::Risk;
 
@@ -280,9 +280,9 @@ mod tests {
     }
 
     fn request(level: Level, task: &str) -> Box<AgentRequest> {
-        let profiles = Profiles::seeded(&["claude".to_owned()]);
+        let profiles = Providers::seeded(&["claude".to_owned()]);
         let agent = profiles.agent_table().get("claude").unwrap().clone();
-        let profile = Profile { level, ..profiles.profile["builder"].clone() };
+        let profile = LaunchSpec { level, ..profiles.profile["builder"].clone() };
         Box::new(AgentRequest {
             profile_id: "builder".into(),
             profile,
@@ -442,7 +442,7 @@ mod tests {
         let repo = throwaway_repo(&home);
         let paths = TidewatchPaths::new(&home);
         let mut plan = request(Level::Edits, "");
-        plan.agent = Profiles {
+        plan.agent = Providers {
             agent: [(
                 "aider".to_owned(),
                 tidewatch_core::agents::AgentOverride {
@@ -451,7 +451,7 @@ mod tests {
                 },
             )]
             .into(),
-            ..Profiles::default()
+            ..Providers::default()
         }
         .agent_table()
         .get("aider")

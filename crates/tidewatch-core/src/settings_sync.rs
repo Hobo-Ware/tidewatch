@@ -556,7 +556,7 @@ mod tests {
             p.keep_awake.enabled = false;
         })
         .unwrap();
-        let mut profiles = crate::profiles::Profiles::seeded(&["claude".to_owned()]);
+        let mut profiles = crate::providers::Providers::seeded(&["claude".to_owned()]);
         profiles.profile.remove("reviewer");
         profiles.save(&other.paths.profiles_file()).unwrap();
         other.sync(&remote).unwrap();
@@ -566,7 +566,7 @@ mod tests {
         assert!(!prefs.restore_session && !prefs.keep_awake.enabled);
         assert!((prefs.window.ui_zoom - 1.25).abs() < 1e-6);
         assert!((prefs.window.height_pct - 0.7).abs() < 1e-6);
-        let loaded = crate::profiles::Profiles::load_or_seed(&mac.paths, None);
+        let loaded = crate::providers::Providers::load_or_seed(&mac.paths, None);
         assert_eq!(loaded, profiles);
     }
 

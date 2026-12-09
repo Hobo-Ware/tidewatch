@@ -26,8 +26,8 @@ use crate::launch::{
 use crate::limited;
 use crate::own_hooks::own_status_line;
 use crate::paths::TidewatchPaths;
-use crate::profiles::Profile;
 use crate::progress_prompt::TurnEnd;
+use crate::providers::LaunchSpec;
 use crate::restore::{ResumeError, resume_command};
 use crate::trust::TrustCli;
 use crate::trust_apply::{Grant, Outcome};
@@ -49,7 +49,7 @@ const FALLBACK_NOTICE: &str =
 pub struct PrepareInput<'a> {
     pub paths: &'a TidewatchPaths,
     pub agent: &'a Agent,
-    pub profile: &'a Profile,
+    pub profile: &'a LaunchSpec,
     /// The repo, or the folder for a tab in Other. Keys the tab's state directory with `tab`.
     pub repo: &'a Path,
     pub tab: &'a str,
@@ -294,7 +294,7 @@ fn prepare_with(
 /// linked into it. `None` without an account or for a CLI with no config folder variable.
 fn account_env(
     input: &PrepareInput,
-    profile: &Profile,
+    profile: &LaunchSpec,
     notes: &mut Vec<String>,
 ) -> Option<(String, String)> {
     let id = profile.account.as_deref().filter(|id| !id.is_empty())?;
@@ -571,8 +571,8 @@ mod tests {
     use crate::trust::is_trusted;
     use crate::trust_apply::ConfigFiles;
 
-    fn profile(agent: &str, level: Level) -> Profile {
-        Profile {
+    fn profile(agent: &str, level: Level) -> LaunchSpec {
+        LaunchSpec {
             name: "p".into(),
             agent: agent.into(),
             model: None,
@@ -603,7 +603,7 @@ mod tests {
         fn run(
             &self,
             agent: &str,
-            profile: &Profile,
+            profile: &LaunchSpec,
             worktree_tab: bool,
             task: &str,
             listener: Option<HookListener>,
@@ -1177,8 +1177,8 @@ mod tests {
         );
     }
 
-    fn with_account(agent: &str, account: &str) -> Profile {
-        Profile { account: Some(account.into()), ..profile(agent, Level::Edits) }
+    fn with_account(agent: &str, account: &str) -> LaunchSpec {
+        LaunchSpec { account: Some(account.into()), ..profile(agent, Level::Edits) }
     }
 
     #[test]
@@ -1256,7 +1256,7 @@ mod tests {
         fx: &'a Fixture,
         table: &'a AgentTable,
         agent: &str,
-        profile: &'a Profile,
+        profile: &'a LaunchSpec,
         listener: Option<HookListener>,
     ) -> PrepareInput<'a> {
         PrepareInput {

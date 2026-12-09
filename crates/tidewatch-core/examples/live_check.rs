@@ -22,7 +22,7 @@ use tidewatch_core::launch::{
 };
 use tidewatch_core::listener::{Listener, TabRegistration};
 use tidewatch_core::paths::TidewatchPaths;
-use tidewatch_core::profiles::Profile;
+use tidewatch_core::providers::LaunchSpec;
 
 const LIMIT: Duration = Duration::from_secs(120);
 const DEFAULT_PROMPT: &str =
@@ -51,7 +51,7 @@ fn main() {
 
     let table = AgentTable::builtin();
     let agent = table.get(agent_id).expect("a built-in agent id");
-    let profile = Profile {
+    let profile = LaunchSpec {
         name: "live".into(),
         agent: agent_id.clone(),
         model: (agent_id == "claude").then(|| "haiku".to_owned()),

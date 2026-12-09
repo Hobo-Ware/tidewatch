@@ -329,7 +329,7 @@ pub(crate) struct Facts<'a> {
     pub(crate) pr: Option<PrData<'a>>,
     /// The ledger's question waiting for the owner, drawn right above the reply box.
     pub(crate) ask: Option<&'a Ask>,
-    /// The profile's name, for "<Profile> asks".
+    /// The profile's name, for "<LaunchSpec> asks".
     pub(crate) profile: &'a str,
     /// The tab's face, shown beside each of the agent's turns.
     pub(crate) face: Option<&'a Face>,

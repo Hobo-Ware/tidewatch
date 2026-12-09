@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
 use tidewatch_core::prefs::NewTabPrefs;
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use super::*;
 use crate::new_tab::Group;
@@ -35,7 +35,7 @@ impl Harness {
 
     fn sized(group: Group, width: f32, height: f32) -> Self {
         let mut catalog = Catalog::new(OsString::from("/usr/bin"));
-        catalog.set_profiles(Profiles::seeded(&[
+        catalog.set_profiles(Providers::seeded(&[
             "claude".to_owned(),
             "codex".to_owned(),
             "gemini".to_owned(),
