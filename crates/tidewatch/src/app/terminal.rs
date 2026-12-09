@@ -1015,7 +1015,7 @@ mod tests {
 
     #[test]
     fn every_chord_of_the_table_reaches_its_command_and_not_the_shell() {
-        let gate = crate::commands::Gate::default();
+        let gate = crate::commands::Gate { shells: true, ..crate::commands::Gate::default() };
         for entry in crate::commands::TABLE {
             let Some(event) = crate::commands::press_event(entry.command) else { continue };
             let screen = press_in_the_terminal(event);

@@ -106,11 +106,17 @@ pub(crate) struct TabRow {
     pub(crate) repo: usize,
     pub(crate) branch: String,
     pub(crate) status: Option<&'static str>,
+    /// A shell: the Terminal command opens it, so the list leaves it out.
+    pub(crate) shell: bool,
 }
 
 impl TabRow {
     pub(crate) fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), repo: 0, branch: String::new(), status: None }
+        Self { title: title.into(), repo: 0, branch: String::new(), status: None, shell: false }
+    }
+
+    pub(crate) fn shell(self, shell: bool) -> Self {
+        Self { shell, ..self }
     }
 
     pub(crate) fn placed(self, repo: usize, branch: &str, tone: Option<Tone>) -> Self {
@@ -151,6 +157,8 @@ pub(crate) struct Sources {
     pub(crate) repos: Vec<String>,
     pub(crate) repo: usize,
     pub(crate) agents: Vec<(String, String)>,
+    /// A repo's terminal is on show, the only time its shell tabs can be stepped through.
+    pub(crate) shells: bool,
 }
 
 fn group_kind(group: Group) -> &'static str {
@@ -168,6 +176,7 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         .iter()
         .filter(|entry| entry.command.in_palette())
         .filter(|entry| several || !entry.command.needs_several_repos())
+        .filter(|entry| sources.shells || !entry.command.needs_terminal_view())
         .map(|entry| Item {
             label: entry.title.to_owned(),
             detail: String::new(),
@@ -177,17 +186,18 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         });
     let mut shown = 0;
     let mut tabs = Vec::new();
-    for (i, tab) in sources.tabs.iter().enumerate().filter(|(_, tab)| tab.repo == sources.repo) {
+    let listed = sources.tabs.iter().enumerate().filter(|(_, tab)| !tab.shell);
+    for (i, tab) in listed.clone().filter(|(_, tab)| tab.repo == sources.repo) {
         shown += 1;
         if i == sources.active {
             continue;
         }
-        let label = format!("Switch to tab {shown}: {}", tab.title);
-        let keys = Command::SelectTab(shown - 1).keys_on(platform);
+        let label = format!("Switch to tab {}: {}", shown + 1, tab.title);
+        let keys = Command::SelectTab(shown).keys_on(platform);
         tabs.push(Item { label, detail: tab.detail(), keys, kind: "tab", target: Target::Tab(i) });
     }
     let mut elsewhere: Vec<(usize, &TabRow)> =
-        sources.tabs.iter().enumerate().filter(|(_, tab)| tab.repo != sources.repo).collect();
+        listed.filter(|(_, tab)| tab.repo != sources.repo).collect();
     elsewhere.sort_by_key(|(_, tab)| tab.repo);
     for (i, tab) in elsewhere {
         let repo = sources.repos.get(tab.repo).map_or("", String::as_str);
@@ -356,11 +366,16 @@ mod tests {
 
     fn sources() -> Sources {
         Sources {
-            tabs: vec![TabRow::new("main"), TabRow::new("calm-comet"), TabRow::new("brave-otter")],
+            tabs: vec![
+                TabRow::new("main").shell(true),
+                TabRow::new("calm-comet"),
+                TabRow::new("brave-otter"),
+            ],
             active: 0,
             repos: vec!["web".into()],
             repo: 0,
             agents: vec![("builder".into(), "Builder".into())],
+            shells: false,
         }
     }
 
@@ -413,6 +428,7 @@ mod tests {
                 "Move tab right",
                 "Split pane right",
                 "Split pane down",
+                "Terminal",
                 "Overview",
                 "Focus mode",
                 "Interface bigger",
@@ -490,10 +506,15 @@ mod tests {
         let linux = items(&sources(), Platform::Linux);
         assert_eq!(mac[0].keys, "Cmd+T");
         assert_eq!(linux[0].keys, "Ctrl+Shift+T");
-        assert_eq!(mac[18].keys, "Cmd+2");
-        assert_eq!(linux[18].keys, "Alt+2");
-        assert_eq!((mac[20].label.as_str(), mac[20].keys.as_str()), ("Open repo...", "Cmd+O"));
-        assert_eq!(linux[20].keys, "Ctrl+Shift+O");
+        let keys = |items: &[Item], label: &str| {
+            items.iter().find(|item| item.label == label).map(|item| item.keys.clone())
+        };
+        assert_eq!(keys(&mac, "Switch to tab 2: calm-comet").as_deref(), Some("Cmd+2"));
+        assert_eq!(keys(&linux, "Switch to tab 2: calm-comet").as_deref(), Some("Alt+2"));
+        assert_eq!(keys(&mac, "Terminal").as_deref(), Some("Cmd+`"));
+        assert_eq!(keys(&linux, "Terminal").as_deref(), Some("Alt+`"));
+        assert_eq!(keys(&mac, "Open repo...").as_deref(), Some("Cmd+O"));
+        assert_eq!(keys(&linux, "Open repo...").as_deref(), Some("Ctrl+Shift+O"));
     }
 
     #[test]
@@ -518,12 +539,15 @@ mod tests {
         Sources {
             tabs: rows
                 .into_iter()
-                .map(|(title, repo, branch, tone)| TabRow::new(title).placed(repo, branch, tone))
+                .map(|(title, repo, branch, tone)| {
+                    TabRow::new(title).placed(repo, branch, tone).shell(title == "main")
+                })
                 .collect(),
             active: 1,
             repos: vec!["web".into(), "api".into(), "cli".into()],
             repo: 0,
             agents: Vec::new(),
+            shells: false,
         }
     }
 
@@ -539,12 +563,9 @@ mod tests {
     fn every_repos_tabs_are_listed_the_repo_on_show_first_and_the_others_by_repo_name() {
         let rows = tab_rows(&window());
         let want = [
-            ("Switch to tab 1: main", "", 0),
             ("Switch to tab 3: brave-otter", "feat/otter \u{b7} failed", 6),
-            ("Switch to api: main", "trunk", 2),
             ("Switch to api: login-fix", "fix/oauth \u{b7} needs you", 3),
             ("Switch to api: old-docs", "docs/old \u{b7} done", 4),
-            ("Switch to cli: main", "", 5),
         ];
         let want: Vec<_> = want
             .into_iter()
@@ -570,13 +591,30 @@ mod tests {
             ("needs you", Target::Tab(3)),
             ("api: login", Target::Tab(3)),
             ("docs/old", Target::Tab(4)),
-            ("trunk", Target::Tab(2)),
             ("failed", Target::Tab(6)),
-            ("cli: main", Target::Tab(5)),
         ];
         for (query, want) in cases {
             assert_eq!(first(query), Some(want), "{query}");
         }
+    }
+
+    #[test]
+    fn shell_tabs_are_not_listed_and_the_terminal_command_stays() {
+        let all = items(&window(), Platform::Mac);
+        assert!(all.iter().all(|item| !item.label.contains("main")), "no main shell row");
+        assert!(all.iter().any(|item| item.label == "Terminal"));
+    }
+
+    #[test]
+    fn the_shell_tab_steps_are_listed_only_while_the_terminal_view_is_on_show() {
+        let steps = |sources: &Sources| {
+            items(sources, Platform::Mac)
+                .into_iter()
+                .filter(|item| item.label.ends_with("shell tab"))
+                .count()
+        };
+        assert_eq!(steps(&window()), 0);
+        assert_eq!(steps(&Sources { shells: true, ..window() }), 2);
     }
 
     #[test]

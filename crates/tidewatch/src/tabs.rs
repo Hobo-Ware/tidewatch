@@ -201,15 +201,18 @@ impl<T> Tabs<T> {
         }
     }
 
-    fn move_tab(&mut self, i: usize, step: Step) {
-        let Some(tab) = self.items.get(i) else { return };
-        let group = tab.group;
+    /// The tab next to `i` in its group in the direction of `step`.
+    pub(crate) fn neighbor_in_group(&self, i: usize, step: Step) -> Option<usize> {
+        let group = self.items.get(i)?.group;
         let on_show = |t: &Tab<T>| t.group == group;
-        let neighbor = match step {
+        match step {
             Step::Left => self.items[..i].iter().rposition(on_show),
             Step::Right => self.items[i + 1..].iter().position(on_show).map(|n| n + i + 1),
-        };
-        let Some(j) = neighbor else { return };
+        }
+    }
+
+    fn move_tab(&mut self, i: usize, step: Step) {
+        let Some(j) = self.neighbor_in_group(i, step) else { return };
         if self.items[i].pinned || self.items[j].pinned {
             return;
         }

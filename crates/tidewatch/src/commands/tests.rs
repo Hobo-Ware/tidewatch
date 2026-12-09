@@ -186,6 +186,9 @@ fn the_palette_lists_what_a_person_would_look_for() {
             "split-down",
             "next-repo",
             "prev-repo",
+            "terminal",
+            "next-shell",
+            "prev-shell",
             "overview",
             "focus",
             "zoom-in",
@@ -320,6 +323,7 @@ mod gate {
         palette: false,
         focus: Focus::Terminal,
         card: Card::History,
+        shells: false,
     };
 
     const FILE_VIEW: Gate = Gate { focus: Focus::FileView, ..NONE };
@@ -348,10 +352,30 @@ mod gate {
             .iter()
             .map(|e| e.command)
             .filter(|c| c.global() && !c.in_file_view_only())
+            .filter(|c| !matches!(c, Command::NextShell | Command::PrevShell))
             .collect();
         all.dedup();
         assert_eq!(allowed(NONE), all);
         assert!(allowed(NONE).contains(&Command::FileView));
+    }
+
+    #[test]
+    fn the_shell_tab_steps_need_the_terminal_view_on_show_and_no_overlay() {
+        let view = Gate { shells: true, ..NONE };
+        for command in [Command::NextShell, Command::PrevShell] {
+            assert!(view.allows(command), "{command:?}");
+            assert!(!NONE.allows(command), "{command:?} outside the terminal view");
+            for gate in [
+                Gate { overview: true, ..view },
+                Gate { settings: true, ..view },
+                Gate { palette: true, ..view },
+                Gate { dialog: Dialog::Other, ..view },
+            ] {
+                assert!(!gate.allows(command), "{command:?} {gate:?}");
+            }
+        }
+        assert!(NONE.allows(Command::Terminal));
+        assert!(!Gate { dialog: Dialog::Other, ..NONE }.allows(Command::Terminal));
     }
 
     #[test]
@@ -674,4 +698,41 @@ fn the_zoom_chords_on_each_platform() {
         assert!(entry.command.in_palette(), "{id}");
         assert_eq!(entry.command.action(), None, "{id}");
     }
+}
+
+#[test]
+fn the_shell_tab_chords_arrive_as_the_curly_brackets_egui_winit_reports_for_shift() {
+    let cases = [
+        (Key::CloseCurlyBracket, Command::NextShell),
+        (Key::OpenCurlyBracket, Command::PrevShell),
+        (Key::CloseBracket, Command::NextShell),
+        (Key::OpenBracket, Command::PrevShell),
+    ];
+    for (key, want) in cases {
+        let platform = Platform::Mac;
+        let event = Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers { command: true, mac_cmd: true, shift: true, ..Modifiers::NONE },
+        };
+        assert_eq!(pressed_with(platform, vec![event], |_| true), [want], "{key:?}");
+    }
+}
+
+#[test]
+fn the_terminal_chord_is_cmd_backtick_on_macos_and_alt_backtick_on_linux() {
+    let entry = TABLE.iter().find(|entry| entry.command == Command::Terminal).unwrap();
+    assert_eq!(entry.chord(Platform::Mac).unwrap().label(), "Cmd+`");
+    assert_eq!(entry.chord(Platform::Linux).unwrap().label(), "Alt+`");
+}
+
+#[test]
+fn the_shell_tab_steps_use_stdusks_chords_on_macos() {
+    let chord = |id: &str| {
+        TABLE.iter().find(|entry| entry.id == id).unwrap().chord(Platform::Mac).unwrap().label()
+    };
+    assert_eq!(chord("next-shell"), "Cmd+Shift+]");
+    assert_eq!(chord("prev-shell"), "Cmd+Shift+[");
 }

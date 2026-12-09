@@ -2,6 +2,7 @@
 //!
 //! - `TIDEWATCH_DEV_OVERVIEW=1`: start on the Overview.
 //! - `TIDEWATCH_DEV_FOCUS=1`: start in focus mode.
+//! - `TIDEWATCH_DEV_TERMINAL=<n>`: start in the repo's terminal view with `n` shell tabs (1 to 9).
 //! - `TIDEWATCH_DEV_STATUS_LOG=1`: print every hook and status change to stderr with a wall-clock
 //!   time in milliseconds, to measure how fast a tab reacts.
 //! - `TIDEWATCH_DEV_KEEP_AWAKE=1`: let a background or screenshot run hold the sleep assertion
@@ -70,6 +71,7 @@ pub(crate) struct DevView {
     pub(crate) side: Option<f32>,
     pub(crate) hover: Option<egui::Pos2>,
     pub(crate) hover_files: Option<std::path::PathBuf>,
+    pub(crate) terminal: Option<usize>,
 }
 
 const DEFAULT_KEYS_AFTER_SECS: f64 = 8.0;
@@ -110,6 +112,12 @@ impl DevView {
         .with_copy(var("TIDEWATCH_DEV_COPY").as_deref())
         .with_hover(var("TIDEWATCH_DEV_HOVER").as_deref())
         .with_hover_files(var("TIDEWATCH_DEV_HOVER_FILES").as_deref())
+        .with_terminal(var("TIDEWATCH_DEV_TERMINAL").as_deref())
+    }
+
+    fn with_terminal(self, value: Option<&str>) -> Self {
+        let terminal = value.and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=9).contains(n));
+        Self { terminal, ..self }
     }
 
     fn with_hover_files(self, value: Option<&str>) -> Self {
@@ -181,6 +189,7 @@ impl DevView {
             side: None,
             hover: None,
             hover_files: None,
+            terminal: None,
         }
     }
 }
@@ -318,6 +327,21 @@ mod tests {
         assert_eq!(given.after, 3.5);
         let junk = DevView::parse(None, None, None, Some("1"), Some("soon")).keys.unwrap();
         assert_eq!(junk.after, 8.0);
+    }
+
+    #[test]
+    fn the_terminal_switch_takes_one_to_nine_shell_tabs() {
+        let cases = [
+            (Some("3"), Some(3)),
+            (Some("1"), Some(1)),
+            (Some("0"), None),
+            (Some("10"), None),
+            (Some("x"), None),
+            (None, None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(DevView::default().with_terminal(text).terminal, want, "{text:?}");
+        }
     }
 
     #[test]

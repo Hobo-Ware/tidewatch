@@ -46,11 +46,13 @@ impl Tidewatch {
                     None if tab.pinned => main_branch(),
                     None => None,
                 };
-                TabRow::new(crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title)).placed(
-                    tab.group,
-                    branch.unwrap_or_default(),
-                    tab.pane.agent.as_ref().map(|agent| agent.run.shown_tone()),
-                )
+                TabRow::new(crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title))
+                    .placed(
+                        tab.group,
+                        branch.unwrap_or_default(),
+                        tab.pane.agent.as_ref().map(|agent| agent.run.shown_tone()),
+                    )
+                    .shell(crate::repo_terminal::is_shell(&tab.pane))
             })
             .collect();
         Sources {
@@ -59,6 +61,7 @@ impl Tidewatch {
             repos: self.workspaces.iter().map(Workspace::chip_label).collect(),
             repo: self.tabs.active_group(),
             agents,
+            shells: self.terminal_showing(),
         }
     }
 

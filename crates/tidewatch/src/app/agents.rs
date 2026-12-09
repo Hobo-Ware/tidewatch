@@ -223,6 +223,7 @@ impl Tidewatch {
         self.send_dev_keys(now);
         self.send_dev_paste(ctx, now);
         self.send_dev_copy(ctx, now);
+        self.open_dev_terminal(ctx);
         release_typed_commands(ctx, &mut self.tabs, now);
         let screen = |term: &PtyTerm| prompt_ghost::screen_of(&term.grid_snapshot());
         if let Some(at) = agent_frame::settle_restarts(&mut self.tabs, screen, now) {

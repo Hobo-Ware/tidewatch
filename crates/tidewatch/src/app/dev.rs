@@ -289,6 +289,21 @@ impl Tidewatch {
         ctx.request_repaint();
     }
 
+    pub(super) fn open_dev_terminal(&mut self, ctx: &egui::Context) {
+        let Some(count) = self.dev_terminal else { return };
+        if !self.restore.settled() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            return;
+        }
+        self.dev_terminal = None;
+        let group = self.tabs.active_group();
+        self.toggle_terminal(group, ctx);
+        for _ in 1..count {
+            self.new_shell_tab(ctx);
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn take_dev_wheel(&mut self, ctx: &egui::Context, now: f64) -> Vec<egui::Event> {
         let Some(scroll) = &self.dev_scroll else { return Vec::new() };
         if now < scroll.after {

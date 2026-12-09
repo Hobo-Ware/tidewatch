@@ -68,6 +68,9 @@ pub(crate) enum Command {
     FocusPane(Dir),
     NextRepo,
     PrevRepo,
+    Terminal,
+    NextShell,
+    PrevShell,
     Overview,
     Focus,
     ZoomIn,
@@ -103,6 +106,9 @@ impl Command {
             Self::SplitRight
             | Self::SplitDown
             | Self::FocusPane(_)
+            | Self::Terminal
+            | Self::NextShell
+            | Self::PrevShell
             | Self::Overview
             | Self::Focus
             | Self::ZoomIn
@@ -156,6 +162,11 @@ impl Command {
     /// A command that does nothing in a window with one repo, so the palette leaves it out there.
     pub(crate) fn needs_several_repos(self) -> bool {
         matches!(self, Self::NextRepo | Self::PrevRepo)
+    }
+
+    /// A command that does nothing outside a repo's terminal view, so the palette leaves it out.
+    pub(crate) fn needs_terminal_view(self) -> bool {
+        matches!(self, Self::NextShell | Self::PrevShell)
     }
 
     pub(crate) fn in_palette(self) -> bool {
@@ -272,10 +283,12 @@ impl Chord {
         parts.join("+")
     }
 
-    /// Shift turns `/` into `?` and `=` into `+` on most layouts, so those chords also arrive as
-    /// the other key.
+    /// Shift turns `/` into `?`, `=` into `+` and a bracket into a curly one on most layouts, so
+    /// those chords also arrive as the other key.
     fn keys(self) -> impl Iterator<Item = Key> {
         let other = match self.key {
+            Key::OpenBracket if self.has(SHIFT) => Some(Key::OpenCurlyBracket),
+            Key::CloseBracket if self.has(SHIFT) => Some(Key::CloseCurlyBracket),
             Key::Slash if self.has(SHIFT) => Some(Key::Questionmark),
             Key::Equals => Some(Key::Plus),
             _ => None,
@@ -354,7 +367,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 42] = [
+pub(crate) const TABLE: [Entry; 45] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -363,7 +376,7 @@ pub(crate) const TABLE: [Entry; 42] = [
         Command::CloseTab,
         (cmd(Key::W), ctrl(Key::W).shift()),
     ),
-    tab("tab-1", "Switch to main (tab 1)", 0, Key::Num1),
+    tab("tab-1", "Switch to the terminal (tab 1)", 0, Key::Num1),
     tab("tab-2", "Switch to tab 2", 1, Key::Num2),
     tab("tab-3", "Switch to tab 3", 2, Key::Num3),
     tab("tab-4", "Switch to tab 4", 3, Key::Num4),
@@ -441,6 +454,27 @@ pub(crate) const TABLE: [Entry; 42] = [
         Group::Tabs,
         Command::PrevRepo,
         (cmd_ctrl(Key::OpenBracket), alt(Key::OpenBracket)),
+    ),
+    entry(
+        "terminal",
+        "Terminal",
+        Group::Tabs,
+        Command::Terminal,
+        (cmd(Key::Backtick), alt(Key::Backtick)),
+    ),
+    entry(
+        "next-shell",
+        "Next shell tab",
+        Group::Tabs,
+        Command::NextShell,
+        (cmd(Key::CloseBracket).shift(), ctrl(Key::CloseBracket).shift()),
+    ),
+    entry(
+        "prev-shell",
+        "Previous shell tab",
+        Group::Tabs,
+        Command::PrevShell,
+        (cmd(Key::OpenBracket).shift(), ctrl(Key::OpenBracket).shift()),
     ),
     entry("overview", "Overview", Group::View, Command::Overview, (cmd(Key::Num0), alt(Key::Num0))),
     entry(
@@ -664,6 +698,7 @@ pub(crate) enum Dialog {
 }
 
 /// What is on screen, as far as a key is concerned.
+#[allow(clippy::struct_excessive_bools)] // independent facts of one frame, not a mode
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Gate {
     pub(crate) dialog: Dialog,
@@ -672,6 +707,8 @@ pub(crate) struct Gate {
     pub(crate) palette: bool,
     pub(crate) focus: Focus,
     pub(crate) card: Card,
+    /// A repo's terminal view is on show.
+    pub(crate) shells: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -721,10 +758,12 @@ impl Gate {
             | Command::SplitRight
             | Command::SplitDown
             | Command::FocusPane(_) => !modal && !self.overview && self.focus != Focus::TextField,
+            Command::NextShell | Command::PrevShell => !modal && !self.overview && self.shells,
             Command::NewTab
             | Command::SelectTab(_)
             | Command::NextRepo
             | Command::PrevRepo
+            | Command::Terminal
             | Command::OpenRepo => !modal,
             Command::FindCommit => !modal && !self.overview && self.card == Card::History,
             Command::Palette => self.dialog == Dialog::None,

@@ -16,6 +16,7 @@ use crate::pane::{
 };
 use crate::pty::{spawn_agent, spawn_shell};
 use crate::repo::Workspace;
+use crate::repo_terminal;
 use crate::tabs::Action;
 use crate::worktree_jobs::{self, Done, OpenSpec, Target};
 
@@ -309,9 +310,15 @@ impl Tidewatch {
     }
 
     pub(super) fn dispatch(&mut self, action: Action, ctx: &egui::Context) {
-        if matches!(action, Action::Move(..) | Action::MoveActive(_)) {
-            self.tabs.apply(action, || unreachable!());
-            return;
+        match action {
+            Action::Move(index, step) => {
+                return repo_terminal::move_among_kind(&mut self.tabs, index, step);
+            }
+            Action::MoveActive(step) => {
+                let active = self.tabs.active();
+                return repo_terminal::move_among_kind(&mut self.tabs, active, step);
+            }
+            _ => {}
         }
         self.settings = None;
         self.overview = false;
@@ -323,10 +330,14 @@ impl Tidewatch {
             Action::CloseActive if self.close_main_pane() => {}
             Action::CloseActive => self.close_tab(self.tabs.active(), ctx),
             Action::Close(index) => self.close_tab(index, ctx),
+            Action::SelectNth(n) => {
+                if let Some(index) = self.nth_tab(n) {
+                    self.tabs.apply(Action::Select(index), || unreachable!());
+                }
+            }
             Action::Select(_)
             | Action::Move(..)
             | Action::MoveActive(_)
-            | Action::SelectNth(_)
             | Action::NextGroup
             | Action::PrevGroup
             | Action::ShowGroup(_) => self.tabs.apply(action, || unreachable!()),

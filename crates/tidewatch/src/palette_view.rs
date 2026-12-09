@@ -321,13 +321,14 @@ mod tests {
         fn new(query: &str) -> Self {
             let sources = Sources {
                 tabs: vec![
-                    crate::palette::TabRow::new("main"),
+                    crate::palette::TabRow::new("main").shell(true),
                     crate::palette::TabRow::new("calm-comet"),
                 ],
                 active: 0,
                 repos: vec!["web".into()],
                 repo: 0,
                 agents: vec![("builder".into(), "Builder".into())],
+                shells: false,
             };
             Self::over(&sources, query, vec![None, Some(Face::of("Zed", "claude", None))])
         }
@@ -468,7 +469,9 @@ mod tests {
         ];
         let rows = facts
             .into_iter()
-            .map(|(title, repo, branch, tone)| TabRow::new(title).placed(repo, branch, tone))
+            .map(|(title, repo, branch, tone)| {
+                TabRow::new(title).placed(repo, branch, tone).shell(title == "main")
+            })
             .collect();
         let sources = Sources {
             tabs: rows,
@@ -476,6 +479,7 @@ mod tests {
             repos: vec!["web".into(), "api".into()],
             repo: tabs.active_group(),
             agents: Vec::new(),
+            shells: false,
         };
         (tabs, sources)
     }
