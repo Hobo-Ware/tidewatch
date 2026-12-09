@@ -248,6 +248,7 @@ mod tab_view;
 mod tabs;
 mod task_name;
 mod task_name_view;
+mod task_undo;
 mod terminal_font;
 #[cfg(all(test, unix))]
 mod test_exec;
