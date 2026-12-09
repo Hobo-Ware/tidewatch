@@ -29,7 +29,6 @@ pub mod consent;
 pub mod context_refresh;
 pub mod dead_tools;
 pub mod delivery;
-mod effort_migration;
 pub mod events;
 pub mod extra_worktree;
 pub mod folder_repos;

@@ -49,7 +49,7 @@ const FALLBACK_NOTICE: &str =
 pub struct PrepareInput<'a> {
     pub paths: &'a TidewatchPaths,
     pub agent: &'a Agent,
-    pub profile: &'a LaunchSpec,
+    pub spec: &'a LaunchSpec,
     /// The repo, or the folder for a tab in Other. Keys the tab's state directory with `tab`.
     pub repo: &'a Path,
     pub tab: &'a str,
@@ -131,7 +131,7 @@ pub fn prepare(input: &PrepareInput) -> Result<Prepared, PrepareError> {
     prepare_with(input, None, false)
 }
 
-/// [`prepare`] for a tab the owner changed on purpose: a YOLO profile keeps its flags in any folder.
+/// [`prepare`] for a tab the owner changed on purpose: a YOLO launch keeps its flags in any folder.
 pub fn prepare_in_folder(input: &PrepareInput) -> Result<Prepared, PrepareError> {
     prepare_with(input, None, true)
 }
@@ -144,7 +144,7 @@ pub fn prepare_resume(input: &PrepareInput, session_id: &str) -> Result<Prepared
     prepare_with(input, Some(session_id), false)
 }
 
-/// [`prepare_resume`] for a session moved out of a folder that is not a git repo: a YOLO profile
+/// [`prepare_resume`] for a session moved out of a folder that is not a git repo: a YOLO launch
 /// keeps its flags there, since no checkout is at stake. Nothing is written into the folder.
 pub fn prepare_resume_in_folder(
     input: &PrepareInput,
@@ -158,15 +158,15 @@ fn prepare_with(
     resume: Option<&str>,
     yolo_in_folder: bool,
 ) -> Result<Prepared, PrepareError> {
-    let profile = input.profile;
+    let spec = input.spec;
     let bare =
         LaunchCtx { worktree_tab: input.worktree_tab, yolo_in_folder, ..LaunchCtx::default() };
-    launch_command(input.agent, profile, &bare)?;
+    launch_command(input.agent, spec, &bare)?;
 
     let mut notes = Vec::new();
     let paths = input.paths;
     let wiring = input.agent.wiring;
-    let account = account_env(input, profile, &mut notes);
+    let account = account_env(input, spec, &mut notes);
     if input.worktree_tab
         && let (Some(grant), Some(cli)) = (input.trust, TrustCli::from_wiring(wiring))
     {
@@ -187,10 +187,8 @@ fn prepare_with(
         }
     };
 
-    let house_style =
-        profile.house_style.then(|| soft("house style", house_style::ensure(paths))).flatten().map(
-            |shared| soft("progress report", write_agent_style(input, &shared)).unwrap_or(shared),
-        );
+    let house_style = soft("house style", house_style::ensure(paths))
+        .map(|shared| soft("progress report", write_agent_style(input, &shared)).unwrap_or(shared));
     let copilot_instructions_dir =
         house_style.as_ref().filter(|_| wiring == Wiring::Copilot).and_then(|file| {
             let dir = paths.tab_copilot_instructions_dir(input.repo, input.tab);
@@ -243,7 +241,7 @@ fn prepare_with(
         let (system, defaults) = gemini_system_files(&|key| std::env::var_os(key));
         match read_json_object(&system) {
             Ok(base) => {
-                if let Some(json) = gemini_system_settings(profile, &ctx, base.as_ref()) {
+                if let Some(json) = gemini_system_settings(&ctx, base.as_ref()) {
                     let file =
                         paths.tab_state_dir(input.repo, input.tab).join(GEMINI_SETTINGS_FILE);
                     ctx.gemini_settings =
@@ -260,8 +258,8 @@ fn prepare_with(
         }
     }
     let mut launch = match resume {
-        Some(id) => resume_command(input.agent, profile, id, &ctx)?,
-        None => launch_command(input.agent, profile, &ctx)?,
+        Some(id) => resume_command(input.agent, spec, id, &ctx)?,
+        None => launch_command(input.agent, spec, &ctx)?,
     };
 
     if wiring == Wiring::Gemini && input.worktree_tab {
@@ -287,17 +285,17 @@ fn prepare_with(
             }
         }
     }
-    Ok(Prepared { launch, env, setup: profile.setup.clone(), notes })
+    Ok(Prepared { launch, env, setup: String::new(), notes })
 }
 
-/// The variable and folder of the profile's account, with the folder made and the shared items
+/// The variable and folder of the launch's account, with the folder made and the shared items
 /// linked into it. `None` without an account or for a CLI with no config folder variable.
 fn account_env(
     input: &PrepareInput,
-    profile: &LaunchSpec,
+    spec: &LaunchSpec,
     notes: &mut Vec<String>,
 ) -> Option<(String, String)> {
-    let id = profile.account.as_deref().filter(|id| !id.is_empty())?;
+    let id = spec.account.as_deref().filter(|id| !id.is_empty())?;
     let (cli, shared) = match input.agent.wiring {
         Wiring::Claude => ("claude", input.paths.claude_dir().to_path_buf()),
         Wiring::Codex => ("codex", input.paths.codex_dir()),
@@ -373,7 +371,7 @@ fn write_agent_style(input: &PrepareInput, shared: &Path) -> std::io::Result<Pat
     let mut text = house_style::compose_for_cli(
         &std::fs::read_to_string(shared)?,
         checklist::for_repo(paths, input.repo).as_deref(),
-        house_style::Role::of(input.profile.level),
+        house_style::Role::of(input.spec.level),
         TurnEnd::of(input.agent.wiring),
         input.worktree_tab.then(|| workflow_detect::profile_for(paths, input.repo)),
         input.presence,
@@ -397,8 +395,7 @@ fn write_agent_style(input: &PrepareInput, shared: &Path) -> std::io::Result<Pat
 pub fn preview(input: &PrepareInput) -> Result<Launch, LaunchError> {
     let paths = input.paths;
     let wiring = input.agent.wiring;
-    let house_style =
-        input.profile.house_style.then(|| paths.tab_house_style_file(input.repo, input.tab));
+    let house_style = Some(paths.tab_house_style_file(input.repo, input.tab));
     let copilot_dir = (house_style.is_some() && wiring == Wiring::Copilot)
         .then(|| paths.tab_copilot_instructions_dir(input.repo, input.tab));
     let mcp = input
@@ -410,7 +407,7 @@ pub fn preview(input: &PrepareInput) -> Result<Launch, LaunchError> {
         .then(|| paths.tab_copilot_plugin_dir(input.repo, input.tab));
     ctx.gemini_settings = (wiring == Wiring::Gemini
         && input.worktree_tab
-        && gemini_system_settings(input.profile, &ctx, None).is_some())
+        && gemini_system_settings(&ctx, None).is_some())
     .then(|| GeminiSettingsFiles {
         settings: paths.tab_state_dir(input.repo, input.tab).join(GEMINI_SETTINGS_FILE),
         defaults: gemini_system_files(&|key| std::env::var_os(key)).1,
@@ -419,7 +416,7 @@ pub fn preview(input: &PrepareInput) -> Result<Launch, LaunchError> {
         .then(|| paths.tab_state_dir(input.repo, input.tab).join(HOOK_HEADERS_FILE));
     ctx.settings_file = (wiring == Wiring::Claude && claude_settings_json(&ctx).is_some())
         .then(|| paths.tab_state_dir(input.repo, input.tab).join(CLAUDE_SETTINGS_FILE));
-    let mut launch = launch_command(input.agent, input.profile, &ctx)?;
+    let mut launch = launch_command(input.agent, input.spec, &ctx)?;
     launch.args.extend(task_args(wiring, input.task));
     Ok(launch)
 }
@@ -578,9 +575,7 @@ mod tests {
             model: None,
             effort: None,
             level,
-            setup: String::new(),
             extra_args: ArgList::default(),
-            house_style: true,
             account: None,
         }
     }
@@ -612,7 +607,7 @@ mod tests {
             prepare(&PrepareInput {
                 paths: &self.paths,
                 agent: table.get(agent).unwrap(),
-                profile,
+                spec: profile,
                 repo: Path::new("/work/web"),
                 tab: "brave-otter",
                 dir: &self.dir,
@@ -734,16 +729,6 @@ mod tests {
     }
 
     #[test]
-    fn house_style_off_adds_no_file_and_no_flag() {
-        let fx = Fixture::new();
-        let mut plain = profile("claude", Level::Edits);
-        plain.house_style = false;
-        let prepared = fx.run("claude", &plain, true, "", None).unwrap();
-        assert!(!prepared.launch.args.contains(&"--append-system-prompt-file".to_owned()));
-        assert!(!fx.paths.house_style_file().exists());
-    }
-
-    #[test]
     fn a_house_style_that_cannot_be_written_becomes_a_note_not_a_failure() {
         let fx = Fixture::new();
         std::fs::create_dir_all(fx.paths.config_dir().parent().unwrap()).unwrap();
@@ -862,7 +847,7 @@ mod tests {
         prepare(&PrepareInput {
             paths: &fx.paths,
             agent: table.get("claude").unwrap(),
-            profile: &p,
+            spec: &p,
             repo: repo.path(),
             tab: "brave-otter",
             dir: &fx.dir,
@@ -952,7 +937,7 @@ mod tests {
             let input = PrepareInput {
                 paths: &fx.paths,
                 agent: table.get(id).unwrap(),
-                profile: &p,
+                spec: &p,
                 repo: Path::new("/work/web"),
                 tab: "brave-otter",
                 dir: &fx.dir,
@@ -1262,7 +1247,7 @@ mod tests {
         PrepareInput {
             paths: &fx.paths,
             agent: table.get(agent).unwrap(),
-            profile,
+            spec: profile,
             repo: Path::new("/work/web"),
             tab: "brave-otter",
             dir: &fx.dir,
@@ -1581,7 +1566,6 @@ mod tests {
         let old = worktree.join(".gemini/settings.json");
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         let generated = gemini_system_settings(
-            &gemini,
             &LaunchCtx { hooks: Some(listener()), ..LaunchCtx::default() },
             None,
         )
@@ -1622,9 +1606,9 @@ mod tests {
     #[test]
     fn the_script_runs_setup_then_replaces_the_shell_with_the_agent_and_falls_back_to_a_shell() {
         let fx = Fixture::new();
-        let mut with_setup = profile("claude", Level::Edits);
-        with_setup.setup = "npm ci\n\n  npm run build  ".into();
-        let prepared = fx.run("claude", &with_setup, true, "it's done", None).unwrap();
+        let mut prepared =
+            fx.run("claude", &profile("claude", Level::Edits), true, "it's done", None).unwrap();
+        prepared.setup = "npm ci\n\n  npm run build  ".into();
         let script = prepared.script("/bin/zsh");
         assert!(
             script.starts_with(
@@ -1698,7 +1682,7 @@ mod tests {
             prepare(&PrepareInput {
                 paths: &fx.paths,
                 agent: table.get("claude").unwrap(),
-                profile: &profile("claude", Level::Edits),
+                spec: &profile("claude", Level::Edits),
                 repo: &repo,
                 tab: "brave-otter",
                 dir: &fx.dir,

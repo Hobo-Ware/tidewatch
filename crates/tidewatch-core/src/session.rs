@@ -85,9 +85,15 @@ pub struct SavedAgentTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub agent: String,
-    /// The `profiles.toml` key, or the profile's display name.
-    pub profile: String,
-    /// The level the tab ran at, which may differ from the profile's default.
+    /// The profile of a session saved before providers: a `profiles.toml` key or its display name.
+    /// Read so such a tab reopens with that profile's model and effort; never written.
+    #[serde(default, skip_serializing)]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// The level the tab ran at, which may differ from the provider's default.
     pub level: Level,
     /// The id Tidewatch passed with `--session-id`. Codex takes none, so it is filled in later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -110,7 +116,7 @@ pub struct SavedAgentTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_key: Option<String>,
     /// The account the agent started with. Its sessions live in that account's folder, so a
-    /// resume uses it even when the profile has moved to another account since.
+    /// resume uses it even when the provider's default has moved to another account since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
 }
@@ -285,7 +291,9 @@ mod tests {
             dir: PathBuf::from("/root/web-ab12cd/brave-otter"),
             branch: branch.map(str::to_owned),
             agent: "claude".into(),
-            profile: "builder".into(),
+            profile: None,
+            model: None,
+            effort: None,
             level: Level::Edits,
             session_id: Some("0c2cbc96-1111-4222-8333-444455556666".into()),
             stages: None,
@@ -403,7 +411,9 @@ mod tests {
                     dir: PathBuf::from("/work/web"),
                     branch: None,
                     agent: "codex".into(),
-                    profile: "codex-builder".into(),
+                    profile: None,
+                    model: None,
+                    effort: None,
                     level: Level::Plan,
                     session_id: None,
                     stages: None,
@@ -480,6 +490,48 @@ mod tests {
         let loaded: Session = toml::from_str(old).unwrap();
         assert!(matches!(loaded.windows[0].tabs[0], SavedTab::Agent(_)));
         assert!(!toml::to_string(&loaded).unwrap().contains("remote"));
+    }
+
+    #[test]
+    fn a_tab_keeps_its_model_and_effort_and_an_older_tabs_profile_is_read_but_never_written() {
+        let mut tab = SavedAgentTab {
+            dir: PathBuf::from("/a"),
+            branch: None,
+            agent: "claude".into(),
+            profile: None,
+            model: Some("haiku".into()),
+            effort: Some("xhigh".into()),
+            level: Level::Plan,
+            session_id: None,
+            stages: None,
+            crashed: false,
+            folder_repo: None,
+            chosen_name: None,
+            state_key: None,
+            account: None,
+        };
+        let session = Session {
+            windows: vec![SavedWindow {
+                tabs: vec![SavedTab::Agent(Box::new(tab.clone()))],
+                ..window()
+            }],
+        };
+        let text = toml::to_string(&session).unwrap();
+        assert!(
+            text.contains("model = \"haiku\"") && text.contains("effort = \"xhigh\""),
+            "{text}"
+        );
+        assert_eq!(toml::from_str::<Session>(&text).unwrap(), session);
+
+        let old = "[[window]]\ndir = \"/a\"\n[[window.tab]]\nkind = \"agent\"\ndir = \"/a\"\n\
+                   agent = \"claude\"\nprofile = \"scanner\"\nlevel = \"plan\"\n";
+        let loaded: Session = toml::from_str(old).unwrap();
+        let SavedTab::Agent(read) = &loaded.windows[0].tabs[0] else { panic!("an agent tab") };
+        tab.profile = Some("scanner".into());
+        tab.model = None;
+        tab.effort = None;
+        assert_eq!(**read, tab);
+        assert!(!toml::to_string(&loaded).unwrap().contains("scanner"));
     }
 
     #[test]

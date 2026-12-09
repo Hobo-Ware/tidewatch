@@ -219,7 +219,7 @@ pub fn launch_command(
     }
 
     let mut env = Vec::new();
-    let house_style = profile.house_style.then_some(ctx.house_style.as_deref()).flatten();
+    let house_style = ctx.house_style.as_deref();
     match agent.wiring {
         Wiring::Claude => claude_wiring(ctx, house_style, &mut args),
         Wiring::Codex => codex_wiring(agent, ctx, house_style, &mut args, &mut env),
@@ -504,11 +504,7 @@ pub fn copilot_plugin_files(listener: &HookListener) -> [(&'static str, String);
 
 /// Gemini merges this system file over the repo's settings, so `base` (the system file already in place) is kept inside it.
 #[must_use]
-pub fn gemini_system_settings(
-    profile: &LaunchSpec,
-    ctx: &LaunchCtx,
-    base: Option<&Value>,
-) -> Option<String> {
+pub fn gemini_system_settings(ctx: &LaunchCtx, base: Option<&Value>) -> Option<String> {
     let mut ours = serde_json::Map::new();
     if let Some(listener) = &ctx.hooks {
         let command = curl_hook_command(&listener.hook_url("gemini"), &listener.bearer());
@@ -534,8 +530,7 @@ pub fn gemini_system_settings(
         .house_style
         .as_deref()
         .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned())
-        .filter(|_| profile.house_style);
+        .map(|name| name.to_string_lossy().into_owned());
     if let Some(name) = house_name {
         ours.insert(
             "context".into(),
@@ -587,9 +582,7 @@ mod tests {
             model: None,
             effort: None,
             level,
-            setup: String::new(),
             extra_args: crate::agents::ArgList::default(),
-            house_style: true,
             account: None,
         }
     }
@@ -866,14 +859,6 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_can_switch_the_house_style_off() {
-        let mut p = profile("claude", Level::Plan);
-        p.house_style = false;
-        let args = run("claude", &p, &full_ctx()).args;
-        assert!(!args.iter().any(|a| a == "--append-system-prompt-file"));
-    }
-
-    #[test]
     fn copilot_gets_mcp_allow_and_instructions_dir() {
         let launch = run("copilot", &profile("copilot", Level::Edits), &full_ctx());
         let at = launch.args.iter().position(|a| a == "--additional-mcp-config").unwrap();
@@ -938,10 +923,8 @@ mod tests {
 
     #[test]
     fn gemini_settings_carry_hooks_trusted_mcp_and_the_context_file_list() {
-        let json: Value = serde_json::from_str(
-            &gemini_system_settings(&profile("gemini", Level::Plan), &full_ctx(), None).unwrap(),
-        )
-        .unwrap();
+        let json: Value =
+            serde_json::from_str(&gemini_system_settings(&full_ctx(), None).unwrap()).unwrap();
         for event in GEMINI_HOOK_EVENTS {
             let hook = &json["hooks"][event][0]["hooks"][0];
             assert_eq!(hook["type"], "command", "{event}");
@@ -963,18 +946,12 @@ mod tests {
     #[test]
     fn gemini_settings_are_gated_and_empty_means_nothing_to_write() {
         let bare = worktree_ctx();
-        assert_eq!(gemini_system_settings(&profile("gemini", Level::Plan), &bare, None), None);
+        assert_eq!(gemini_system_settings(&bare, None), None);
         let hooks_only = LaunchCtx { hooks: Some(listener()), ..worktree_ctx() };
-        let json: Value = serde_json::from_str(
-            &gemini_system_settings(&profile("gemini", Level::Plan), &hooks_only, None).unwrap(),
-        )
-        .unwrap();
+        let json: Value =
+            serde_json::from_str(&gemini_system_settings(&hooks_only, None).unwrap()).unwrap();
         assert!(json.get("mcpServers").is_none());
         assert!(json.get("context").is_none());
-        let mut style_off_profile = profile("gemini", Level::Plan);
-        style_off_profile.house_style = false;
-        let style_off = gemini_system_settings(&style_off_profile, &full_ctx(), None).unwrap();
-        assert!(!style_off.contains("fileName"));
     }
 
     #[test]
@@ -988,11 +965,9 @@ mod tests {
             "context": { "fileName": ["CORP.md", "AGENTS.md"] },
             "security": { "auth": { "selectedType": "oauth-personal" } },
         });
-        let merged: Value = serde_json::from_str(
-            &gemini_system_settings(&profile("gemini", Level::Plan), &full_ctx(), Some(&base))
-                .unwrap(),
-        )
-        .unwrap();
+        let merged: Value =
+            serde_json::from_str(&gemini_system_settings(&full_ctx(), Some(&base)).unwrap())
+                .unwrap();
         let before_tool = merged["hooks"]["BeforeTool"].as_array().unwrap();
         assert_eq!(before_tool.len(), 2);
         assert_eq!(before_tool[0]["hooks"][0]["command"], "audit");

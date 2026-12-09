@@ -1,7 +1,7 @@
 //! Session restore (PLAN.md, D11): what to do with each saved tab at the next launch, and the
 //! command that reopens an agent's session.
 //!
-//! [`plan`] is pure: it reads the saved [`Session`], the agent table, the profiles and a [`Disk`]
+//! [`plan`] is pure: it reads the saved [`Session`], the agent table, the provider defaults and a [`Disk`]
 //! that answers what exists now. [`RealDisk`] is the real answer; tests use a fake. The rules:
 //!
 //! - A tab whose repo, folder or worktree is gone is skipped: nothing is left to open it in. A
@@ -12,9 +12,10 @@
 //!   the setting alike, YOLO included; a YOLO tab resumes with its YOLO flags.
 //! - An agent tab resumes at the level its Claude session file says it last ran at, else at its
 //!   saved level (`Disk::running_level`).
-//! - An agent tab resumes only when its agent is installed, its profile still runs that agent, it
-//!   has a session id, the CLI's session file exists, and no earlier tab claimed the same session.
+//! - An agent tab resumes only when its agent is installed, it has a session id, the CLI's session file exists, and no earlier tab claimed the same session.
 //!   Anything else reopens as a plain shell in the worktree, with the reason as a note.
+//! - A tab saved by a version that had profiles names one; its model, effort and extra arguments come
+//!   from that profile's table when the file still has it, else from the provider's defaults.
 //! - A tab saved with a workflow run (a retired feature) reopens as a plain shell with a note.
 //! - A moved repo is repaired first with [`repair_moved`], which gives the window its new folder.
 //!
@@ -49,8 +50,6 @@ pub enum Reason {
     ResumeOff,
     AgentUnknown(String),
     AgentMissing(String),
-    ProfileGone(String),
-    ProfileChanged { profile: String, agent: String },
     NotResumable(String),
     NoSessionId,
     TranscriptMissing,
@@ -69,10 +68,6 @@ impl Reason {
             Self::ResumeOff => "resuming agents is turned off in Settings".into(),
             Self::AgentUnknown(id) => format!("agent `{id}` is not configured"),
             Self::AgentMissing(id) => format!("`{id}` is not installed"),
-            Self::ProfileGone(name) => format!("profile `{name}` no longer exists"),
-            Self::ProfileChanged { profile, agent } => {
-                format!("profile `{profile}` no longer runs `{agent}`")
-            }
             Self::NotResumable(id) => format!("`{id}` cannot resume a session"),
             Self::NoSessionId => "no session id was recorded".into(),
             Self::TranscriptMissing => "its session file is gone".into(),
@@ -159,7 +154,7 @@ impl Disk for RealDisk {
 /// What the planner knows besides the disk.
 pub struct RestoreEnv<'a> {
     pub agents: &'a AgentTable,
-    pub profiles: &'a Providers,
+    pub providers: &'a Providers,
     /// Ids of the agents whose binary was found (`AgentTable::found_on_path`).
     pub installed: &'a [String],
     pub resume: ResumeAgents,
@@ -176,7 +171,7 @@ pub enum TabAction {
     ShellInstead(Reason),
     /// Start the agent with `resume_command`, or type it and leave Enter to the user (`how`).
     /// `profile` carries the level the tab ran at.
-    ResumeAgent { agent: String, profile: Box<LaunchSpec>, session_id: String, how: Resume },
+    ResumeAgent { agent: String, spec: Box<LaunchSpec>, session_id: String, how: Resume },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,18 +418,6 @@ fn agent_resume(
     if !env.installed.contains(&tab.agent) {
         return Err(Reason::AgentMissing(tab.agent.clone()));
     }
-    let profile = env
-        .profiles
-        .profile
-        .get(&tab.profile)
-        .or_else(|| env.profiles.profile.values().find(|p| p.name == tab.profile))
-        .ok_or_else(|| Reason::ProfileGone(tab.profile.clone()))?;
-    if profile.agent != tab.agent {
-        return Err(Reason::ProfileChanged {
-            profile: tab.profile.clone(),
-            agent: tab.agent.clone(),
-        });
-    }
     let form = agent.resume.ok_or_else(|| Reason::NotResumable(tab.agent.clone()))?;
     let id = tab.session_id.as_deref().filter(|id| !id.is_empty()).ok_or(Reason::NoSessionId)?;
     if !disk.transcript_exists(&tab.agent, &tab.dir, id) {
@@ -452,10 +435,36 @@ fn agent_resume(
     }
     Ok(TabAction::ResumeAgent {
         agent: tab.agent.clone(),
-        profile: Box::new(LaunchSpec { level, account: tab.account.clone(), ..profile.clone() }),
+        spec: Box::new(saved_spec(tab, agent, env.providers, level)),
         session_id: id.to_owned(),
         how,
     })
+}
+
+/// The launch a saved tab reopens with: the model and effort it ran with, at `level`, on its account.
+fn saved_spec(
+    tab: &SavedAgentTab,
+    agent: &Agent,
+    providers: &Providers,
+    level: Level,
+) -> LaunchSpec {
+    let mut spec = providers.spec(agent);
+    match tab.profile.as_deref() {
+        None => {
+            spec.model.clone_from(&tab.model);
+            spec.effort.clone_from(&tab.effort);
+        }
+        Some(key) => {
+            if let Some(profile) = providers.legacy_profile(key).filter(|p| p.agent == tab.agent) {
+                spec.model.clone_from(&profile.model);
+                spec.effort.clone_from(&profile.effort);
+                spec.extra_args.clone_from(&profile.extra_args);
+            }
+        }
+    }
+    spec.level = level;
+    spec.account.clone_from(&tab.account);
+    spec
 }
 
 /// Startup pass for a repo that moved. When no window of the session has `opened` as its folder
@@ -551,6 +560,7 @@ mod tests {
     use super::*;
     use crate::agents::{AgentOverride, ArgList};
     use crate::launch::{GeminiSettingsFiles, HookListener};
+    use crate::providers::{LegacyProfile, ProviderDefaults};
     use crate::resume_mode::Why;
 
     const ID_C: &str = "0c2cbc96-1111-4222-8333-444455556666";
@@ -570,25 +580,38 @@ mod tests {
             model: None,
             effort: None,
             level,
-            setup: String::new(),
             extra_args: ArgList::default(),
-            house_style: true,
             account: None,
         }
     }
 
-    fn profiles() -> Providers {
-        let profile_map: BTreeMap<String, LaunchSpec> = [
-            ("builder", profile("claude", Level::Edits)),
-            ("gem", profile("gemini", Level::Edits)),
-            ("cop", profile("copilot", Level::Edits)),
-            ("cdx", profile("codex", Level::Edits)),
-            ("mine", profile("mine", Level::Edits)),
+    fn legacy(agent: &str, model: Option<&str>, effort: Option<&str>) -> LegacyProfile {
+        LegacyProfile {
+            name: format!("{agent} profile"),
+            agent: agent.into(),
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+            level: Level::Edits,
+            extra_args: ArgList::default(),
+            account: None,
+        }
+    }
+
+    fn providers() -> Providers {
+        let legacy: BTreeMap<String, LegacyProfile> = [
+            ("builder", legacy("claude", Some("opus"), Some("medium"))),
+            ("scanner", legacy("claude", Some("haiku"), Some("xhigh"))),
+            ("gem", legacy("gemini", None, None)),
+            ("cop", legacy("copilot", None, None)),
+            ("cdx", legacy("codex", None, None)),
+            ("mine", legacy("mine", None, None)),
         ]
         .into_iter()
         .map(|(id, p)| (id.to_owned(), p))
         .collect();
-        Providers { profile: profile_map, agent: BTreeMap::new(), account: BTreeMap::new() }
+        let mut providers = Providers { legacy, ..Providers::default() };
+        providers.legacy.get_mut("scanner").unwrap().name = "Scanner".into();
+        providers
     }
 
     fn table() -> AgentTable {
@@ -654,11 +677,28 @@ mod tests {
         level: Level,
         id: Option<&str>,
     ) -> SavedTab {
+        let mut tab = new_agent_tab(name, agent, None, None, level, id);
+        if let SavedTab::Agent(saved) = &mut tab {
+            saved.profile = Some(profile.into());
+        }
+        tab
+    }
+
+    fn new_agent_tab(
+        name: &str,
+        agent: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        level: Level,
+        id: Option<&str>,
+    ) -> SavedTab {
         SavedTab::Agent(Box::new(SavedAgentTab {
             dir: PathBuf::from(wt(name)),
             branch: Some(format!("agent/{name}")),
             agent: agent.into(),
-            profile: profile.into(),
+            profile: None,
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
             level,
             session_id: id.map(str::to_owned),
             stages: None,
@@ -694,8 +734,9 @@ mod tests {
         crash_loop: bool,
     ) -> WindowPlan {
         let table = table();
-        let profiles = profiles();
-        let env = RestoreEnv { agents: &table, profiles: &profiles, installed, resume, crash_loop };
+        let providers = providers();
+        let env =
+            RestoreEnv { agents: &table, providers: &providers, installed, resume, crash_loop };
         plan_window(window, &env, disk)
     }
 
@@ -704,15 +745,20 @@ mod tests {
     }
 
     fn resume(agent: &str, level: Level, id: &str) -> TabAction {
-        let key = match agent {
-            "claude" => "builder",
-            "gemini" => "gem",
-            "copilot" => "cop",
-            _ => "cdx",
+        let (model, effort) = match agent {
+            "claude" => (Some("opus"), Some("medium")),
+            _ => (None, None),
+        };
+        let table = table();
+        let spec = LaunchSpec {
+            level,
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+            ..providers().spec(table.get(agent).unwrap())
         };
         TabAction::ResumeAgent {
             agent: agent.into(),
-            profile: Box::new(LaunchSpec { level, ..profiles().profile[key].clone() }),
+            spec: Box::new(spec),
             session_id: id.into(),
             how: Resume::Run,
         }
@@ -866,22 +912,25 @@ mod tests {
     fn a_yolo_tab_is_run_at_the_level_it_ran_at_like_every_other_tab() {
         let tabs = vec![agent_tab("a-claude", "claude", "builder", Level::Yolo, Some(ID_C))];
         let plan = plan_with(&window(tabs), &everything_installed(), &disk_for_all());
-        let TabAction::ResumeAgent { profile, how, .. } = &plan.tabs[0].action else {
+        let TabAction::ResumeAgent { spec, how, .. } = &plan.tabs[0].action else {
             panic!("{:?}", plan.tabs[0].action)
         };
-        assert_eq!(profile.level, Level::Yolo);
+        assert_eq!(spec.level, Level::Yolo);
         assert_eq!(*how, Resume::Run);
         assert_eq!(plan.tabs[0].note(), None);
     }
 
     #[test]
-    fn a_tab_resumes_on_the_account_it_started_with_whatever_the_profile_says_now() {
+    fn a_tab_resumes_on_the_account_it_started_with_whatever_the_default_says_now() {
         let table = table();
-        let mut profiles = profiles();
-        profiles.profile.get_mut("builder").unwrap().account = Some("personal".into());
+        let mut providers = providers();
+        providers.provider.insert(
+            "claude".into(),
+            ProviderDefaults { account: Some("personal".into()), ..ProviderDefaults::default() },
+        );
         let env = RestoreEnv {
             agents: &table,
-            profiles: &profiles,
+            providers: &providers,
             installed: &everything_installed(),
             resume: ResumeAgents::Auto,
             crash_loop: false,
@@ -892,10 +941,10 @@ mod tests {
                 agent.account = saved.map(str::to_owned);
             }
             let plan = plan_window(&window(vec![tab]), &env, &disk_for_all());
-            let TabAction::ResumeAgent { profile, .. } = &plan.tabs[0].action else {
+            let TabAction::ResumeAgent { spec, .. } = &plan.tabs[0].action else {
                 panic!("{:?}", plan.tabs[0].action)
             };
-            assert_eq!(profile.account.as_deref(), saved);
+            assert_eq!(spec.account.as_deref(), saved);
         }
     }
 
@@ -904,7 +953,9 @@ mod tests {
             dir: PathBuf::from(REPO),
             branch: None,
             agent: "claude".into(),
-            profile: "builder".into(),
+            profile: None,
+            model: None,
+            effort: None,
             level,
             session_id: Some(ID_C.into()),
             stages: None,
@@ -965,10 +1016,10 @@ mod tests {
             }
             let plan = plan_with(&window(vec![tab]), &everything_installed(), &disk);
             let acted = actions(&plan);
-            let [TabAction::ResumeAgent { profile, how: got, .. }] = acted.as_slice() else {
+            let [TabAction::ResumeAgent { spec, how: got, .. }] = acted.as_slice() else {
                 panic!("{what}: {:?}", plan.tabs[0].action)
             };
-            assert_eq!((profile.level, *got), (level, how), "{what}");
+            assert_eq!((spec.level, *got), (level, how), "{what}");
         }
     }
 
@@ -983,12 +1034,6 @@ mod tests {
                 vec!["gemini".to_owned()],
                 disk_for_all(),
                 Some(Reason::AgentMissing("claude".into())),
-            ),
-            (
-                yolo("gem"),
-                everything_installed(),
-                disk_for_all(),
-                Some(Reason::ProfileChanged { profile: "gem".into(), agent: "claude".into() }),
             ),
             (
                 yolo("builder"),
@@ -1019,16 +1064,70 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_of_a_removed_yolo_profile_reopens_as_a_shell_whatever_level_it_ran_at() {
+    fn a_tab_of_a_removed_profile_resumes_on_the_providers_defaults_at_the_level_it_ran_at() {
         for level in [Level::Yolo, Level::Auto] {
             let tabs = vec![agent_tab("a-claude", "claude", "builder-yolo", level, Some(ID_C))];
             let plan = plan_with(&window(tabs), &everything_installed(), &disk_for_all());
+            let TabAction::ResumeAgent { spec, .. } = &plan.tabs[0].action else {
+                panic!("{:?}", plan.tabs[0].action)
+            };
             assert_eq!(
-                plan.tabs[0].action,
-                TabAction::ShellInstead(Reason::ProfileGone("builder-yolo".into())),
-                "{level:?}"
+                (spec.model.as_deref(), spec.effort.as_deref(), spec.level),
+                (None, None, level)
             );
-            assert!(plan.tabs[0].note().is_some());
+        }
+    }
+
+    #[test]
+    fn a_profile_naming_another_agent_is_ignored_and_the_tabs_own_agent_resumes() {
+        let tabs = vec![agent_tab("a-claude", "claude", "gem", Level::Edits, Some(ID_C))];
+        let plan = plan_with(&window(tabs), &everything_installed(), &disk_for_all());
+        let TabAction::ResumeAgent { agent, spec, .. } = &plan.tabs[0].action else {
+            panic!("{:?}", plan.tabs[0].action)
+        };
+        assert_eq!(
+            (agent.as_str(), spec.agent.as_str(), spec.model.as_deref()),
+            ("claude", "claude", None)
+        );
+    }
+
+    #[test]
+    fn a_tab_saved_by_an_older_version_reopens_with_its_profiles_model_effort_level_and_agent() {
+        let cases = [
+            ("builder", Level::Yolo, "claude", Some("opus"), Some("medium")),
+            ("scanner", Level::Plan, "claude", Some("haiku"), Some("xhigh")),
+            ("Scanner", Level::Plan, "claude", Some("haiku"), Some("xhigh")),
+            ("gem", Level::Edits, "gemini", None, None),
+        ];
+        for (profile, level, agent, model, effort) in cases {
+            let tabs = vec![agent_tab("a-claude", agent, profile, level, Some(ID_C))];
+            let disk = disk_for_all().transcript(agent, ID_C);
+            let plan = plan_with(&window(tabs), &everything_installed(), &disk);
+            let TabAction::ResumeAgent { agent: got, spec, .. } = &plan.tabs[0].action else {
+                panic!("{profile}: {:?}", plan.tabs[0].action)
+            };
+            assert_eq!(
+                (got.as_str(), spec.model.as_deref(), spec.effort.as_deref(), spec.level),
+                (agent, model, effort, level),
+                "{profile}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tab_saved_by_this_version_reopens_with_the_model_and_effort_it_ran_with() {
+        let cases = [(Some("haiku"), Some("xhigh")), (Some("sonnet"), None), (None, None)];
+        for (model, effort) in cases {
+            let tabs =
+                vec![new_agent_tab("a-claude", "claude", model, effort, Level::Auto, Some(ID_C))];
+            let plan = plan_with(&window(tabs), &everything_installed(), &disk_for_all());
+            let TabAction::ResumeAgent { spec, .. } = &plan.tabs[0].action else {
+                panic!("{:?}", plan.tabs[0].action)
+            };
+            assert_eq!(
+                (spec.model.as_deref(), spec.effort.as_deref(), spec.level),
+                (model, effort, Level::Auto)
+            );
         }
     }
 
@@ -1043,7 +1142,9 @@ mod tests {
                 dir: PathBuf::from(wt("a-claude")),
                 branch: Some("agent/a-claude".into()),
                 agent: "claude".into(),
-                profile: profile.into(),
+                profile: Some(profile.into()),
+                model: None,
+                effort: None,
                 level,
                 session_id: id.map(str::to_owned),
                 stages: Some(PathBuf::from("/state/stages.json")),
@@ -1068,7 +1169,9 @@ mod tests {
             dir: PathBuf::from(wt("gone")),
             branch: Some("agent/gone".into()),
             agent: "claude".into(),
-            profile: "builder".into(),
+            profile: None,
+            model: None,
+            effort: None,
             level: Level::Edits,
             session_id: None,
             stages: Some(PathBuf::from("/state/stages.json")),
@@ -1091,14 +1194,6 @@ mod tests {
             (
                 agent_tab("a-claude", "ghost", "builder", Level::Edits, Some(ID_C)),
                 Reason::AgentUnknown("ghost".into()),
-            ),
-            (
-                agent_tab("a-claude", "claude", "deleted", Level::Edits, Some(ID_C)),
-                Reason::ProfileGone("deleted".into()),
-            ),
-            (
-                agent_tab("a-claude", "claude", "gem", Level::Edits, Some(ID_C)),
-                Reason::ProfileChanged { profile: "gem".into(), agent: "claude".into() },
             ),
             (agent_tab("a-claude", "claude", "builder", Level::Edits, None), Reason::NoSessionId),
             (
@@ -1142,7 +1237,7 @@ mod tests {
     #[test]
     fn a_failed_check_does_not_claim_the_session_for_a_later_tab() {
         let tabs = vec![
-            agent_tab("a-claude", "claude", "deleted", Level::Edits, Some(ID_C)),
+            agent_tab("a-claude", "claude", "builder", Level::Edits, None),
             agent_tab("b-gemini", "claude", "builder", Level::Edits, Some(ID_C)),
         ];
         let plan = plan_with(&window(tabs), &everything_installed(), &disk_for_all());
@@ -1156,7 +1251,9 @@ mod tests {
                 dir: PathBuf::from("/scratch"),
                 branch: None,
                 agent: "gemini".into(),
-                profile: "gem".into(),
+                profile: None,
+                model: None,
+                effort: None,
                 level: Level::Edits,
                 session_id: Some(id.into()),
                 stages: None,
@@ -1192,11 +1289,11 @@ mod tests {
             disk
         };
         let table = table();
-        let profiles = profiles();
+        let providers = providers();
         let installed = everything_installed();
         let env = RestoreEnv {
             agents: &table,
-            profiles: &profiles,
+            providers: &providers,
             installed: &installed,
             resume: ResumeAgents::Auto,
             crash_loop: false,
