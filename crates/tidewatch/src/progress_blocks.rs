@@ -1,9 +1,9 @@
-//! The Progress panel's blocks under the title: Waiting on you, the status line's parts, the steps
-//! (by stage for an older ledger; a typed report's lane headings and calm step rows) with each
-//! step's day tag, and the Not verified and Verified lists.
+//! The Progress panel's blocks under the title: the status line's parts, the steps (by stage for
+//! an older ledger; one flat list for a typed report) with each step's tag, and the Decisions, Not
+//! verified and Verified lists.
 
 use egui::epaint::text::TextFormat;
-use egui::{Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
 use tidewatch_core::civil_date::Date;
 use tidewatch_core::panel_state::{CheckSeen, MarkSeen};
 use tidewatch_core::progress::{Entry, Mark};
@@ -11,22 +11,20 @@ use tidewatch_core::progress::{Entry, Mark};
 use crate::brand;
 use crate::link_text::Text;
 use crate::panel_blocks::{self, Blocks, Proof, QUIET_PREFIX};
-use crate::progress_model::{
-    Asked, ItemRow, LaneKind, Now, StageRows, StepTag, Tag, TagTone, step_tag,
-};
+use crate::progress_model::{ItemRow, Now, StageRows, StepTag, Tag, TagTone, step_tag};
 use crate::progress_ring::paint_mark;
-use crate::progress_sections::when_look;
+use crate::progress_sections::{Ink, flat_look};
 use crate::progress_view::flow;
 use crate::screen_kit::{
-    Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, heading, mono, paint_tag, tag_width,
+    Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, heading, paint_tag, tag_width,
 };
 
 pub(crate) const MARK_W: f32 = 18.0;
 const TEXT_X: f32 = MARK_W + 12.0;
 const MIN_TEXT_W: f32 = 60.0;
 const ROW_GAP: f32 = 10.0;
-const CARD_PAD: f32 = 12.0;
 const LABEL_H: f32 = 22.0;
+const SMALL_LABEL_H: f32 = 18.0;
 const TAG_CHARS: usize = 28;
 const TAG_PAD: f32 = 7.0;
 const TAG_GAP: f32 = 10.0;
@@ -34,7 +32,6 @@ const MIN_BESIDE: f32 = 96.0;
 const STAGE_CHARS: usize = 16;
 const CHIP_GAP: f32 = 8.0;
 const META_GAP: f32 = 4.0;
-pub(crate) const LIST_LIMIT: usize = 4;
 
 /// How a block draws: its column, whether labels stack over values, and whether it holds a report
 /// from the last turn.
@@ -55,66 +52,28 @@ fn format(font: FontId, ink: Color32) -> TextFormat {
     TextFormat::simple(font, ink)
 }
 
-/// The label of a section: 13 px semibold, with its count when it has one.
-pub(crate) fn section_label(ui: &mut Ui, column: Column, text: &str, count: Option<usize>) {
+/// The label of a stage: 13 px semibold.
+pub(crate) fn section_label(ui: &mut Ui, column: Column, text: &str) {
     let painter = ui.painter().clone();
     let ink = column.ink(brand::soft());
     let galley = painter.layout_no_wrap(text.to_owned(), heading(TEXT_SECONDARY), ink);
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
-    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-    let right = at.x + galley.size().x;
-    painter.galley(at, galley, ink);
-    if let Some(count) = count {
-        let number =
-            painter.layout_no_wrap(count.to_string(), body(TEXT_SECONDARY), brand::muted());
-        painter.galley(
-            pos2(right + 8.0, rect.center().y - number.size().y / 2.0),
-            number,
-            brand::muted(),
-        );
-    }
+    painter.galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
 }
 
-/// Waiting on you: the question, and where to answer it.
-pub(crate) fn asked_block(ui: &mut Ui, column: Column, asked: &Asked) {
+/// A small capitalised label over a block: `GOAL`, `DECISIONS`.
+pub(crate) fn small_label(ui: &mut Ui, column: Column, text: &str) {
     let painter = ui.painter().clone();
-    let inner = (column.width - 2.0 * CARD_PAD).max(MIN_TEXT_W);
-    let label = painter.layout_no_wrap(
-        "Waiting on you".to_owned(),
-        heading(TEXT_SECONDARY),
-        brand::needs(),
-    );
-    let mut question = Text::new();
-    question.run(&asked.text, &format(body(TEXT_BODY), brand::text()));
-    let question = question.wrapped(inner, 4).lay_out(&painter);
-    let hint = asked.hint();
-    let mut note = Text::new();
-    note.run(&hint, &format(body(TEXT_SECONDARY), brand::muted()));
-    let note = note.wrapped(inner, 2).lay_out(&painter);
-    let height = 2.0 * CARD_PAD + label.size().y + 6.0 + question.size().y + 6.0 + note.size().y;
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    painter.rect(
-        rect,
-        CornerRadius::same(12),
-        brand::needs_fill(),
-        Stroke::new(1.0, brand::needs().gamma_multiply(0.45)),
-        StrokeKind::Inside,
-    );
-    let (left, mut y) = (rect.left() + CARD_PAD, rect.top() + CARD_PAD);
-    painter.circle_filled(pos2(left + 3.0, y + label.size().y / 2.0), 3.0, brand::needs());
-    let label_h = label.size().y;
-    painter.galley(pos2(left + 12.0, y), label, brand::needs());
-    y += label_h + 6.0;
-    let question_h = question.size().y;
-    question.paint_selectable(ui, ui.id().with("asked-question"), pos2(left, y), brand::text());
-    y += question_h + 6.0;
-    note.paint_selectable(ui, ui.id().with("asked-note"), pos2(left, y), brand::muted());
+    let ink = column.ink(brand::muted());
+    let galley = painter.layout_no_wrap(text.to_owned(), heading(TEXT_TAG), ink);
+    let (rect, _) = ui.allocate_exact_size(vec2(column.width, SMALL_LABEL_H), Sense::hover());
+    painter.galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
 }
 
-/// The parts of the Now block's second line: the steps done, how old the report is, what happened
-/// since. A turn gone quiet says so in place of the report's age.
-pub(crate) fn now_parts(now: &Now, blocks: &Blocks) -> Vec<String> {
-    let mut parts = Vec::new();
+/// The parts of the status line after the state word: where the plan stands, the steps done, how
+/// old the report is, what happened since. A turn gone quiet says so in place of the report's age.
+pub(crate) fn now_parts(now: &Now, position: Option<&str>, blocks: &Blocks) -> Vec<String> {
+    let mut parts: Vec<String> = position.map(str::to_owned).into_iter().collect();
     if let Some((done, total)) = now.steps {
         let noun = if total == 1 { "step" } else { "steps" };
         parts.push(format!("{done} of {total} {noun} done"));
@@ -195,6 +154,7 @@ fn draw_step(
         stage,
         wait: None,
         dot: false,
+        ink: if mark == Mark::Skipped { brand::faint() } else { brand::text() },
     };
     step_row(ui, column, &look, facts.time);
     mark == Mark::Doing
@@ -209,7 +169,7 @@ pub(crate) fn steps_block(ui: &mut Ui, column: Column, steps: &Steps<'_>) -> boo
         if index > 0 {
             ui.add_space(12.0);
         }
-        section_label(ui, column, &stage.title, None);
+        section_label(ui, column, &stage.title);
         for row in &stage.rows {
             spinning |= draw_step(ui, column, facts, (row, None));
         }
@@ -217,83 +177,45 @@ pub(crate) fn steps_block(ui: &mut Ui, column: Column, steps: &Steps<'_>) -> boo
     spinning
 }
 
-fn lane_ink(kind: LaneKind) -> Color32 {
-    match kind {
-        LaneKind::Doing => brand::working(),
-        LaneKind::NeedsYou => brand::needs(),
-        LaneKind::UpNext => brand::waiting(),
-        LaneKind::Done => brand::done(),
-        LaneKind::Parked => brand::faint(),
-    }
-}
-
-/// A lane's heading: its dot (or the one spinner of a lane under way), its name in capitals, its
-/// count and, when every row shares one stage, that stage's chip. Returns whether it spins.
-pub(crate) fn lane_heading(
-    ui: &mut Ui,
-    column: Column,
-    (kind, count): (LaneKind, usize),
-    (spin, chip): (Option<f64>, Option<&str>),
-) -> bool {
-    let painter = ui.painter().clone();
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
-    let mid = rect.center().y;
-    let lead = pos2(rect.left() + 4.0, mid);
-    if let Some(time) = spin {
-        paint_mark(&painter, lead, 11.0, Mark::Doing, time);
-    } else {
-        painter.circle_filled(lead, 3.5, column.ink(lane_ink(kind)));
-    }
-    let name_ink =
-        column.ink(if kind == LaneKind::Parked { brand::faint() } else { brand::soft() });
-    let name = painter.layout_no_wrap(kind.title().to_uppercase(), heading(TEXT_TAG), name_ink);
-    let at = pos2(rect.left() + 14.0, mid - name.size().y / 2.0);
-    let right = at.x + name.size().x;
-    painter.galley(at, name, name_ink);
-    let number =
-        painter.layout_no_wrap(count.to_string(), mono(TEXT_TAG), column.ink(brand::faint()));
-    let number_right = right + 8.0 + number.size().x;
-    painter.galley(pos2(right + 8.0, mid - number.size().y / 2.0), number, brand::faint());
-    if let Some(chip) = chip {
-        let name = tidewatch_core::text::clip(chip, STAGE_CHARS);
-        let fits = number_right + CHIP_GAP + tag_width(&painter, &name) <= rect.right();
-        if fits {
-            let line = TagFill::Line(column.ink(brand::field_line()));
-            paint_tag(
-                &painter,
-                (number_right + CHIP_GAP, mid),
-                &name,
-                column.ink(brand::muted()),
-                line,
-            );
+/// Every step of every stage in plan order, the stage's name on its first step.
+pub(crate) fn flat_plan(ui: &mut Ui, column: Column, stages: &[StageRows<'_>], facts: Facts<'_>) {
+    for stage in stages {
+        for (index, row) in stage.rows.iter().enumerate() {
+            let name = (index == 0).then_some(stage.title.as_str());
+            flat_step(ui, column, facts, (row, name));
         }
     }
-    spin.is_some()
 }
 
-/// One step of the calmer page: the stage chip only where `chip` says, a day as a pill and any
-/// other wait as one quiet line under the text, and a filled dot for a step under way when `dot`.
-pub(crate) fn calm_step(
+/// One step of the flat plan: its mark, its text and, at the right, the stage name when `stage`
+/// says so and the step's own tag (`now`, `you`, a day or a wait).
+pub(crate) fn flat_step(
     ui: &mut Ui,
     column: Column,
     facts: Facts<'_>,
-    (row, chip): (&ItemRow<'_>, Option<&str>),
-    dot: bool,
+    (row, stage): (&ItemRow<'_>, Option<&str>),
 ) {
     let ticked = panel_blocks::ticked_by_tidewatch(facts.marks, row.text);
     let (mark, by_tidewatch) = panel_blocks::tick(row.mark, ticked);
     let below = under(row, mark, by_tidewatch, facts.checks);
-    let when = when_look(row, facts.today);
-    let look = StepLook {
-        text: row.text,
-        mark,
-        below: below.as_ref(),
-        tag: when.pill.as_ref(),
-        stage: chip,
-        wait: when.line.as_deref(),
-        dot: dot && mark == Mark::Doing,
+    let look = flat_look(row, mark, facts.today);
+    let ink = match look.ink {
+        Ink::Done => brand::muted(),
+        Ink::Active => brand::text(),
+        Ink::Open => brand::soft(),
+        Ink::Dim => brand::faint(),
     };
-    step_row(ui, column, &look, facts.time);
+    let row_look = StepLook {
+        text: row.text,
+        mark: look.mark,
+        below: below.as_ref(),
+        tag: look.tag.as_ref(),
+        stage,
+        wait: look.line.as_deref(),
+        dot: look.mark == Mark::Doing,
+        ink,
+    };
+    step_row(ui, column, &row_look, facts.time);
 }
 
 /// The fill and text color of a step's day tag; a ticked day has no fill.
@@ -363,33 +285,31 @@ struct StepLook<'a> {
     stage: Option<&'a str>,
     wait: Option<&'a str>,
     dot: bool,
+    ink: Color32,
 }
 
 fn step_row(ui: &mut Ui, column: Column, look: &StepLook<'_>, time: f64) {
-    let StepLook { text, mark, below, tag, stage, wait, dot } = *look;
+    let StepLook { text, mark, below, tag, stage, wait, dot, ink } = *look;
     let painter = ui.painter().clone();
-    let muted = matches!(mark, Mark::Skipped);
-    let ink = column.ink(if muted { brand::faint() } else { brand::text() });
+    let ink = column.ink(ink);
     let full = (column.width - TEXT_X).max(MIN_TEXT_W);
     let tag_layout = tag.map(|tag| TagLayout::fitted(ui, tag, column.dim, full));
-    let tag_w = tag_layout.as_ref().map_or(0.0, |tag| tag.width() + TAG_GAP);
-    let beside = full - tag_w >= MIN_BESIDE;
-    let room = if beside { (full - tag_w).max(MIN_TEXT_W) } else { full };
-    let mut label = Text::new();
-    label.run(text, &format(body(TEXT_BODY), ink));
-    let label = label.wrapped(room, usize::MAX).lay_out(&painter);
     let chip = stage.map(|name| tidewatch_core::text::clip(name, STAGE_CHARS));
     let chip_w = chip.as_deref().map(|name| tag_width(&painter, name));
-    let end = label.end();
-    let chip_inline =
-        label.rows() == 1 && chip_w.is_some_and(|width| end.x + CHIP_GAP + width <= room);
-    let chip_below = chip_w.filter(|_| !chip_inline);
-    let day_below = tag_layout.as_ref().filter(|_| !beside).map(TagLayout::width);
-    let widths: Vec<f32> = chip_below.into_iter().chain(day_below).collect();
-    let (spots, meta_h) = flow(&widths, full, Size::Tag.height(), META_GAP);
+    let tag_w = tag_layout.as_ref().map(TagLayout::width);
+    let gap = if chip_w.is_some() && tag_w.is_some() { CHIP_GAP } else { 0.0 };
+    let group_w = chip_w.unwrap_or(0.0) + tag_w.unwrap_or(0.0) + gap;
+    let beside = group_w == 0.0 || full - group_w - TAG_GAP >= MIN_BESIDE;
+    let room = if group_w > 0.0 && beside { full - group_w - TAG_GAP } else { full };
+    let mut label = Text::new();
+    label.run(text, &format(body(TEXT_BODY), ink));
+    let label = label.wrapped(room.max(MIN_TEXT_W), usize::MAX).lay_out(&painter);
+    let below_widths: Vec<f32> =
+        [chip_w, tag_w].into_iter().flatten().filter(|_| !beside).collect();
+    let (spots, meta_h) = flow(&below_widths, full, Size::Tag.height(), META_GAP);
     let mut spots = spots.into_iter();
-    let chip_spot = chip_below.and_then(|_| spots.next());
-    let day_spot = day_below.and_then(|_| spots.next());
+    let chip_spot = chip_w.filter(|_| !beside).and_then(|_| spots.next());
+    let tag_spot = tag_w.filter(|_| !beside).and_then(|_| spots.next());
     let note = below.map(|below| {
         let mut note = Text::new();
         if let Some(proof) = below.proof {
@@ -414,7 +334,7 @@ fn step_row(ui: &mut Ui, column: Column, look: &StepLook<'_>, time: f64) {
     });
     let wait_h = wait.as_ref().map_or(0.0, |wait| wait.size().y);
     let label_h = label.size().y.max(20.0);
-    let meta_block = if widths.is_empty() { 0.0 } else { meta_h + 2.0 };
+    let meta_block = if below_widths.is_empty() { 0.0 } else { meta_h + 2.0 };
     let height = label_h + wait_h + meta_block + note_h + ROW_GAP;
     let (rect, response) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
     let mark_at = pos2(rect.left() + MARK_W / 2.0, rect.top() + 10.0);
@@ -438,49 +358,34 @@ fn step_row(ui: &mut Ui, column: Column, look: &StepLook<'_>, time: f64) {
         );
     }
     let meta_top = rect.top() + label_h + wait_h + 2.0;
-    if let (Some(name), true) = (chip.as_deref(), chip_inline) {
-        let at = (left + end.x + CHIP_GAP, label_top + end.y);
-        paint_tag(&painter, at, name, chip_ink, TagFill::Line(chip_line));
+    let mut right = rect.right();
+    let first_line = rect.top() + 10.0;
+    if let (Some(layout), Some(tag)) = (tag_layout, tag) {
+        let (edge, mid) = match tag_spot {
+            Some((x, y)) => (left + x + layout.width(), meta_top + y + Size::Tag.height() / 2.0),
+            None => (right, first_line),
+        };
+        right = edge - layout.width() - CHIP_GAP;
+        layout.paint(ui, edge, mid, &tag.text, id.with("tag"));
     }
-    if let (Some(name), Some((x, y))) = (chip.as_deref(), chip_spot) {
-        let at = (left + x, meta_top + y + Size::Tag.height() / 2.0);
+    if let (Some(name), Some(width)) = (chip.as_deref(), chip_w) {
+        let at = match chip_spot {
+            Some((x, y)) => (left + x, meta_top + y + Size::Tag.height() / 2.0),
+            None => (right - width, first_line),
+        };
         paint_tag(&painter, at, name, chip_ink, TagFill::Line(chip_line));
     }
     if let Some(note) = note {
         let at = pos2(left, meta_top + meta_block);
         note.paint_selectable(ui, id.with("note"), at, brand::faint());
     }
-    if let (Some(layout), Some(tag)) = (tag_layout, tag) {
-        let (right, mid) = match day_spot {
-            Some((x, y)) => (left + x + layout.width(), meta_top + y + Size::Tag.height() / 2.0),
-            None => (rect.right(), rect.top() + 10.0),
-        };
-        layout.paint(ui, right, mid, &tag.text, id.with("tag"));
-    }
 }
 
-pub(crate) fn shown_count(len: usize, all: bool) -> usize {
-    if all { len } else { len.min(LIST_LIMIT) }
-}
-
-/// A fold's wording: `Show 3 more`, or `Show less` once open.
-pub(crate) fn fold_label(len: usize, all: bool) -> Option<String> {
-    if len <= LIST_LIMIT {
-        return None;
-    }
-    Some(if all { "Show less".to_owned() } else { format!("Show {} more", len - LIST_LIMIT) })
-}
-
-/// One list: Decisions, Not verified or Verified. Returns whether its fold was clicked.
-pub(crate) fn list_block(
-    ui: &mut Ui,
-    column: Column,
-    (tag, list): (Tag, &[&Entry]),
-    all: bool,
-) -> bool {
-    section_label(ui, column, tag.caption(), Some(list.len()));
+/// One list: Decisions, Not verified or Verified, every entry shown.
+pub(crate) fn list_block(ui: &mut Ui, column: Column, (tag, list): (Tag, &[&Entry])) {
+    small_label(ui, column, &tag.caption().to_uppercase());
     let painter = ui.painter().clone();
-    for (index, entry) in list.iter().take(shown_count(list.len(), all)).enumerate() {
+    for (index, entry) in list.iter().enumerate() {
         let mut text = Text::new();
         text.run(entry.text.trim(), &format(body(TEXT_BODY), column.ink(brand::soft())));
         if let Some(why) = entry.why.as_deref().map(str::trim).filter(|why| !why.is_empty()) {
@@ -510,7 +415,6 @@ pub(crate) fn list_block(
             brand::soft(),
         );
     }
-    fold_label(list.len(), all).is_some_and(|label| fold_link(ui, &label, tag.caption()))
 }
 
 /// A muted link that answers a click. `salt` tells folds apart.

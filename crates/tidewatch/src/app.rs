@@ -201,7 +201,6 @@ pub(crate) struct Tidewatch {
     subagent_chat: crate::subagent_chat::Host,
     preview: crate::preview_glue::Host,
     dev_links: Option<crate::link_view::LinkView>,
-    dev_section: Option<crate::progress_sections::Section>,
     me: me_glue::Host,
     avatar_live: avatar_glue::Host,
     avatar_redraws: crate::avatar_redraw::Waiting,
@@ -465,9 +464,6 @@ impl Tidewatch {
             preview,
             dev_links: crate::link_view::LinkView::from_dev(
                 std::env::var("TIDEWATCH_DEV_LINKS").ok().as_deref(),
-            ),
-            dev_section: crate::progress_sections::Section::from_dev(
-                std::env::var("TIDEWATCH_DEV_PROGRESS_TAB").ok().as_deref(),
             ),
             me,
             avatar_live,

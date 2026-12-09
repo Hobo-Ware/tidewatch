@@ -342,42 +342,6 @@ fn flow(widths: &[f32], avail: f32) -> (Vec<Rect>, f32) {
     (placed, if widths.is_empty() { 0.0 } else { y + HEIGHT })
 }
 
-/// `inline` with a short note after some labels in an ink of its own, such as an orange count.
-pub(crate) fn inline_noted(
-    ui: &mut Ui,
-    id: Id,
-    labels: &[&str],
-    notes: &[Option<(&str, Color32)>],
-    active: usize,
-) -> Option<usize> {
-    let text = noted_widths(ui, labels, notes);
-    let width = rects(0.0, 0.0, &text).0.width();
-    let (slot, _) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::hover());
-    let placed = rects(slot.left() + width, slot.center().y, &text);
-    let look = Look { labels, keys: &[], tones: &[], refused: &[], badges: &[], notes };
-    paint_segments(ui, id, placed, &look, active)
-}
-
-/// The width `inline_noted` takes for `labels` with every note.
-pub(crate) fn noted_width(ui: &Ui, labels: &[&str], notes: &[Option<(&str, Color32)>]) -> f32 {
-    rects(0.0, 0.0, &noted_widths(ui, labels, notes)).0.width()
-}
-
-fn noted_widths(ui: &Ui, labels: &[&str], notes: &[Option<(&str, Color32)>]) -> Vec<f32> {
-    text_widths(ui, labels)
-        .into_iter()
-        .enumerate()
-        .map(|(index, width)| match notes.get(index).copied().flatten() {
-            Some((note, _)) => {
-                let galley =
-                    ui.painter().layout_no_wrap(note.to_owned(), body(FONT), brand::soft());
-                width + NOTE_GAP + galley.size().x
-            }
-            None => width,
-        })
-        .collect()
-}
-
 /// Chips that wrap onto more rows, for a choice with more options than a segmented control holds.
 pub(crate) fn wrap_chips(ui: &mut Ui, id: Id, labels: &[&str], active: usize) -> Option<usize> {
     chips(ui, id, labels, &[], &[], active)

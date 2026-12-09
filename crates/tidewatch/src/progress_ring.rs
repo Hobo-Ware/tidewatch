@@ -44,7 +44,7 @@ pub(crate) fn paint_mark(painter: &Painter, center: Pos2, size: f32, mark: Mark,
                 center + vec2(-0.1, 0.4) * unit,
                 center + vec2(0.55, -0.4) * unit,
             ];
-            painter.add(Shape::line(points, Stroke::new(1.7, brand::green())));
+            painter.add(Shape::line(points, Stroke::new(1.7, brand::done())));
         }
         Mark::Doing => paint_spinner(painter, center, size * 0.8, time, brand::teal()),
         Mark::Skipped => {

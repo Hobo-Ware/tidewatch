@@ -1,6 +1,7 @@
-//! The Progress panel in the History card, top to bottom: the goal, the status line, Waiting on
-//! you, the Needs you box, the Now card with every job once, then the Plan, Done, Decisions and
-//! Links tabs. Which side a tab shows is kept here.
+//! The Plan panel in the History card, top to bottom: the goal, the status line with the agent's
+//! note, the Needs you box, the Now card with every job once, then every step in one flat list and
+//! the Decisions, Not verified, Verified and Links blocks under it. Which side a tab shows is kept
+//! here.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -20,11 +21,8 @@ use crate::link_text::Text;
 use crate::link_view::{self, LinkView};
 use crate::panel_blocks::{self, Blocks};
 use crate::progress_blocks::{self as blocks_view, Column, Facts, Steps};
-use crate::progress_model::{
-    self as model, Lane, LaneKind, TAGS, Tag, Tone, entries, stage_rows, stages_shown,
-};
+use crate::progress_model::{self as model, Tag, Tone, entries, stage_rows, stages_shown};
 use crate::progress_now_view::{self as now_view, NowCard};
-use crate::progress_sections::{Counts, Section, section_shown};
 use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
 use crate::screen_kit::{Size, TEXT_BODY, TEXT_SECONDARY, heading};
@@ -103,32 +101,11 @@ pub(crate) struct TabState {
     pub(crate) pane: Option<crate::pane_tabs::PaneTab>,
     seen: Option<u64>,
     seen_links: Option<u64>,
-    all_entries: [bool; 3],
-    verified_open: bool,
     all_rows: bool,
-    all_done: bool,
-    pub(crate) section: Section,
     pub(crate) links: LinkView,
 }
 
 impl TabState {
-    /// Whether the list of `tag` shows all its entries.
-    pub(crate) fn shows_all(&self, tag: Tag) -> bool {
-        self.all_entries[tag.index()]
-    }
-
-    pub(crate) fn toggle_entries(&mut self, tag: Tag) {
-        self.all_entries[tag.index()] ^= true;
-    }
-
-    pub(crate) fn verified_open(&self) -> bool {
-        self.verified_open
-    }
-
-    pub(crate) fn toggle_verified(&mut self) {
-        self.verified_open ^= true;
-    }
-
     /// Whether the panel has something new for the owner that it has not shown yet.
     pub(crate) fn unseen(&self, attention: Option<u64>) -> bool {
         attention.is_some() && self.seen != attention
@@ -145,14 +122,6 @@ impl TabState {
 
     pub(crate) fn toggle_rows(&mut self) {
         self.all_rows ^= true;
-    }
-
-    fn forget_short_folds(&mut self, counts: [usize; 3]) {
-        for tag in TAGS {
-            if counts[tag.index()] <= blocks_view::LIST_LIMIT {
-                self.all_entries[tag.index()] = false;
-            }
-        }
     }
 }
 
@@ -315,24 +284,26 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
         (None, None) => Tone::Working,
     };
     let stages = ledger.map_or_else(Vec::new, |ledger| stage_rows(ledger, Kind::default()));
-    let lanes = model::lanes(&stages);
     let now = ledger.map(|ledger| model::now_line(ledger, tone, input.jobs, old, input.lead_job));
     if let (Some(ledger), Some(now)) = (ledger, now.as_ref()) {
         gaps.before(ui);
+        blocks_view::small_label(ui, column, "GOAL");
         header(ui, width, ledger, &input.blocks);
-        ui.add_space(6.0);
-        now_view::status_line(ui, column, now, &input.blocks);
+        ui.add_space(8.0);
+        let position = model::position(ledger);
+        now_view::status_line(ui, column, (now, position.as_deref()), &input.blocks);
+        if let Some(note) = note_of(now, &stages) {
+            ui.add_space(4.0);
+            now_view::note_line(ui, column, note);
+        }
     }
-    if let Some(asked) = input.asked() {
+    let asked = input.asked();
+    let you = ledger.map_or_else(Vec::new, model::you_steps);
+    if asked.is_some() || !you.is_empty() {
         gaps.before_small(ui);
-        blocks_view::asked_block(ui, column, &asked);
-    }
-    if let Some(needs) = crate::progress_sections::lane(&lanes, LaneKind::NeedsYou) {
-        gaps.before_small(ui);
-        now_view::needs_box(ui, column, &needs.rows);
+        now_view::needs_box(ui, column, asked.as_ref(), &you);
     }
     let card = NowCard {
-        texts: now.as_ref().map_or_else(Vec::new, |now| now_texts(now, &lanes)),
         wait: ledger.and_then(|ledger| model::wait_line(ledger, tone, input.jobs)),
         jobs: input.jobs,
         age: input.blocks.jobs.as_deref(),
@@ -345,8 +316,8 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     if let Some(ledger) = ledger {
         gaps.before_small(ui);
         let report = Column { dim: old, ..column };
-        let sections = Sections { ledger, stages: &stages, lanes: &lanes, tone, old };
-        action = sections_block(ui, input, &sections, report, state).or(action);
+        let plan = Plan { ledger, stages: &stages, old };
+        action = plan_block(ui, input, &plan, report, state).or(action);
     }
     if ledger.is_none()
         && let Some(board) = input.links.filter(|board| !board.is_empty())
@@ -357,128 +328,75 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     action
 }
 
-/// What the Now card says the agent does: its note, else the steps under way.
-fn now_texts<'a>(now: &'a model::Now, lanes: &[Lane<'a>]) -> Vec<&'a str> {
-    if !now.text.trim().is_empty() {
-        return vec![now.text.as_str()];
-    }
-    crate::progress_sections::lane(lanes, LaneKind::Doing)
-        .map_or_else(Vec::new, |lane| lane.rows.iter().map(|step| step.row.text.trim()).collect())
+/// The agent's note, unless it only says what a step already says.
+fn note_of<'a>(now: &'a model::Now, stages: &[model::StageRows<'_>]) -> Option<&'a str> {
+    let text = now.text.trim();
+    let repeats = stages
+        .iter()
+        .flat_map(|stage| &stage.rows)
+        .any(|row| row.text.trim().eq_ignore_ascii_case(text));
+    (!text.is_empty() && !repeats).then_some(text)
 }
 
 fn old_heading(ui: &mut Ui, column: Column, shown: &mut bool) {
     if !std::mem::replace(shown, true) {
-        blocks_view::section_label(ui, Column { dim: false, ..column }, "From the last turn", None);
+        blocks_view::section_label(ui, Column { dim: false, ..column }, "From the last turn");
         ui.add_space(4.0);
     }
 }
 
-/// What the tabs draw from: the report, its steps by stage and by lane.
-struct Sections<'s, 'a> {
+/// What the plan draws from: the report and its steps by stage.
+struct Plan<'s, 'a> {
     ledger: &'a Ledger,
     stages: &'s [model::StageRows<'a>],
-    lanes: &'s [Lane<'a>],
-    tone: Tone,
     old: bool,
 }
 
-/// The tab row and the tab on show. A report from the last turn draws dimmed under one heading.
-fn sections_block(
+/// Every step, then Decisions, Not verified, Verified and Links, each only when it holds something
+/// and always open. A report from the last turn draws dimmed under one heading.
+fn plan_block(
     ui: &mut Ui,
     input: &Input<'_>,
-    sections: &Sections<'_, '_>,
+    plan: &Plan<'_, '_>,
     column: Column,
     state: &mut TabState,
 ) -> Option<Action> {
-    let ledger = sections.ledger;
-    let checked = entries(ledger, Tag::Verified).len() + entries(ledger, Tag::NotVerified).len();
-    let links = input.links.map_or(0, LinkBoard::len);
-    let counts = Counts::of(sections.lanes, &entries(ledger, Tag::Decisions), checked, links);
-    state.forget_short_folds(TAGS.map(|tag| entries(ledger, tag).len()));
-    if counts.done <= blocks_view::LIST_LIMIT {
-        state.all_done = false;
-    }
-    let shown = section_shown(state.section, &counts);
-    let typed = model::is_typed(ledger);
-    let plan_empty = if typed { counts.plan == 0 } else { sections.stages.is_empty() };
-    let tabs = counts.sections().len() > 1;
-    if !tabs && plan_empty {
-        return None;
-    }
-    if tabs {
-        let plain = Column { dim: false, ..column };
-        if let Some(picked) = sections_view::tabs(ui, plain, &counts, shown) {
-            state.section = picked;
-            ui.ctx().request_repaint();
-        }
-        ui.add_space(10.0);
-    }
-    let mut heading_shown = !sections.old;
-    let has_content = match shown {
-        Section::Plan => !plan_empty,
-        Section::Done | Section::Decisions => true,
-        Section::Links => false,
-    };
+    let ledger = plan.ledger;
+    let decisions = entries(ledger, Tag::Decisions);
+    let checked = [Tag::NotVerified, Tag::Verified].map(|tag| (tag, entries(ledger, tag)));
+    let has_content = !plan.stages.is_empty()
+        || !decisions.is_empty()
+        || checked.iter().any(|(_, list)| !list.is_empty());
+    let mut heading_shown = !plan.old;
     if has_content {
         old_heading(ui, column, &mut heading_shown);
     }
-    let facts = Facts {
-        marks: input.marks,
-        checks: input.checks,
-        time: input.time,
-        today: crate::progress_glue::today(),
-    };
-    match shown {
-        Section::Plan if typed => {
-            let spin = (sections.tone == Tone::Working && !sections.old).then_some(input.time);
-            let spinning = sections_view::plan(ui, column, sections.lanes, facts, spin);
-            if spinning && input.animate {
-                ui.ctx().request_repaint_after(SPIN_EVERY);
-            }
-        }
-        Section::Plan => steps_block(ui, column, sections.stages, input, state),
-        Section::Done => {
-            if sections_view::done(ui, column, sections.lanes, facts, state.all_done) {
-                state.all_done ^= true;
-            }
-            checked_lists(ui, ledger, column, state);
-        }
-        Section::Decisions => {
-            let list = entries(ledger, Tag::Decisions);
-            if sections_view::decisions(ui, column, &list, state.shows_all(Tag::Decisions)) {
-                state.toggle_entries(Tag::Decisions);
-            }
-        }
-        Section::Links => {
-            let board = input.links.filter(|board| !board.is_empty())?;
-            return link_card(ui, column.width, column.stack, board, input, state);
+    let mut gaps = Gaps(false);
+    if !plan.stages.is_empty() {
+        gaps.before(ui);
+        let facts = Facts {
+            marks: input.marks,
+            checks: input.checks,
+            time: input.time,
+            today: crate::progress_glue::today(),
+        };
+        if model::is_typed(ledger) {
+            blocks_view::flat_plan(ui, column, plan.stages, facts);
+        } else {
+            steps_block(ui, column, plan.stages, input, state);
         }
     }
-    None
-}
-
-/// Not verified, then Verified folded behind `Show N verified`, under the Done tab's steps.
-fn checked_lists(ui: &mut Ui, ledger: &Ledger, column: Column, state: &mut TabState) {
-    for tag in [Tag::NotVerified, Tag::Verified] {
-        let list = entries(ledger, tag);
-        if list.is_empty() {
-            continue;
-        }
-        ui.add_space(14.0);
-        if tag == Tag::Verified && !state.verified_open() {
-            let text = format!("Show {} verified", list.len());
-            if blocks_view::fold_link(ui, &text, "verified") {
-                state.toggle_verified();
-            }
-            continue;
-        }
-        if blocks_view::list_block(ui, column, (tag, &list), state.shows_all(tag)) {
-            state.toggle_entries(tag);
-        }
-        if tag == Tag::Verified && blocks_view::fold_link(ui, "Hide verified", "verified-hide") {
-            state.toggle_verified();
-        }
+    if !decisions.is_empty() {
+        gaps.before(ui);
+        sections_view::decisions(ui, column, &decisions);
     }
+    for (tag, list) in checked.iter().filter(|(_, list)| !list.is_empty()) {
+        gaps.before(ui);
+        blocks_view::list_block(ui, column, (*tag, list));
+    }
+    let board = input.links.filter(|board| !board.is_empty())?;
+    gaps.before(ui);
+    link_card(ui, column.width, column.stack, board, input, state)
 }
 
 fn link_card(

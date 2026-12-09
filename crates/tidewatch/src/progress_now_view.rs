@@ -1,5 +1,5 @@
-//! The top of the calmer Progress page under the goal: the status line, the amber Needs you box and
-//! the Now card, which draws every job once.
+//! The top of the Plan page under the goal: the status line with the agent's note, the amber Needs
+//! you box and the Now card, which draws every job once.
 
 use egui::epaint::RectShape;
 use egui::{CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
@@ -11,10 +11,10 @@ use crate::job_view;
 use crate::link_text::Text;
 use crate::panel_blocks::{self, Blocks};
 use crate::progress_blocks::{Column, now_parts};
-use crate::progress_model::{LaneRow, Now, job_right};
+use crate::progress_model::{Asked, Now, job_right};
 use crate::progress_ring::tone_color;
 use crate::reader_view::ellipsized;
-use crate::screen_kit::{TEXT_BODY, TEXT_SECONDARY, body, heading};
+use crate::screen_kit::{TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, body, heading};
 
 const PAD: f32 = 12.0;
 const MIN_TEXT_W: f32 = 60.0;
@@ -31,15 +31,21 @@ fn format(font: egui::FontId, ink: egui::Color32) -> egui::epaint::text::TextFor
     egui::epaint::text::TextFormat::simple(font, ink)
 }
 
-/// One line: the state word in its color, a dot, then `8 of 17 steps · no word since 20:50`,
-/// which wraps on its own and drops under the word when the line leaves it too little room.
-pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, blocks: &Blocks) {
+/// One line: the state word in its color, a dot, then `Build · stage 3 of 4 · 5 of 8 steps done ·
+/// updated 2m ago`, which wraps on its own and drops under the word when the line leaves it too
+/// little room.
+pub(crate) fn status_line(
+    ui: &mut Ui,
+    column: Column,
+    (now, position): (&Now, Option<&str>),
+    blocks: &Blocks,
+) {
     let painter = ui.painter().clone();
     let ink = tone_color(now.tone);
     let mut word = Text::new();
     word.run(now.tone.word(), &format(heading(TEXT_SECONDARY), ink));
     let word = word.lay_out(&painter);
-    let parts = now_parts(now, blocks);
+    let parts = now_parts(now, position, blocks);
     let dot = painter.layout_no_wrap(" \u{b7} ".to_owned(), body(TEXT_SECONDARY), brand::faint());
     let lead = word.size().x + dot.size().x;
     let beside = column.width - lead >= MIN_META_W;
@@ -68,24 +74,33 @@ pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, blocks: &Block
     meta.paint_selectable(ui, ui.id().with("status-meta"), at, brand::muted());
 }
 
-/// The steps only the owner can do, in one amber box: `Needs you · 2`, then a line per step.
-pub(crate) fn needs_box(ui: &mut Ui, column: Column, rows: &[LaneRow<'_>]) {
+/// The agent's note as one muted line under the status line.
+pub(crate) fn note_line(ui: &mut Ui, column: Column, text: &str) {
+    paragraph(ui, column, (text, body(TEXT_SECONDARY), brand::muted()), ("now-note", 0));
+}
+
+/// What needs the owner, in one amber box: `NEEDS YOU`, the open question with where to answer
+/// it, then a line per step only the owner can do.
+pub(crate) fn needs_box(ui: &mut Ui, column: Column, asked: Option<&Asked>, steps: &[String]) {
     let painter = ui.painter().clone();
     let inner = (column.width - 2.0 * PAD).max(MIN_TEXT_W);
-    let label = painter.layout_no_wrap(
-        format!("Needs you \u{b7} {}", rows.len()),
-        heading(TEXT_SECONDARY),
-        brand::needs(),
-    );
-    let lines: Vec<_> = rows
-        .iter()
-        .map(|step| {
-            let mut text = Text::new();
-            text.run(step.row.text, &format(body(TEXT_BODY), column.ink(brand::text())));
-            text.wrapped(inner, usize::MAX).lay_out(&painter)
-        })
-        .collect();
-    let lines_h: f32 = lines.iter().map(|line| line.size().y + 2.0).sum();
+    let label = painter.layout_no_wrap("NEEDS YOU".to_owned(), heading(TEXT_TAG), brand::needs());
+    let line = |text: &str, font: egui::FontId, ink, rows| {
+        let mut run = Text::new();
+        run.run(text, &format(font, ink));
+        (run.wrapped(inner, rows).lay_out(&painter), ink)
+    };
+    let hint = asked.map(Asked::hint);
+    let lines: Vec<_> =
+        asked
+            .map(|asked| line(&asked.text, body(TEXT_BODY), column.ink(brand::text()), 4))
+            .into_iter()
+            .chain(hint.as_deref().map(|hint| line(hint, body(TEXT_SECONDARY), brand::muted(), 2)))
+            .chain(steps.iter().map(|step| {
+                line(step.trim(), body(TEXT_BODY), column.ink(brand::text()), usize::MAX)
+            }))
+            .collect();
+    let lines_h: f32 = lines.iter().map(|(galley, _)| galley.size().y + 2.0).sum();
     let height = 2.0 * PAD + label.size().y + 4.0 + lines_h;
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
     painter.rect(
@@ -99,16 +114,15 @@ pub(crate) fn needs_box(ui: &mut Ui, column: Column, rows: &[LaneRow<'_>]) {
     let label_h = label.size().y;
     painter.galley(pos2(left, y), label, brand::needs());
     y += label_h + 4.0;
-    for (index, line) in lines.into_iter().enumerate() {
-        let line_h = line.size().y;
-        line.paint_selectable(ui, ui.id().with(("needs-you", index)), pos2(left, y), brand::text());
+    for (index, (galley, ink)) in lines.into_iter().enumerate() {
+        let line_h = galley.size().y;
+        galley.paint_selectable(ui, ui.id().with(("needs-you", index)), pos2(left, y), ink);
         y += line_h + 2.0;
     }
 }
 
-/// What the Now card holds: what the agent does, what it waits on that no job shows, its jobs.
+/// What the Now card holds: what the agent waits on that no job shows, its jobs.
 pub(crate) struct NowCard<'a> {
-    pub(crate) texts: Vec<&'a str>,
     pub(crate) wait: Option<String>,
     pub(crate) jobs: &'a [Card],
     pub(crate) age: Option<&'a str>,
@@ -116,7 +130,7 @@ pub(crate) struct NowCard<'a> {
 
 impl NowCard<'_> {
     pub(crate) fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.wait.is_none() && self.jobs.is_empty()
+        self.wait.is_none() && self.jobs.is_empty()
     }
 }
 
@@ -154,15 +168,6 @@ fn card_content(ui: &mut Ui, column: Column, card: &NowCard<'_>) -> Option<(u64,
     painter.galley(pos2(head.left(), mid - word.size().y / 2.0), word, brand::teal_text());
     if let Some(age) = card.age.filter(|_| !card.jobs.is_empty()) {
         panel_blocks::paint_age(&painter, head.right(), mid, age);
-    }
-    for (index, text) in card.texts.iter().enumerate() {
-        ui.add_space(if index == 0 { 4.0 } else { 6.0 });
-        paragraph(
-            ui,
-            column,
-            (text, body(TEXT_BODY), column.ink(brand::text())),
-            ("now-text", index),
-        );
     }
     if let Some(wait) = &card.wait {
         ui.add_space(4.0);

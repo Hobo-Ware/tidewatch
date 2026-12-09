@@ -217,9 +217,6 @@ impl Tidewatch {
         if let Some(view) = self.dev_links.take() {
             self.progress_ui.tab(active_id).links = view;
         }
-        if let Some(section) = self.dev_section.take() {
-            self.progress_ui.tab(active_id).section = section;
-        }
         let task = task_undo
             .as_ref()
             .map(|undo| folder_view::FilesIn { rows: self.folders.rows(active_id), undo });
