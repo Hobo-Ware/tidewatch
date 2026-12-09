@@ -191,7 +191,7 @@ fn the_switch_offers_progress_only_with_a_ledger_and_always_changes_before_histo
     assert_eq!(sides(true), [Side::Progress, Side::Changes, Side::History]);
     assert_eq!(sides(false), [Side::Changes, Side::History]);
     let labels: Vec<&str> = sides(true).iter().map(|side| side.label()).collect();
-    assert_eq!(labels, ["Progress", "Changes", "History"]);
+    assert_eq!(labels, ["Plan", "Changes", "History"]);
 }
 
 #[test]

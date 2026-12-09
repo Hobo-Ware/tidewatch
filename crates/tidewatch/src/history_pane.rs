@@ -71,6 +71,8 @@ pub(crate) struct Panel<'a> {
 pub(crate) struct PaneIn {
     pub(crate) file_open: bool,
     pub(crate) previewing: bool,
+    /// The tab runs an agent, so Plan is a tab even before its first report.
+    pub(crate) agent: bool,
 }
 
 #[derive(Default)]
@@ -99,29 +101,29 @@ pub(crate) fn show(
     paint_card(ui, rect);
     let header = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + layout::CHROME_H));
     let first = progress.as_ref().map_or(Side::Progress, |input| input.first);
-    let shown = progress_view::side_shown(state.chosen, progress.is_some(), first);
+    let planned = progress.is_some() || pane.is_some_and(|pane| pane.agent);
+    let shown = progress_view::side_shown(state.chosen, planned, first);
     state.shown = Some(shown);
     let attention = progress.as_ref().and_then(progress_view::Input::attention);
     let alerts = progress.as_ref().and_then(|input| input.link_alerts);
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
     let mut pick = None;
     let mut repo = None;
-    if let Some(PaneIn { file_open, previewing }) = pane {
+    if let Some(PaneIn { file_open, previewing, agent }) = pane {
         let facts = pane_tabs::Facts { file_open, previewing, chosen: state.pane, side: shown };
         let tab = pane_tabs::shown(facts);
-        let mut right = header.right() - CARD_PAD / 2.0;
-        if tab == PaneTab::History {
-            let part = (pane_tabs::part_of(shown), file_open);
-            let parts = history_parts(ui, header, part, view.changes().len());
-            pick = parts.picked.map(Pick::Side);
-            right = parts.left - SWITCH_GAP;
-        }
-        let row = TabRow { tabs: pane_tabs::tabs(progress.is_some(), previewing), shown: tab, dot };
-        pick = pane_tab_row(ui, header, right, &row).or(pick);
+        let row = TabRow {
+            tabs: pane_tabs::tabs(agent || progress.is_some(), previewing),
+            shown: tab,
+            dot,
+            file_open,
+            changes: view.changes().len(),
+        };
+        pick = pane_tab_row(ui, header, header.right() - CARD_PAD / 2.0, &row);
         let room = match tab {
             PaneTab::Preview => Some(Room::Preview),
-            PaneTab::History if file_open => Some(Room::File),
-            PaneTab::Progress | PaneTab::History => None,
+            PaneTab::Changes | PaneTab::History if file_open => Some(Room::File),
+            PaneTab::Plan | PaneTab::Changes | PaneTab::History => None,
         };
         if let Some(room) = room {
             state.shown = None;
@@ -150,6 +152,10 @@ pub(crate) fn show(
             let progress = progress_view::show(ui, panel, input, state);
             return Out { progress, repo, pick, ..Out::default() };
         }
+        (Side::Progress, None) => {
+            progress_view::show_empty(ui, below);
+            return Out { repo, pick, ..Out::default() };
+        }
         (Side::Changes, _) => {
             changes_view::show(ui, below, view, side);
             return Out { repo, pick, ..Out::default() };
@@ -172,11 +178,14 @@ pub(crate) fn show(
     Out { graph: action, repo, pick, ..Out::default() }
 }
 
-/// The right pane's tabs: which there are, which shows and the Progress dot.
+/// The right pane's tabs: which there are, which shows, the Plan dot and the Changes count.
 struct TabRow {
     tabs: &'static [PaneTab],
     shown: PaneTab,
     dot: bool,
+    /// A file's diff is open: a click on its lit tab closes it.
+    file_open: bool,
+    changes: usize,
 }
 
 const TAB_PAD_X: f32 = 10.0;
@@ -198,7 +207,11 @@ fn pane_tab_row(ui: &mut Ui, header: Rect, right: f32, row: &TabRow) -> Option<P
         let on = tab == row.shown;
         let closable = tab == PaneTab::Preview;
         let font = if on { heading(TAB_FONT) } else { body(TAB_FONT) };
-        let label = painter.layout_no_wrap(tab.label().to_owned(), font, brand::text());
+        let text = match tab {
+            PaneTab::Changes if row.changes > 0 => format!("{} {}", tab.label(), row.changes),
+            _ => tab.label().to_owned(),
+        };
+        let label = painter.layout_no_wrap(text, font, brand::text());
         let close_w = if closable { CLOSE_W } else { 0.0 };
         let width = label.size().x + close_w + 2.0 * TAB_PAD_X;
         let rect =
@@ -215,14 +228,14 @@ fn pane_tab_row(ui: &mut Ui, header: Rect, right: f32, row: &TabRow) -> Option<P
         let ink = if on || response.hovered() { brand::text() } else { brand::soft() };
         let text_y = rect.center().y - label.size().y / 2.0;
         painter.galley(pos2(rect.left() + TAB_PAD_X, text_y), label, ink);
-        if tab == PaneTab::Progress && row.dot {
+        if tab == PaneTab::Plan && row.dot {
             painter.circle_filled(rect.right_top() + vec2(-4.0, 6.0), DOT_R, brand::needs());
         }
         let closed = closable && close_button(ui, rect);
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if closed {
             clicked = Some(Pick::ClosePreview);
-        } else if response.clicked() && !on {
+        } else if response.clicked() && (!on || row.file_open) {
             clicked = Some(pane_tabs::pick(tab));
         }
         x = rect.right() + TAB_GAP;
@@ -251,37 +264,6 @@ fn close_button(ui: &mut Ui, tab: Rect) -> bool {
         ink,
     );
     response.clicked()
-}
-
-struct Parts {
-    picked: Option<Side>,
-    left: f32,
-}
-
-/// The Changes | Commits switch of the History tab, pinned to the right of `header`. While a
-/// file's diff shows neither part is lit, so either closes the file.
-fn history_parts(
-    ui: &mut Ui,
-    header: Rect,
-    (part, file_open): (Side, bool),
-    changes: usize,
-) -> Parts {
-    let labels = pane_tabs::PARTS.map(|(_, label)| label);
-    let badges = pane_tabs::PARTS.map(|(side, _)| (side == Side::Changes).then_some(changes));
-    let lit = pane_tabs::PARTS.iter().position(|(side, _)| *side == part).unwrap_or_default();
-    let active = if file_open { pane_tabs::PARTS.len() } else { lit };
-    let id = ui.id().with("history-parts");
-    let control = segmented::show_badged(
-        ui,
-        id,
-        header.right() - 10.0,
-        header.center().y,
-        (&labels, &badges),
-        active,
-    );
-    let picked =
-        control.clicked.and_then(|index| pane_tabs::PARTS.get(index)).map(|(side, _)| *side);
-    Parts { picked, left: control.left }
 }
 
 /// The panel of a folder tab that holds no git repo: the same card and header, with the folder's
@@ -743,23 +725,38 @@ mod tests {
 
     fn pane_card(file_open: bool, previewing: bool) -> Card {
         let mut card = Card::new(true);
-        card.pane = Some(PaneIn { file_open, previewing });
+        card.pane = Some(PaneIn { file_open, previewing, agent: true });
         card.frame(Vec::new());
         card.frame(Vec::new());
         card
     }
 
     #[test]
-    fn the_right_pane_offers_progress_and_history_only() {
+    fn the_right_pane_offers_plan_changes_and_history_and_opens_on_plan() {
         let card = pane_card(false, false);
-        let progress = card.at("Progress").unwrap_or_else(|| panic!("{:?}", card.texts));
+        let plan = card.at("Plan").unwrap_or_else(|| panic!("{:?}", card.texts));
+        let changes = card.at("Changes").unwrap_or_else(|| panic!("{:?}", card.texts));
         let history = card.at("History").unwrap_or_else(|| panic!("{:?}", card.texts));
-        assert!(progress.x < history.x);
-        for gone in ["Preview", "Files", "Diff", "Terminal"] {
+        assert!(plan.x < changes.x && changes.x < history.x);
+        for gone in ["Progress", "Commits", "Preview", "Files", "Diff", "Terminal"] {
             assert!(card.at(gone).is_none(), "no {gone} tab: {:?}", card.texts);
         }
-        assert_eq!(card.state.shown, Some(Side::Progress), "a tab with a ledger opens on Progress");
+        assert_eq!(card.state.shown, Some(Side::Progress), "an agent tab opens on Plan");
         assert!(card.at("Write it").is_some());
+    }
+
+    #[test]
+    fn an_agent_that_has_not_reported_still_opens_on_plan_and_says_so() {
+        let mut card = Card::new(false);
+        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: true });
+        card.frame(Vec::new());
+        assert!(card.at("Plan").is_some(), "{:?}", card.texts);
+        assert_eq!(card.state.shown, Some(Side::Progress));
+        assert!(card.at("No plan yet").is_some(), "{:?}", card.texts);
+        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: false });
+        card.frame(Vec::new());
+        assert!(card.at("Plan").is_none(), "a shell tab has no Plan: {:?}", card.texts);
+        assert_eq!(card.state.shown, Some(Side::History));
     }
 
     #[test]
@@ -775,7 +772,7 @@ mod tests {
         let close = card.at("\u{00d7}").expect("the close button");
         card.click(close);
         assert_eq!(card.picks.last(), Some(&Pick::ClosePreview));
-        card.pane = Some(PaneIn { file_open: false, previewing: false });
+        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: true });
         card.frame(Vec::new());
         assert!(card.at("Preview").is_none(), "the tab goes with the preview");
         assert_eq!(card.out.room, None);
@@ -786,25 +783,24 @@ mod tests {
     fn a_preview_that_opens_is_the_tab_that_shows() {
         let mut card = Card::new(true);
         card.state.pane = Some(PaneTab::Preview);
-        card.pane = Some(PaneIn { file_open: false, previewing: true });
+        card.pane = Some(PaneIn { file_open: false, previewing: true, agent: true });
         card.frame(Vec::new());
         assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::Preview));
     }
 
     #[test]
-    fn an_open_file_shows_inside_history_and_a_part_closes_it() {
+    fn an_open_file_shows_under_changes_and_a_click_on_a_tab_closes_it() {
         let mut card = pane_card(true, false);
         assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::File));
-        assert!(card.at("Changes").is_some() && card.at("Commits").is_some(), "{:?}", card.texts);
         assert!(card.at("Files").is_none() && card.at("Diff").is_none());
         assert!(card.at("Write it").is_none());
-        let commits = card.at("Commits").unwrap();
-        card.click(commits);
-        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::History)));
+        let changes = card.at("Changes").unwrap();
+        card.click(changes);
+        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::Changes)));
     }
 
     #[test]
-    fn history_holds_the_changes_list_and_the_commit_graph() {
+    fn history_is_the_commit_graph_and_changes_is_its_own_tab() {
         let mut card = pane_card(false, false);
         let history = card.at("History").unwrap();
         card.click(history);
@@ -816,22 +812,21 @@ mod tests {
         assert_eq!(card.picks.last(), Some(&Pick::Side(Side::Changes)));
         assert_eq!(card.state.shown, Some(Side::Changes));
         assert!(card.at("This branch").is_none(), "the Changes list in its place");
-        assert!(card.at("History").is_some(), "still under the History tab");
     }
 
     #[test]
-    fn a_tab_with_a_ledger_opens_on_progress_and_the_switch_flips_to_history_and_back() {
+    fn a_tab_with_a_ledger_opens_on_plan_and_the_switch_flips_to_history_and_back() {
         let mut card = Card::new(true);
-        assert!(card.at("Progress").is_some() && card.at("History").is_some());
-        assert!(card.at("This branch").is_none(), "Progress hides the scope switch");
+        assert!(card.at("Plan").is_some() && card.at("History").is_some());
+        assert!(card.at("This branch").is_none(), "Plan hides the scope switch");
         assert!(card.at("Write it").is_some());
         let history = card.at("History").unwrap();
         card.click(history);
         assert_eq!(card.state.chosen, Some(Side::History));
         assert!(card.at("This branch").is_some(), "History brings its own header back");
         assert!(card.at("Write it").is_none());
-        let progress = card.at("Progress").unwrap();
-        card.click(progress);
+        let plan = card.at("Plan").unwrap();
+        card.click(plan);
         assert_eq!(card.state.chosen, Some(Side::Progress));
         assert!(card.at("Write it").is_some());
     }
@@ -853,7 +848,7 @@ mod tests {
     #[test]
     fn a_tab_without_a_ledger_has_history_and_no_switch() {
         let card = Card::new(false);
-        assert!(card.at("Progress").is_none());
+        assert!(card.at("Plan").is_none());
         assert!(card.at("This branch").is_some());
     }
 
@@ -862,7 +857,7 @@ mod tests {
     }
 
     fn dot_pixels(card: &Card) -> usize {
-        let on = card.at("Progress").unwrap();
+        let on = card.at("Plan").unwrap();
         let mut found = 0;
         for clipped in &card.shapes {
             count_dots(&clipped.shape, on, &mut found);
@@ -883,13 +878,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_question_puts_a_dot_on_progress_while_another_side_shows_and_showing_it_clears_it() {
+    fn a_new_question_puts_a_dot_on_plan_while_another_side_shows_and_showing_it_clears_it() {
         let mut card = Card::new(true);
         with_ledger_text(&mut card, &LEDGER.replace("Pick one", "Pick two"));
         card.state.chosen = Some(Side::History);
         card.frame(Vec::new());
         assert_eq!(dot_pixels(&card), 1);
-        let progress = card.at("Progress").unwrap();
+        let progress = card.at("Plan").unwrap();
         card.click(progress);
         assert_eq!(card.state.shown, Some(Side::Progress));
         assert!(card.at("Pick two").is_some());
@@ -937,9 +932,9 @@ mod tests {
     }
 
     #[test]
-    fn a_progress_header_names_the_branch_where_the_mockup_has_the_tab_name() {
+    fn a_plan_header_names_the_branch_where_the_mockup_has_the_tab_name() {
         let card = Card::new(true);
         assert!(card.at("detached HEAD").is_some());
-        assert!(card.at("Progress").is_some());
+        assert!(card.at("Plan").is_some());
     }
 }

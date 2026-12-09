@@ -23,7 +23,7 @@ const OPTIONS: &str = "new-tab-prefs-options";
 const NOTE: &str = "The new tab form opens with these; you can still change them per tab. YOLO only runs in an agent worktree tab, so in Other the form opens at Auto.";
 const NO_DEFAULT: &str = "Remote default";
 const RIGHT_PANEL: [(RightPanel, &str); 2] =
-    [(RightPanel::Progress, "Progress"), (RightPanel::History, "History")];
+    [(RightPanel::Progress, "Plan"), (RightPanel::History, "History")];
 
 /// The Start from choices: the remote default (`origin/main` once the repo says which it is) and the
 /// checked-out branch.
