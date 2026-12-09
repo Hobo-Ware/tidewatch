@@ -28,6 +28,7 @@ impl Tidewatch {
         let open: HashSet<u64> = self.tabs.items().iter().map(|t| t.id).collect();
         self.views.retain(|id, _| open.contains(id));
         self.folders.keep(&open);
+        self.task_undo.keep(&open);
         if self.focus || self.overview {
             for view in self.views.values_mut().filter(|view| view.is_active()) {
                 view.stop();

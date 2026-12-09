@@ -18,6 +18,7 @@ use crate::pane_jobs;
 use crate::panel_host;
 use crate::prompt_ghost;
 use crate::tabs::Tabs;
+use crate::task_undo;
 use crate::wake::{WAKE_SLACK_S, request_wake};
 
 impl Tidewatch {
@@ -126,6 +127,15 @@ impl Tidewatch {
             Follow::Background { tab, signal } => {
                 self.job_live.background(tab, signal, wall_ms() as i64);
                 ctx.request_repaint();
+            }
+            Follow::TurnStarted { tab } => {
+                let place = self
+                    .tabs
+                    .get(tab)
+                    .and_then(|found| task_undo::task_of(self.workspace_of_tab(tab), found));
+                if let Some(place) = place {
+                    self.task_undo.turn_started(ctx, tab, place);
+                }
             }
             Follow::Scheduled { tab, what } => self.away_watch.scheduled(tab, what),
             Follow::Services { tab, call } => self.serve_services(tab, call, ctx),

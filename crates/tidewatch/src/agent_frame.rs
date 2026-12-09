@@ -12,7 +12,7 @@ use tidewatch_core::job::Report;
 use tidewatch_core::link_board::Link;
 use tidewatch_core::progress::Ledger;
 use tidewatch_core::services_mcp::ServiceCall;
-use tidewatch_core::status::Scheduled;
+use tidewatch_core::status::{HookKind, Scheduled};
 use tidewatch_core::transcript::Source;
 
 use crate::agent_run::{Change, Finding, Settle, TermSnapshot};
@@ -91,6 +91,10 @@ pub(crate) enum Follow {
         tab: u64,
         what: Scheduled,
     },
+    /// The agent's turn started: a task folder takes its undo point.
+    TurnStarted {
+        tab: u64,
+    },
     /// The agent called a repo service tool; its call waits for the app's answer.
     Services {
         tab: u64,
@@ -158,7 +162,8 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
             ));
             None
         }
-        TabEvent::Hook(_) => None,
+        TabEvent::Hook(hook) => (hook.kind == HookKind::TurnStarted)
+            .then_some(Follow::TurnStarted { tab: message.tab_id }),
     };
     if let TabEvent::Hook(hook) = &message.event {
         agent.reader.permission_hook(&hook.kind);
@@ -305,7 +310,11 @@ mod tests {
         let (mut tabs, id) = tabs_with_agent();
         let (mut notifier, _) = recording_notifier();
         poll(&mut tabs, quiet, &mut notifier, false, 1.0);
-        assert_eq!(route(&mut tabs, hook(id, HookKind::TurnStarted, None), 2.0), None);
+        assert_eq!(
+            route(&mut tabs, hook(id, HookKind::TurnStarted, None), 2.0),
+            Some(Follow::TurnStarted { tab: id }),
+            "a turn that starts is told to the app, which decides about an undo point"
+        );
         let prompt = hook(id, HookKind::PermissionNeeded, Some("Bash: touch hello.txt"));
         assert_eq!(route(&mut tabs, prompt, 3.0), None);
         poll(&mut tabs, quiet, &mut notifier, false, 3.0);
