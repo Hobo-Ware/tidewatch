@@ -240,14 +240,14 @@ fn yolo_is_open_in_a_repo_worktree_and_refused_in_other_with_a_reason() {
 }
 
 #[test]
-fn in_other_a_yolo_default_opens_on_auto_and_the_arrows_never_reach_yolo() {
+fn in_other_a_yolo_default_opens_on_ask_and_the_arrows_never_reach_yolo() {
     let catalog = with_defaults_for(|p| p.provider.get_mut("claude").unwrap().level = Level::Yolo);
     let mut state = in_agent_form(Group::Other, &catalog, Some("claude"));
-    assert_eq!(state.level(), Level::Auto);
+    assert_eq!(state.level(), Level::Ask);
     assert!(!state.set_level(Level::Yolo, &catalog));
+    assert!(state.set_level(Level::Auto, &catalog));
     assert!(!state.step_level(true, &catalog));
     assert_eq!(state.level(), Level::Auto);
-    assert!(state.set_level(Level::Ask, &catalog));
 }
 
 #[test]
@@ -674,18 +674,16 @@ fn a_yolo_default_opens_a_repo_form_at_yolo_with_no_note() {
 }
 
 #[test]
-fn a_yolo_default_opens_the_other_form_at_auto_and_says_why() {
+fn a_task_folder_form_opens_at_ask_whatever_the_default_permission_is() {
     let catalog = catalog();
-    let mut state =
-        open(Group::Other, None).with_defaults(defaults(|p| p.permission = Some(Level::Yolo)));
-    state.settle(&catalog);
-    assert_eq!(state.level(), Level::Auto);
-    assert_eq!(
-        state.level_note(),
-        Some("YOLO only runs in an agent worktree tab, not in Other. Opened at Auto instead.")
-    );
-    state.select_id("copilot", &catalog);
-    assert_eq!(state.level_note(), None, "picking another agent drops the note");
+    for wanted in [Level::Yolo, Level::Auto, Level::Plan] {
+        let mut state =
+            open(Group::Other, None).with_defaults(defaults(|p| p.permission = Some(wanted)));
+        state.settle(&catalog);
+        assert_eq!((state.level(), state.level_note()), (Level::Ask, None), "{wanted:?}");
+        state.select_id("copilot", &catalog);
+        assert_eq!(state.level(), Level::Ask, "{wanted:?} after picking another agent");
+    }
 }
 
 #[test]

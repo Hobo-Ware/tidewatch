@@ -90,6 +90,8 @@ pub(crate) struct Section {
     pub(crate) main: (bool, String),
     /// The second line of the main row: its branch.
     pub(crate) branch: String,
+    /// Whether the folder is a git repo; a task folder has no main row, since it has no checkout.
+    pub(crate) repo: bool,
 }
 
 /// The Today row at the top.
@@ -197,6 +199,7 @@ impl Tidewatch {
                     group,
                     main: (running, main_row::tip(&label, branch, running)),
                     branch: branch.unwrap_or("shell").to_owned(),
+                    repo: workspace.is_repo(),
                     folded: self.today_folds.has(dir, Fold::ChatsFolded),
                     label,
                 }
@@ -348,6 +351,9 @@ where
                 for (index, tab) in inputs.tabs.in_group(section.group) {
                     let selected = index == inputs.tabs.active() && !inputs.today.on;
                     if floated.contains(&index) {
+                        continue;
+                    }
+                    if tab.pinned && !section.repo {
                         continue;
                     }
                     if tab.pinned {

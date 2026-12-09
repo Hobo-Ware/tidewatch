@@ -1,5 +1,5 @@
-//! What a window is opened for: a git repository (worktree tabs) or, when the folder is not one,
-//! the "Other" group (plain shell tabs in that folder).
+//! What a window is opened for: a git repository (worktree tabs) or, when the folder is not one, a
+//! task folder (agents that run in the folder itself, with no branch, diff, history or PR).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -33,6 +33,10 @@ impl Workspace {
         Repo::discover_main(path).map_or_else(|| Self::open(path), Self::Repo)
     }
 
+    pub(crate) fn is_repo(&self) -> bool {
+        matches!(self, Self::Repo(_))
+    }
+
     pub(crate) fn dir(&self) -> &Path {
         match self {
             Self::Repo(repo) => &repo.root,
@@ -43,7 +47,7 @@ impl Workspace {
     pub(crate) fn chip_label(&self) -> String {
         match self {
             Self::Repo(repo) => repo.label.clone(),
-            Self::Other { label, .. } => format!("Other: {label}"),
+            Self::Other { label, .. } => label.clone(),
         }
     }
 }
@@ -141,7 +145,8 @@ mod tests {
         assert!(matches!(workspace, Workspace::Other { .. }));
         assert_eq!(workspace.dir(), dir.path());
         let name = dir.path().file_name().unwrap().to_string_lossy();
-        assert_eq!(workspace.chip_label(), format!("Other: {name}"));
+        assert_eq!(workspace.chip_label(), name);
+        assert!(!workspace.is_repo());
     }
 
     #[test]

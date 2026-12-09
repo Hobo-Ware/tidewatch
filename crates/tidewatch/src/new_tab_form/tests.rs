@@ -576,10 +576,10 @@ fn clicking_yolo_in_other_keeps_the_level_and_shows_the_reason_under_the_control
     let control = harness.placed().permission.unwrap();
     assert!(note.top() > control.bottom());
     assert!(harness.state.level_note().is_some_and(|text| text.contains("not in Other")));
-    let at = level_center(&harness, Level::Ask);
+    let at = level_center(&harness, Level::Edits);
     harness.click(at);
     harness.frame(Vec::new());
-    assert_eq!(harness.state.level(), Level::Ask);
+    assert_eq!(harness.state.level(), Level::Edits);
     assert_eq!(harness.placed().level_note, None);
 }
 
@@ -597,7 +597,7 @@ fn right_onto_a_refused_yolo_shows_the_reason_and_stays_put() {
 }
 
 #[test]
-fn a_yolo_default_in_other_opens_at_auto_with_the_reason_already_showing() {
+fn a_yolo_default_in_other_opens_at_ask_with_nothing_refused() {
     let mut harness = Harness::new(Group::Other);
     let defaults = NewTabPrefs { permission: Some(Level::Yolo), ..NewTabPrefs::default() };
     harness.state =
@@ -606,8 +606,8 @@ fn a_yolo_default_in_other_opens_at_auto_with_the_reason_already_showing() {
     harness.state.settle(&harness.catalog);
     harness.frame(Vec::new());
     harness.frame(Vec::new());
-    assert_eq!(harness.state.level(), Level::Auto);
-    assert!(harness.placed().level_note.is_some());
+    assert_eq!(harness.state.level(), Level::Ask);
+    assert_eq!(harness.placed().level_note, None);
 }
 
 #[test]
