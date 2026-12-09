@@ -1,4 +1,4 @@
-//! The right rail of the Today screen: Finished today, folded, opening in place.
+//! Finished today at the foot of the Overview, folded, opening in place.
 
 use egui::Ui;
 use jiff::tz::TimeZone;

@@ -317,10 +317,6 @@ pub(crate) struct TagLayout {
 }
 
 impl TagLayout {
-    pub(crate) fn new(ui: &Ui, tag: &StepTag, dim: bool) -> Self {
-        Self::fitted(ui, tag, dim, f32::INFINITY)
-    }
-
     /// The pill clipped to `TAG_CHARS`, and shorter still until it is no wider than `max_w`.
     pub(crate) fn fitted(ui: &Ui, tag: &StepTag, dim: bool, max_w: f32) -> Self {
         let (fill, ink) = tag_colors(tag.tone);

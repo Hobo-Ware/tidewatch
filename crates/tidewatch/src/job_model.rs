@@ -446,7 +446,7 @@ pub(crate) fn lane_line(board: &JobBoard, now_ms: i64, agent: Agent) -> Option<S
     Some(parts.join(" \u{b7} "))
 }
 
-/// The Today screen's line for a tab: `next check 14:05` (the zone's clock) while its lead job is
+/// The Overview's line for a tab: `next check 14:05` (the zone's clock) while its lead job is
 /// a timed wait that is not over yet, else the lane line.
 pub(crate) fn today_line(
     board: &JobBoard,

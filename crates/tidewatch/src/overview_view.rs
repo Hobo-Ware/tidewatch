@@ -1,11 +1,12 @@
-//! The Today screen (Cmd+0, the Overview): it replaces the terminal area with a header (the title,
-//! with the agent counts as its tooltip, and the repo chips with two repos or more), a main column
-//! (Needs you now, Moving, then Idle folded) and a right rail (Finished today folded). A count is
-//! drawn once: in its section's head. A click on a row jumps to its tab. Also the face and the count of the Today row in the chat list.
+//! The Overview (Cmd+0): it replaces the terminal area with a header (the title, the agent counts
+//! and the repo chips with two repos or more) over one column of cards, one per agent: Needs you,
+//! Working, Waiting, Idle folded, then Finished today folded. A count is drawn once: in its
+//! section's head. A click on a card jumps to its tab. Also the face and the count of the
+//! Overview row in the chat list.
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Layout, Painter, Pos2, Rect, ScrollArea, Sense,
-    Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+    Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 use jiff::tz::TimeZone;
 use stdusk_egui::colors;
@@ -13,24 +14,21 @@ use stdusk_egui::colors;
 use crate::brand;
 use crate::commands::Command;
 use crate::mascot::{self, Pose};
+use crate::overview::Row;
 use crate::overview::{Board, Overview, RepoChip, WORKING_CAP, capped, repo_ink};
-use crate::overview_agents::{Density, Lane, density, finished_today};
-use crate::overview_agents_view::{self, Group};
-use crate::overview_inbox::{self, Inbox};
-use crate::overview_inbox_view;
+use crate::overview_agents::finished_today;
+use crate::overview_cards::{self, Card, Group};
+use crate::overview_cards_view;
 use crate::overview_rail;
 use crate::progress_view::flow;
-use crate::question_compact::Click;
 use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
-use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, TEXT_TITLE, button_width, heading};
+use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, button_width, heading};
 use crate::status_view;
 use crate::today_folds::Fold;
 use tidewatch_core::panel_view::Tone;
 
 const SIDE: f32 = crate::layout::EDGE;
-const COLUMN_GAP: f32 = 16.0;
-const STACK_BELOW: f32 = 1000.0;
 pub(crate) const SECTION_GAP: f32 = 16.0;
 pub(crate) const SECTION_PAD: f32 = 14.0;
 pub(crate) const SECTION_HEAD_H: f32 = 22.0;
@@ -44,12 +42,8 @@ const CHIP_ROWS_MAX: usize = 3;
 const MASCOT_H: f32 = 120.0;
 const BADGE_H: f32 = 16.0;
 const FACE_CHECK: f32 = 0.62;
-const TITLE: &str = "Today";
-
-/// The right rail's width: 340 from a 1400 point window up, 290 below that.
-fn rail_width(total: f32) -> f32 {
-    if total >= 1300.0 { 340.0 } else { 290.0 }
-}
+const SUMMARY_MIN_W: f32 = 160.0;
+const TITLE: &str = "Overview";
 
 /// The Today row's face in the chat list: a check on a teal plate, as the board draws it.
 pub(crate) fn paint_today_face(painter: &Painter, face: Rect) {
@@ -122,8 +116,11 @@ pub(crate) struct Sections {
 pub(crate) struct Out {
     /// The tab whose card was clicked.
     pub(crate) jump: Option<u64>,
-    /// The tab whose Needs you card had a ready answer chosen, and the choice.
-    pub(crate) answer: Option<(u64, Click)>,
+    /// The tab whose Needs you card had its main answer pressed, and the option's place.
+    pub(crate) answer: Option<(u64, usize)>,
+    /// The tab whose Open chat or Answer button was pressed: opened with its reply box asking for
+    /// the keyboard.
+    pub(crate) chat: Option<u64>,
 }
 
 /// Draws the Overview in `area` and returns what the user clicked.
@@ -139,7 +136,6 @@ pub(crate) fn show(
     state.repo = state.repo.take().filter(|repo| board.chips.iter().any(|c| c.label == *repo));
     let head_h = header(ui, area, &board, state);
     let board = overview.board(state.repo.as_deref());
-    let inbox = overview_inbox::build(&board);
     let zone = TimeZone::system();
     let rows = board.needs.iter().chain(&board.working).chain(&board.waiting).chain(&board.idle);
     let done = finished_today(rows, sections.now_secs, &zone);
@@ -151,29 +147,10 @@ pub(crate) fn show(
     let mut content = ui.new_child(UiBuilder::new().max_rect(body));
     ScrollArea::vertical().auto_shrink([false, false]).show(&mut content, |ui| {
         let width = ui.available_width();
-        let stacked = width < STACK_BELOW;
-        let rail_w = rail_width(width);
-        let main_w = if stacked { width } else { width - rail_w - COLUMN_GAP };
-        let top = ui.cursor().min;
-        let mut column = |at: Pos2, w: f32| {
-            let rect = Rect::from_min_size(at, vec2(w, 100_000.0));
-            let mut child =
-                ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::top_down(Align::Min)));
-            child.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            child
-        };
-        let mut main = column(top, main_w);
-        main_column(&mut main, (main_w, body.height()), (&board, &inbox), state, &mut out);
-        let rail_at = if stacked {
-            pos2(top.x, main.min_rect().bottom() + SECTION_GAP)
-        } else {
-            pos2(top.x + main_w + COLUMN_GAP, top.y)
-        };
-        let rail_w = if stacked { width } else { rail_w };
-        let mut rail_ui = column(rail_at, rail_w);
-        overview_rail::show(&mut rail_ui, rail_w, &done, (state, &zone), &mut out);
-        let used = main.min_rect().union(rail_ui.min_rect());
-        ui.allocate_rect(used, Sense::hover());
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        main_column(ui, width, &board, state, &mut out);
+        overview_rail::show(ui, width, &done, (state, &zone), &mut out);
+        ui.add_space(SECTION_GAP);
     });
     out
 }
@@ -212,6 +189,19 @@ fn header(ui: &mut Ui, area: Rect, board: &Board, state: &mut State) -> f32 {
     if board.total() > 0 {
         ui.interact(title_rect, ui.id().with("today-title"), Sense::hover())
             .on_hover_text(board.summary());
+        let from = title_rect.right() + 16.0;
+        let to = if inline && board.chips.len() > 1 { right - total - 16.0 } else { right };
+        if to - from >= SUMMARY_MIN_W {
+            let summary = ellipsized(
+                &painter,
+                &board.summary(),
+                FontId::proportional(TEXT_SECONDARY),
+                brand::muted(),
+                to - from,
+            );
+            let at = pos2(from, title_rect.center().y - summary.size().y / 2.0 + 2.0);
+            painter.galley(at, summary, brand::muted());
+        }
     }
     if board.chips.len() < 2 {
         return 16.0 + CHIP_H + 14.0;
@@ -357,61 +347,67 @@ fn empty(ui: &mut Ui) {
     });
 }
 
-/// What the main column draws, top to bottom: Needs you now, Moving (rows show up to four step
-/// lines when everything fits the `viewport` height, else two), then Idle folded.
-fn main_column(
-    ui: &mut Ui,
-    (width, viewport): (f32, f32),
-    (board, inbox): (&Board, &Inbox),
-    state: &mut State,
-    out: &mut Out,
-) {
-    if board.total() == 0 && inbox == &Inbox::default() {
+fn cards_of<'a>(rows: &[&'a Row], group: Group) -> Vec<(&'a Row, Card)> {
+    rows.iter().map(|row| (*row, overview_cards::card(row, group))).collect()
+}
+
+/// What the main column draws, top to bottom: a grid of cards for each of Needs you (the agents
+/// that ask and the ones that failed), Working (capped, with Show all) and Waiting, then Idle
+/// folded.
+fn main_column(ui: &mut Ui, width: f32, board: &Board, state: &mut State, out: &mut Out) {
+    if board.total() == 0 {
         empty(ui);
         return;
     }
-    let mut used = 0.0;
-    if !inbox.now.is_empty() {
-        overview_inbox_view::show(ui, width, &inbox.now, board, out);
-        used += overview_inbox_view::height(inbox.now.len()) + SECTION_GAP;
+    let failed = |row: &&Row| row.tone == Tone::Failed;
+    let needs: Vec<&Row> = board.needs.iter().chain(board.idle.iter().filter(failed)).collect();
+    let working: Vec<&Row> = board.working.iter().collect();
+    let waiting: Vec<&Row> = board.waiting.iter().collect();
+    let idle: Vec<&Row> = board.idle.iter().filter(|row| !failed(row)).collect();
+    if !needs.is_empty() {
+        let cards = cards_of(&needs, Group::Needs);
+        overview_cards_view::section(ui, width, (Group::Needs, cards.len()), &cards, out);
         ui.add_space(SECTION_GAP);
     }
-    let (working, _) = capped(&board.working, WORKING_CAP, state.is_open(Fold::Working));
-    let more = (board.working.len() > WORKING_CAP)
-        .then(|| if state.is_open(Fold::Working) { "Show fewer" } else { "Show all" }.to_owned());
-    let group = |lane, rows, total, more| Group { lane, rows, total, titled: true, more };
-    let groups: Vec<Group<'_>> = [
-        group(Lane::Working, working, board.working.len(), more),
-        group(Lane::Waiting, board.waiting.as_slice(), board.waiting.len(), None),
-    ]
-    .into_iter()
-    .filter(|group| !group.rows.is_empty())
-    .collect();
-    let idle = Group {
-        lane: Lane::Idle,
-        rows: board.idle.as_slice(),
-        total: board.idle.len(),
-        titled: false,
-        more: None,
-    };
-    let expanded = overview_agents_view::height(&groups, Density::Expanded);
-    let density = density(used, expanded, viewport);
-    if !groups.is_empty() {
-        let drawn = overview_agents_view::show(ui, width, "Moving", &groups, density);
-        out.jump = out.jump.or(drawn.jump);
-        if drawn.toggled {
-            state.toggle(Fold::Working);
+    if !working.is_empty() {
+        let open = state.is_open(Fold::Working);
+        let (shown, _) = capped(&working, WORKING_CAP, open);
+        let cards = cards_of(shown, Group::Working);
+        overview_cards_view::section(ui, width, (Group::Working, working.len()), &cards, out);
+        if working.len() > WORKING_CAP {
+            ui.add_space(8.0);
+            let label = if open { "Show fewer" } else { "Show all" };
+            if ghost(ui, ui.cursor().min, label) {
+                state.toggle(Fold::Working);
+            }
+            ui.add_space(Size::Compact.height());
         }
         ui.add_space(SECTION_GAP);
     }
-    if !idle.rows.is_empty() {
-        let drawn =
-            overview_agents_view::idle(ui, width, &idle, (state.is_open(Fold::Idle), density));
-        out.jump = out.jump.or(drawn.jump);
-        if drawn.toggled {
-            state.toggle(Fold::Idle);
-        }
+    if !waiting.is_empty() {
+        let cards = cards_of(&waiting, Group::Waiting);
+        overview_cards_view::section(ui, width, (Group::Waiting, cards.len()), &cards, out);
         ui.add_space(SECTION_GAP);
+    }
+    if !idle.is_empty() {
+        idle_section(ui, width, &idle, state, out);
+        ui.add_space(SECTION_GAP);
+    }
+}
+
+/// Idle: its head alone while folded, its cards under it once open.
+fn idle_section(ui: &mut Ui, width: f32, rows: &[&Row], state: &mut State, out: &mut Out) {
+    let open = state.is_open(Fold::Idle);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, FOLD_HEAD_H), Sense::hover());
+    let painter = ui.painter_at(rect);
+    section_frame(&painter, rect, false);
+    let title = format!("{} \u{b7} {}", Group::Idle.title(), rows.len());
+    if fold_head(ui, &painter, rect, (&title, "nothing asked"), open) {
+        state.toggle(Fold::Idle);
+    }
+    if open {
+        ui.add_space(HEAD_GAP);
+        overview_cards_view::grid(ui, width, Group::Idle, &cards_of(rows, Group::Idle), out);
     }
 }
 
@@ -474,41 +470,6 @@ fn chevron(painter: &Painter, at: Pos2, open: bool, ink: Color32) {
         vec![at + vec2(-2.0, -4.0), at + vec2(-2.0, 4.0), at + vec2(3.0, 0.0)]
     };
     painter.add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
-}
-
-pub(crate) struct Head<'a> {
-    pub(crate) title: &'a str,
-    pub(crate) caption: &'a str,
-    pub(crate) count: &'a str,
-    pub(crate) dot: Option<Color32>,
-    pub(crate) ink: Color32,
-}
-
-pub(crate) fn section_head(painter: &Painter, section: Rect, head: &Head<'_>) {
-    let mid = section.top() + SECTION_PAD + SECTION_HEAD_H / 2.0;
-    let mut x = section.left() + SECTION_PAD;
-    if let Some(dot) = head.dot {
-        painter.circle_filled(pos2(x + 4.0, mid), 4.0, dot);
-        x += 16.0;
-    }
-    let title =
-        painter.text(pos2(x, mid), Align2::LEFT_CENTER, head.title, heading(TEXT_TITLE), head.ink);
-    if !head.caption.is_empty() {
-        painter.text(
-            pos2(title.right() + 8.0, mid + 1.0),
-            Align2::LEFT_CENTER,
-            head.caption,
-            FontId::proportional(TEXT_SECONDARY),
-            brand::muted(),
-        );
-    }
-    painter.text(
-        pos2(section.right() - SECTION_PAD, mid),
-        Align2::RIGHT_CENTER,
-        head.count,
-        FontId::proportional(TEXT_SECONDARY),
-        brand::muted(),
-    );
 }
 
 /// Draws `add` in `rect` without taking room in `ui`: a scope would pull its cursor back up.

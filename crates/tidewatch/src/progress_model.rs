@@ -3,9 +3,7 @@
 use tidewatch_core::civil_date::Date;
 use tidewatch_core::kind::Kind;
 use tidewatch_core::panel_rules::{Waiting, fresh, waiting_of};
-use tidewatch_core::progress::{
-    Choice, Entry, Item, Ledger, Mark, Phase, PhaseState, State, When, real,
-};
+use tidewatch_core::progress::{Choice, Entry, Ledger, Mark, Phase, PhaseState, State, When, real};
 use tidewatch_core::progress_report::{StageKind, WaitingOn};
 use tidewatch_core::stages::{self, Group};
 
@@ -618,6 +616,10 @@ pub(crate) struct Look {
     pub(crate) tone: Tone,
     pub(crate) ring: Ring,
     pub(crate) line: String,
+    /// What the agent says it is doing now: the report's `now` line.
+    pub(crate) now: String,
+    /// `Step 2 of 4 \u{b7} Build`, once the report has stages.
+    pub(crate) position: Option<String>,
     /// What the current stage is for, when the agent said.
     pub(crate) kind: Option<StageKind>,
     pub(crate) waiting: Option<Waiting>,
@@ -626,7 +628,6 @@ pub(crate) struct Look {
     pub(crate) ask: Option<Ask>,
     /// The text of every open question, the lone one included.
     pub(crate) asked: Vec<String>,
-    pub(crate) checklist: CardChecklist,
     /// Every step the agent ticked with the time it did.
     pub(crate) ticked: Vec<Ticked>,
     /// The open steps only the owner can do (`when: you`).
@@ -659,67 +660,6 @@ fn you_steps(ledger: &Ledger) -> Vec<String> {
         .filter(|item| item.when == Some(When::You))
         .map(|item| item.text.trim().to_owned())
         .collect()
-}
-
-/// One step on an Overview card: the facts its row and day tag need.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CardStep {
-    pub(crate) mark: Mark,
-    pub(crate) text: String,
-    pub(crate) when: Option<When>,
-    pub(crate) done_at: Option<u64>,
-}
-
-impl CardStep {
-    pub(crate) fn row(&self) -> ItemRow<'_> {
-        ItemRow {
-            mark: self.mark,
-            text: &self.text,
-            why: None,
-            when: self.when.as_ref(),
-            done_at: self.done_at,
-        }
-    }
-}
-
-/// What a card shows of the checklist: the last ticked step, then the open ones in the plan's
-/// order, and how many open steps did not fit. Empty when nothing is left.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CardChecklist {
-    pub(crate) steps: Vec<CardStep>,
-    pub(crate) more: usize,
-}
-
-pub(crate) const CARD_STEPS: usize = 4;
-
-pub(crate) fn card_checklist(ledger: &Ledger) -> CardChecklist {
-    let items: Vec<&Item> = ledger.checklist.iter().flat_map(|phase| &phase.items).collect();
-    let open: Vec<&Item> = items
-        .iter()
-        .copied()
-        .filter(|item| !matches!(item.mark, Mark::Done | Mark::Skipped))
-        .collect();
-    if open.is_empty() {
-        return CardChecklist::default();
-    }
-    let ticked = items
-        .iter()
-        .copied()
-        .filter(|item| item.mark == Mark::Done)
-        .enumerate()
-        .max_by_key(|(at, item)| (item.done_at, *at))
-        .map(|(_, item)| item);
-    let room = CARD_STEPS - usize::from(ticked.is_some());
-    let step = |item: &Item| CardStep {
-        mark: item.mark,
-        text: item.text.clone(),
-        when: item.when.clone(),
-        done_at: item.done_at,
-    };
-    CardChecklist {
-        steps: ticked.into_iter().chain(open.iter().copied().take(room)).map(step).collect(),
-        more: open.len().saturating_sub(room),
-    }
 }
 
 /// The one question a card can answer with a click: its text, why it matters and the agent's options.
@@ -757,13 +697,14 @@ pub(crate) fn look_as(ledger: &Ledger, stale: bool, state: State) -> Look {
         tone,
         ring: ring_as(ledger, tone),
         line: card_line(ledger, tone),
+        now: ledger.status.note.trim().to_owned(),
+        position: position(ledger),
         kind: ledger.current_phase().and_then(|phase| phase.kind),
         waiting: waiting_of(ledger).filter(|_| tone == Tone::Waiting),
         tag: card_tag(ledger, tone),
         questions: questions(ledger).len(),
         ask: ask_of(ledger),
         asked: questions(ledger).iter().map(|entry| entry.text.trim().to_owned()).collect(),
-        checklist: card_checklist(ledger),
         ticked: ticked_steps(ledger),
         you: you_steps(ledger),
     }
@@ -1057,29 +998,6 @@ mod tests {
         assert_eq!(found, Asked { text: "Where should it live?".into(), more: 1 });
         let alone = asked(&open, &ledger("# Goal\nx\n")).unwrap();
         assert_eq!((alone.text.as_str(), alone.more), ("Where should it live?", 0));
-    }
-
-    #[test]
-    fn a_card_shows_the_last_ticked_step_then_the_open_ones_in_order_and_counts_the_rest() {
-        let text = "# Goal\nx\n\n## Checklist\n### 1. A\n- [x] one\n- [x] two\n### 2. B\n- [~] three\n- [ ] four\n- [!] five\n- [-] gone\n- [ ] six\n- [ ] seven\n";
-        let list = card_checklist(&ledger(text));
-        let texts: Vec<&str> = list.steps.iter().map(|step| step.text.as_str()).collect();
-        assert_eq!(texts, ["two", "three", "four", "five"]);
-        assert_eq!(list.more, 2);
-        let mut stamped = ledger(text);
-        stamped.checklist[0].items[0].done_at = Some(9);
-        stamped.checklist[0].items[1].done_at = Some(5);
-        assert_eq!(card_checklist(&stamped).steps[0].text, "one", "the latest tick wins");
-        let finished = ledger("# Goal\nx\n\n## Checklist\n### 1. A\n- [x] one\n- [-] two\n");
-        assert_eq!(card_checklist(&finished), CardChecklist::default());
-        let fresh = card_checklist(&ledger(
-            "# Goal\nx\n\n## Checklist\n### 1. A\n- [ ] a\n- [ ] b\n- [ ] c\n- [ ] d\n- [ ] e\n",
-        ));
-        assert_eq!(
-            (fresh.steps.len(), fresh.more),
-            (4, 1),
-            "no tick leaves all four rows to open steps"
-        );
     }
 
     #[test]

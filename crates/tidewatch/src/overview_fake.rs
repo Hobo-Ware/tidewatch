@@ -1,4 +1,4 @@
-//! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Today screen: twelve agents of three
+//! `TIDEWATCH_FAKE_OVERVIEW=<n>` stand-ins for a capture of the Overview: twelve agents of three
 //! made-up repos (n of them working, 5 by default; the first, fourth and sixth with a job line, a
 //! waiting one with its next check).
 //! `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos that share one

@@ -1,4 +1,4 @@
-//! The sections that fold, per repo: those of the Today screen, which start folded and are kept
+//! The sections that fold, per repo: those of the Overview, which start folded and are kept
 //! by name while open, and the repo's section of the chat list, which starts open and is kept by
 //! name while folded. A repo's names are saved with it in `session.toml`
 //! (`SavedWindow::today_open`), so a restart finds them as they were.
@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// A part of the Today screen that folds its rest in or out in place.
+/// A part of the Overview that folds its rest in or out in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Fold {
     /// Working agents past the first six.

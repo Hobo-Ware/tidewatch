@@ -31,22 +31,6 @@ impl AgentKind {
             Self::Cli(agent.run.agent_id.clone())
         }
     }
-
-    pub(crate) fn label(&self) -> String {
-        match self {
-            Self::Yolo => "YOLO".to_owned(),
-            Self::Cli(id) => crate::screen_kit::cli_short_name(id),
-        }
-    }
-
-    pub(crate) fn ink(&self) -> Color32 {
-        match self {
-            Self::Yolo => crate::brand::amber(),
-            Self::Cli(id) if id == "claude" => crate::brand::teal_text(),
-            Self::Cli(id) if id == "codex" => crate::brand::blue_text(),
-            Self::Cli(_) => crate::brand::soft(),
-        }
-    }
 }
 
 /// How old what a card shows is, and whether the facts contradict its report.

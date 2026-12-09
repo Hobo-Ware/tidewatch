@@ -11,7 +11,6 @@ use super::repos::RepoCommand;
 use super::terminal::TerminalGrid;
 use crate::commands::Command;
 use crate::pane::FirstPrompt;
-use crate::question_compact::Click;
 use crate::reader::Shown;
 use crate::tab_view::TabView;
 use crate::tabs::Action;
@@ -157,22 +156,14 @@ impl Tidewatch {
             self.today_folds.set(&repo, state.opened.clone());
         }
         self.overview_state = state;
+        if let Some((tab, index)) = out.answer {
+            let given = Given { picked: vec![index], other: None };
+            self.answer_choice(tab, Reply::Answered(vec![given]), ctx, ctx.input(|i| i.time));
+        }
         let mut jump = out.jump;
-        match out.answer {
-            Some((tab, Click::Option(index))) => {
-                let given = Given { picked: vec![index], other: None };
-                self.answer_choice(tab, Reply::Answered(vec![given]), ctx, ctx.input(|i| i.time));
-            }
-            Some((tab, Click::Chat)) => {
-                self.answer_choice(tab, Reply::Chat(String::new()), ctx, ctx.input(|i| i.time));
-                self.open_reply_box_of(tab);
-                jump = Some(tab);
-            }
-            Some((tab, Click::Open)) => {
-                self.open_reply_box_of(tab);
-                jump = Some(tab);
-            }
-            None => {}
+        if let Some(tab) = out.chat {
+            self.open_reply_box_of(tab);
+            jump = Some(tab);
         }
         if let Some(tab) = jump
             && let Some(index) = self.tabs.index_of(tab)
