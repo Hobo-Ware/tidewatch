@@ -16,6 +16,7 @@ use crate::pane::{Body, Pane};
 use crate::repo::Workspace;
 use crate::tab_view::ViewSpec;
 use crate::tabs::Tab;
+use crate::task_files::{self, FileRow};
 
 const REFRESH: Duration = Duration::from_secs(3);
 
@@ -34,10 +35,13 @@ pub(crate) fn folder_of<T>(workspace: &Workspace, tab: &Tab<Pane<T>>) -> Option<
 pub(crate) struct Scanned {
     tab: u64,
     scan: Scan,
+    /// The files the agent's calls named that are still there.
+    edits: Vec<PathBuf>,
 }
 
 struct Entry {
     scan: Option<Scan>,
+    rows: Vec<FileRow>,
     asked_at: Option<Instant>,
     inflight: bool,
 }
@@ -69,10 +73,11 @@ impl Folders {
     }
 
     pub(crate) fn drain(&mut self) {
-        for Scanned { tab, scan } in self.jobs.drain() {
+        for Scanned { tab, scan, edits } in self.jobs.drain() {
             let Some(entry) = self.tabs.get_mut(&tab) else { continue };
             entry.inflight = false;
             if entry.scan.as_ref().is_none_or(|old| old.folder == scan.folder) {
+                entry.rows = task_files::rows(&scan.folder, &scan.recent, &edits);
                 entry.scan = Some(scan);
             }
         }
@@ -84,20 +89,28 @@ impl Folders {
 
     /// Starts a look at `folder` for `tab` when there is none yet, the folder changed, or the last
     /// one is `REFRESH` old, and asks for the frame that will want the next one.
-    pub(crate) fn look(&mut self, ctx: &Context, tab: u64, folder: &Path) {
-        let entry =
-            self.tabs.entry(tab).or_insert(Entry { scan: None, asked_at: None, inflight: false });
+    pub(crate) fn look(&mut self, ctx: &Context, tab: u64, folder: &Path, edits: &[PathBuf]) {
+        let entry = self.tabs.entry(tab).or_insert(Entry {
+            scan: None,
+            rows: Vec::new(),
+            asked_at: None,
+            inflight: false,
+        });
         if entry.scan.as_ref().is_some_and(|scan| scan.folder != folder) {
             entry.scan = None;
+            entry.rows.clear();
             entry.asked_at = None;
         }
         let due = entry.asked_at.is_none_or(|at| at.elapsed() >= REFRESH);
         if due && !entry.inflight {
             entry.inflight = true;
             entry.asked_at = Some(Instant::now());
-            let folder = folder.to_path_buf();
-            self.jobs
-                .spawn(ctx, move || Scanned { tab, scan: folder_repos::scan(&folder, now_ms()) });
+            let (folder, edits) = (folder.to_path_buf(), edits.to_vec());
+            self.jobs.spawn(ctx, move || Scanned {
+                tab,
+                scan: folder_repos::scan(&folder, now_ms()),
+                edits: edits.into_iter().filter(|path| path.is_file()).collect(),
+            });
         }
         ctx.request_repaint_after(REFRESH);
     }
@@ -110,13 +123,25 @@ impl Folders {
         tab: &Tab<Pane<T>>,
     ) -> Option<ViewSpec> {
         let folder = folder_of(workspace, tab)?;
-        self.look(ctx, tab.id, &folder);
         let agent = tab.pane.agent.as_ref();
         let hand = agent.and_then(|agent| agent.folder_pick.as_deref());
         let edits = agent.map_or(&[][..], |agent| agent.reader.edited_files());
+        self.look(ctx, tab.id, &folder, edits);
         match self.shown(tab.id, hand, edits)? {
             Shown::Repo { root, .. } => Some(ViewSpec::of_repo(tab.id, root)),
             Shown::Folder(_) => None,
+        }
+    }
+
+    /// The Files list of a task folder, from the last look.
+    pub(crate) fn rows(&self, tab: u64) -> &[FileRow] {
+        self.tabs.get(&tab).map_or(&[][..], |entry| &entry.rows)
+    }
+
+    /// Looks again at the next frame: something changed the folder.
+    pub(crate) fn refresh(&mut self, tab: u64) {
+        if let Some(entry) = self.tabs.get_mut(&tab) {
+            entry.asked_at = None;
         }
     }
 

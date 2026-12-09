@@ -99,7 +99,7 @@ fn a_folder_is_looked_at_off_the_ui_thread_and_the_pick_follows_the_agent_then_t
     let ctx = egui::Context::default();
     let mut folders = Folders::new();
     assert!(folders.shown(1, None, &[]).is_none(), "nothing is known before the first look");
-    folders.look(&ctx, 1, &root);
+    folders.look(&ctx, 1, &root, &[]);
     assert_eq!(wait_for_scan(&mut folders, 1).repos.len(), 2);
     let alpha_file = [root.join("alpha/a.rs")];
     let beta_file = [root.join("alpha/a.rs"), root.join("beta/b.rs")];
@@ -123,7 +123,7 @@ fn a_folder_with_no_repo_shows_the_plain_folder() {
     fs::write(dir.path().join("notes.txt"), "x").unwrap();
     let ctx = egui::Context::default();
     let mut folders = Folders::new();
-    folders.look(&ctx, 1, dir.path());
+    folders.look(&ctx, 1, dir.path(), &[]);
     wait_for_scan(&mut folders, 1);
     let Some(Shown::Folder(scan)) = folders.shown(1, None, &[]) else { panic!("no folder view") };
     assert_eq!(scan.recent.len(), 1);
@@ -137,7 +137,7 @@ fn a_folder_inside_a_repo_shows_that_repo_with_no_picker() {
     fs::create_dir(root.join("src")).unwrap();
     let ctx = egui::Context::default();
     let mut folders = Folders::new();
-    folders.look(&ctx, 1, &root.join("src"));
+    folders.look(&ctx, 1, &root.join("src"), &[]);
     wait_for_scan(&mut folders, 1);
     let Some(Shown::Repo { root: shown, repos }) = folders.shown(1, None, &[]) else {
         panic!("no repo shown")
@@ -150,11 +150,30 @@ fn a_tab_that_changes_folder_forgets_the_old_look_and_closed_tabs_are_dropped() 
     let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let ctx = egui::Context::default();
     let mut folders = Folders::new();
-    folders.look(&ctx, 1, one.path());
+    folders.look(&ctx, 1, one.path(), &[]);
     assert_eq!(wait_for_scan(&mut folders, 1).folder, one.path());
-    folders.look(&ctx, 1, two.path());
+    folders.look(&ctx, 1, two.path(), &[]);
     assert!(folders.scan(1).is_none());
     assert_eq!(wait_for_scan(&mut folders, 1).folder, two.path());
     folders.keep(&HashSet::new());
     assert!(folders.scan(1).is_none());
+}
+
+#[test]
+fn the_files_list_holds_recent_files_and_the_agents_edits_that_still_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("flights.md");
+    fs::write(&kept, "x").unwrap();
+    let gone = dir.path().join("gone.md");
+    let ctx = egui::Context::default();
+    let mut folders = Folders::new();
+    folders.look(&ctx, 1, dir.path(), &[gone, kept.clone()]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while folders.rows(1).is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        folders.drain();
+    }
+    let names: Vec<_> = folders.rows(1).iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(names, ["flights.md"], "a deleted file is not listed, a recent one once");
+    assert_eq!(folders.rows(1)[0].path, kept);
 }

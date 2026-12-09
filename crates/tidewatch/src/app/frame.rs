@@ -51,7 +51,9 @@ impl Tidewatch {
         self.drain_picked(ctx);
         self.drain_link_jobs(ctx);
         self.drain_task_jobs(ctx);
-        self.task_undo.drain();
+        for tab in self.task_undo.drain() {
+            self.folders.refresh(tab);
+        }
         self.bases.drain();
         for event in self.shell.tick(ctx, self.amphetamine.prompt_open()) {
             self.shell_event(&event, ctx);

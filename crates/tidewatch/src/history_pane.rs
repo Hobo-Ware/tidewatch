@@ -63,6 +63,8 @@ pub(crate) struct Panel<'a> {
     pub(crate) state: &'a mut TabState,
     pub(crate) face: Option<Face<'a>>,
     pub(crate) folder: Option<folder_view::Head<'a>>,
+    /// A task folder outside git: its Changes side is the Files list with Undo last change.
+    pub(crate) task: Option<folder_view::FilesIn<'a>>,
     /// The chat-first window's right pane: the header is the row of pane tabs.
     pub(crate) pane: Option<PaneIn>,
 }
@@ -83,6 +85,7 @@ pub(crate) struct Out {
     pub(crate) pick: Option<Pick>,
     /// What the window draws itself under the pane tabs, and where.
     pub(crate) room: Option<(Room, Rect)>,
+    pub(crate) files: folder_view::FilesOut,
 }
 
 /// The pane is a card in both layouts. `side` is the layout where a click on a commit opens its
@@ -97,7 +100,7 @@ pub(crate) fn show(
     side: bool,
     panel: Panel<'_>,
 ) -> Out {
-    let Panel { agent, progress, state, face, folder, pane } = panel;
+    let Panel { agent, progress, state, face, folder, pane, .. } = panel;
     paint_card(ui, rect);
     let header = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + layout::CHROME_H));
     let first = progress.as_ref().map_or(Side::Progress, |input| input.first);
@@ -118,6 +121,7 @@ pub(crate) fn show(
             dot,
             file_open,
             changes: view.changes().len(),
+            files: false,
         };
         pick = pane_tab_row(ui, header, header.right() - CARD_PAD / 2.0, &row);
         let room = match tab {
@@ -186,6 +190,8 @@ struct TabRow {
     /// A file's diff is open: a click on its lit tab closes it.
     file_open: bool,
     changes: usize,
+    /// The Changes tab is the Files list of a task folder.
+    files: bool,
 }
 
 const TAB_PAD_X: f32 = 10.0;
@@ -208,6 +214,7 @@ fn pane_tab_row(ui: &mut Ui, header: Rect, right: f32, row: &TabRow) -> Option<P
         let closable = tab == PaneTab::Preview;
         let font = if on { heading(TAB_FONT) } else { body(TAB_FONT) };
         let text = match tab {
+            PaneTab::Changes if row.files => format!("Files {}", row.changes),
             PaneTab::Changes if row.changes > 0 => format!("{} {}", tab.label(), row.changes),
             _ => tab.label().to_owned(),
         };
@@ -275,15 +282,53 @@ pub(crate) fn show_folder(
     now_ms: i64,
     panel: Panel<'_>,
 ) -> Out {
-    let Panel { progress, state, face, .. } = panel;
+    let Panel { progress, state, face, task, pane, .. } = panel;
     paint_card(ui, rect);
     let header = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + layout::CHROME_H));
     let first = progress.as_ref().map_or(Side::Progress, |input| input.first);
-    let shown = progress_view::folder_side_shown(state.chosen, progress.is_some(), first);
+    let planned = progress.is_some() || pane.is_some_and(|pane| pane.agent);
+    let shown = progress_view::folder_side_shown(state.chosen, planned, first);
     state.shown = Some(shown);
     let attention = progress.as_ref().and_then(progress_view::Input::attention);
     let alerts = progress.as_ref().and_then(|input| input.link_alerts);
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
+    if let (Some(task), Some(pane)) = (&task, pane) {
+        let facts = pane_tabs::Facts {
+            file_open: false,
+            previewing: pane.previewing,
+            chosen: state.pane,
+            side: shown,
+        };
+        let tab = pane_tabs::shown(facts);
+        let row = TabRow {
+            tabs: pane_tabs::folder_tabs(pane.previewing),
+            shown: tab,
+            dot,
+            file_open: false,
+            changes: task.rows.len(),
+            files: true,
+        };
+        let pick = pane_tab_row(ui, header, header.right() - CARD_PAD / 2.0, &row);
+        let below = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
+        return match (tab, progress.as_ref()) {
+            (PaneTab::Preview, _) => {
+                state.shown = None;
+                Out { pick, room: Some((Room::Preview, below)), ..Out::default() }
+            }
+            (PaneTab::Plan, Some(input)) => {
+                let progress = progress_view::show(ui, below, input, state);
+                Out { progress, pick, ..Out::default() }
+            }
+            (PaneTab::Plan, None) => {
+                progress_view::show_empty(ui, below);
+                Out { pick, ..Out::default() }
+            }
+            (PaneTab::Changes | PaneTab::History, _) => {
+                let files = folder_view::show_files(ui, below, task, now_ms);
+                Out { pick, files, ..Out::default() }
+            }
+        };
+    }
     let title = folder_view::folder_name(&scan.folder);
     let info = Header {
         title: &title,
@@ -301,6 +346,10 @@ pub(crate) fn show_folder(
         return Out { progress, ..Out::default() };
     }
     let below = Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max);
+    if let Some(task) = &task {
+        let files = folder_view::show_files(ui, below, task, now_ms);
+        return Out { files, ..Out::default() };
+    }
     folder_view::show(ui, below, scan, now_ms);
     Out::default()
 }
@@ -689,8 +738,15 @@ mod tests {
                 });
                 let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 600.0));
                 let face = face.as_ref().map(|avatar| Face { tab: 1, avatar });
-                let panel =
-                    Panel { agent: "", progress, state: &mut *state, face, folder: None, pane };
+                let panel = Panel {
+                    agent: "",
+                    progress,
+                    state: &mut *state,
+                    face,
+                    folder: None,
+                    task: None,
+                    pane,
+                };
                 out = show(ui, rect, view, avatars, true, panel);
             });
             if let Some(pick) = out.pick {
