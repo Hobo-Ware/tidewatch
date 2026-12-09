@@ -13,6 +13,7 @@ mod broadcast;
 mod budget;
 mod central;
 pub(crate) mod chat_list;
+mod closed;
 mod dev;
 mod draft;
 mod flow;
@@ -135,6 +136,7 @@ use crate::welcome::{Recent, recent_repos};
 use crate::window_chrome;
 use crate::workflow_glue;
 use crate::worktree_jobs::Done;
+use crate::{closed_jobs, closed_state};
 
 const FONT_SIZE: f32 = 13.0;
 const ANIMATION_FRAME_MS: u64 = 40;
@@ -165,6 +167,8 @@ pub(crate) struct Tidewatch {
     folders: Folders,
     workspace_jobs: Jobs<Workspace>,
     group_merge: merge_groups::Host,
+    closed: closed_state::State,
+    closed_jobs: Jobs<closed_jobs::Done>,
     picker: Picker,
     open_link: Option<OpenLink>,
     link_jobs: Jobs<LinkDone>,
@@ -428,6 +432,8 @@ impl Tidewatch {
             folders: Folders::new(),
             workspace_jobs: Jobs::new(),
             group_merge: merge_groups::Host::new(),
+            closed: closed_state::State::default(),
+            closed_jobs: Jobs::new(),
             picker: Picker::new(),
             open_link: None,
             link_jobs: Jobs::new(),
