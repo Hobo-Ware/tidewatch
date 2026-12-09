@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use tidewatch_core::agents::Level;
 use tidewatch_core::prefs::ResumeAgents;
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 use tidewatch_core::resume_mode::Why;
 use tidewatch_core::session::{SavedAgentTab, SavedWindow, Session};
 use tidewatch_core::transcript_locate::claude_project_dir_name;
@@ -52,7 +52,7 @@ impl Fixture {
         std::fs::write(&claude, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut catalog = Catalog::new(OsString::from(bin));
-        catalog.set_profiles(Profiles::seeded(&["claude".to_owned()]));
+        catalog.set_profiles(Providers::seeded(&["claude".to_owned()]));
         let mut host = Host::new(skip, false, RealDisk::new(&home));
         host.enqueue(0, &web(&repo));
         Self {
@@ -216,7 +216,7 @@ fn begin_waits_for_the_profiles_and_runs_once() {
     f.catalog = Catalog::new(OsString::from("/usr/bin"));
     f.begin();
     assert_eq!(f.host.phase, Phase::Waiting);
-    f.catalog.set_profiles(Profiles::seeded(&["claude".to_owned()]));
+    f.catalog.set_profiles(Providers::seeded(&["claude".to_owned()]));
     f.begin();
     assert_eq!(f.host.phase, Phase::Planning);
     f.begin();
@@ -717,7 +717,7 @@ fn a_waiting_resume_command_keeps_the_tab_stopped_and_a_run_one_does_not() {
 #[test]
 fn a_command_too_long_to_type_is_kept_for_the_resume_button_with_a_note_that_says_so() {
     let mut f = Fixture::new(false);
-    let mut profiles = Profiles::seeded(&["claude".to_owned()]);
+    let mut profiles = Providers::seeded(&["claude".to_owned()]);
     for profile in profiles.profile.values_mut() {
         profile.extra_args = vec!["--add-dir".to_owned(), "d".repeat(1000)].into();
     }

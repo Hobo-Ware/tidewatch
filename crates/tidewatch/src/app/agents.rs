@@ -62,7 +62,7 @@ impl Tidewatch {
                     if let Some(settings) = &mut self.settings {
                         settings.profiles_saved(&profiles);
                     }
-                    self.show_toast("Profiles saved", ctx);
+                    self.show_toast("Providers saved", ctx);
                 }
                 Err(message) => {
                     if let Some(settings) = &mut self.settings {

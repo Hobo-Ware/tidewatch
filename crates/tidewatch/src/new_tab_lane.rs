@@ -4,7 +4,7 @@ use egui::{
     Align2, CornerRadius, Id, Rect, RichText, ScrollArea, Sense, TextEdit, Ui, UiBuilder, pos2,
     vec2,
 };
-use tidewatch_core::profiles::Profile;
+use tidewatch_core::providers::LaunchSpec;
 
 use crate::brand;
 use crate::catalog::{Availability, Catalog};
@@ -36,7 +36,7 @@ pub(crate) enum Entry {
 }
 
 /// `opus · medium`, `sonnet · default (high)`, `opus`, or `default model`; `not installed` when the CLI is missing.
-pub(crate) fn subtitle(profile: &Profile, availability: &Availability) -> String {
+pub(crate) fn subtitle(profile: &LaunchSpec, availability: &Availability) -> String {
     if *availability == Availability::Missing {
         return "not installed".to_owned();
     }

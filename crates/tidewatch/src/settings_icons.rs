@@ -41,7 +41,7 @@ pub(crate) fn paint(painter: &Painter, rect: Rect, section: Section, color: Colo
                 line(&[from, to]);
             }
         }
-        Section::Profiles => {
+        Section::Providers => {
             circle(8.0, 5.5, 2.5);
             curve([(3.0, 14.0), (3.0, 10.5), (13.0, 10.5), (13.0, 14.0)]);
         }

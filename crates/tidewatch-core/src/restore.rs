@@ -31,7 +31,7 @@ use crate::limited;
 use crate::paths::TidewatchPaths;
 use crate::permission_mode::last_claude_level;
 use crate::prefs::ResumeAgents;
-use crate::profiles::{Profile, Profiles};
+use crate::providers::{LaunchSpec, Providers};
 use crate::resume_mode::{Ended, Resume, decide};
 use crate::session::{SavedAgentTab, SavedSplit, SavedTab, SavedWindow, Session};
 use crate::tools::Tools;
@@ -159,7 +159,7 @@ impl Disk for RealDisk {
 /// What the planner knows besides the disk.
 pub struct RestoreEnv<'a> {
     pub agents: &'a AgentTable,
-    pub profiles: &'a Profiles,
+    pub profiles: &'a Providers,
     /// Ids of the agents whose binary was found (`AgentTable::found_on_path`).
     pub installed: &'a [String],
     pub resume: ResumeAgents,
@@ -176,7 +176,7 @@ pub enum TabAction {
     ShellInstead(Reason),
     /// Start the agent with `resume_command`, or type it and leave Enter to the user (`how`).
     /// `profile` carries the level the tab ran at.
-    ResumeAgent { agent: String, profile: Box<Profile>, session_id: String, how: Resume },
+    ResumeAgent { agent: String, profile: Box<LaunchSpec>, session_id: String, how: Resume },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -452,7 +452,7 @@ fn agent_resume(
     }
     Ok(TabAction::ResumeAgent {
         agent: tab.agent.clone(),
-        profile: Box::new(Profile { level, account: tab.account.clone(), ..profile.clone() }),
+        profile: Box::new(LaunchSpec { level, account: tab.account.clone(), ..profile.clone() }),
         session_id: id.to_owned(),
         how,
     })
@@ -531,7 +531,7 @@ impl From<LaunchError> for ResumeError {
 /// agent worktree tab like a fresh launch.
 pub fn resume_command(
     agent: &Agent,
-    profile: &Profile,
+    profile: &LaunchSpec,
     session_id: &str,
     ctx: &LaunchCtx,
 ) -> Result<Launch, ResumeError> {
@@ -563,8 +563,8 @@ mod tests {
         format!("/root/web-ab12cd/{name}")
     }
 
-    fn profile(agent: &str, level: Level) -> Profile {
-        Profile {
+    fn profile(agent: &str, level: Level) -> LaunchSpec {
+        LaunchSpec {
             name: format!("{agent} profile"),
             agent: agent.into(),
             model: None,
@@ -577,8 +577,8 @@ mod tests {
         }
     }
 
-    fn profiles() -> Profiles {
-        let profile_map: BTreeMap<String, Profile> = [
+    fn profiles() -> Providers {
+        let profile_map: BTreeMap<String, LaunchSpec> = [
             ("builder", profile("claude", Level::Edits)),
             ("gem", profile("gemini", Level::Edits)),
             ("cop", profile("copilot", Level::Edits)),
@@ -588,7 +588,7 @@ mod tests {
         .into_iter()
         .map(|(id, p)| (id.to_owned(), p))
         .collect();
-        Profiles { profile: profile_map, agent: BTreeMap::new(), account: BTreeMap::new() }
+        Providers { profile: profile_map, agent: BTreeMap::new(), account: BTreeMap::new() }
     }
 
     fn table() -> AgentTable {
@@ -712,7 +712,7 @@ mod tests {
         };
         TabAction::ResumeAgent {
             agent: agent.into(),
-            profile: Box::new(Profile { level, ..profiles().profile[key].clone() }),
+            profile: Box::new(LaunchSpec { level, ..profiles().profile[key].clone() }),
             session_id: id.into(),
             how: Resume::Run,
         }

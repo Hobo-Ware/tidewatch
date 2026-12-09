@@ -142,7 +142,7 @@ pub(crate) fn status_word(tone: Tone) -> Option<&'static str> {
 
 /// What the app has open right now: every tab of the window in its list order (`active` is the
 /// selected one's index there, `TabRow::repo` its repo), the repos of the window (and which one
-/// is on show). Profile entries are `(id, name)`.
+/// is on show). LaunchSpec entries are `(id, name)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Sources {
     pub(crate) tabs: Vec<TabRow>,

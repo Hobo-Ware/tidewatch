@@ -15,7 +15,7 @@ use tidewatch_core::prefs::{Prefs, ResumeAgents};
 use tidewatch_core::prepare::{
     PrepareInput, prepare, prepare_in_folder, prepare_resume, prepare_resume_in_folder,
 };
-use tidewatch_core::profiles::{Profile, Profiles};
+use tidewatch_core::providers::{LaunchSpec, Providers};
 use tidewatch_core::restore::{self, RealDisk, RestoreEnv, WindowPlan, plan_window};
 use tidewatch_core::resume_mode::Why;
 use tidewatch_core::session::Session;
@@ -43,7 +43,7 @@ pub(crate) struct StartupSpec {
     /// `--no-restore`: read nothing back, whatever the settings say.
     pub(crate) skip: bool,
     pub(crate) crash_loop: bool,
-    pub(crate) profiles: Profiles,
+    pub(crate) profiles: Providers,
     pub(crate) path_var: OsString,
     pub(crate) disk: RealDisk,
 }
@@ -129,7 +129,7 @@ pub(crate) struct ReopenSpec {
     /// The `profiles.toml` key the tab was saved with.
     pub(crate) profile_id: String,
     /// The profile at the level the tab ran at.
-    pub(crate) profile: Profile,
+    pub(crate) profile: LaunchSpec,
     pub(crate) session_id: String,
     pub(crate) fresh: bool,
     /// The owner picked the level in a tab change: YOLO keeps its flags outside a worktree too.

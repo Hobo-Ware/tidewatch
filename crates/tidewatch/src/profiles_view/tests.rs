@@ -1,7 +1,7 @@
 //! Agents and profiles page: rendering, selecting, editing, the save bar and the helpers.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2};
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use super::*;
 
@@ -14,7 +14,7 @@ fn agents() -> Vec<(String, String)> {
 }
 
 fn editor() -> Editor {
-    Editor::new(&Profiles::seeded(&["claude".to_owned(), "codex".to_owned()]), agents())
+    Editor::new(&Providers::seeded(&["claude".to_owned(), "codex".to_owned()]), agents())
 }
 
 fn probes() -> Probes {

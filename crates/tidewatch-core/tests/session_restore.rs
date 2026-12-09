@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use tidewatch_core::agents::{AgentTable, ArgList, Level};
 use tidewatch_core::paths::TidewatchPaths;
 use tidewatch_core::prefs::ResumeAgents;
-use tidewatch_core::profiles::{Profile, Profiles};
+use tidewatch_core::providers::{LaunchSpec, Providers};
 use tidewatch_core::restore::{
     self, RealDisk, Reason, RestoreEnv, TabAction, plan_window, repair_moved,
 };
@@ -89,7 +89,7 @@ fn session_for(dir: &Path, worktree: &Worktree) -> Session {
 
 fn plan(f: &Fixture, window: &SavedWindow) -> restore::WindowPlan {
     let table = AgentTable::builtin();
-    let profile = Profile {
+    let profile = LaunchSpec {
         name: "Builder".into(),
         agent: "claude".into(),
         model: None,
@@ -100,7 +100,7 @@ fn plan(f: &Fixture, window: &SavedWindow) -> restore::WindowPlan {
         house_style: true,
         account: None,
     };
-    let profiles = Profiles {
+    let profiles = Providers {
         profile: BTreeMap::from([("builder".to_owned(), profile)]),
         agent: BTreeMap::new(),
         account: BTreeMap::new(),

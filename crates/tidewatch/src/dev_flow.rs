@@ -9,7 +9,7 @@
 //! - `TIDEWATCH_DEV_SEND=one|all`: send the first note, or the whole review, to the agent;
 //!   `TIDEWATCH_DEV_SEND_MESSAGE=<text>` is the message the review goes with.
 //! - `TIDEWATCH_DEV_DELIVER=ask|asked|missing`: press the delivery card's Ask button once, or show
-//!   the card as `Asked <Profile> to open the pull request` or as `No pull request yet`, without
+//!   the card as `Asked <LaunchSpec> to open the pull request` or as `No pull request yet`, without
 //!   waiting for an agent.
 //! - `TIDEWATCH_DEV_PR=pull|ask|post`: pull the PR's comments; open the post confirm for the first
 //!   note; or open it and confirm.

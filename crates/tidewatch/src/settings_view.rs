@@ -136,7 +136,7 @@ fn page(
 ) -> Option<Action> {
     let section = settings.section;
     match section {
-        Section::Profiles => {
+        Section::Providers => {
             profiles_view::page(ui, main, &mut settings.profiles, host.probes, &host.files.profiles)
         }
         Section::General => scrolling(ui, main, section, |ui| {

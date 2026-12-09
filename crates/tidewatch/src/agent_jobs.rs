@@ -1,4 +1,4 @@
-//! Profiles and agent probing as background jobs: load or seed `profiles.toml`, look each CLI up on
+//! Providers and agent probing as background jobs: load or seed `profiles.toml`, look each CLI up on
 //! `PATH` and ask it for its version, save edited profiles. Each function starts one job and returns
 //! at once; its `Done` arrives through `Jobs::drain`.
 
@@ -6,17 +6,17 @@ use std::ffi::OsString;
 
 use tidewatch_core::agents::{find_on_path, probe_version_in};
 use tidewatch_core::paths::TidewatchPaths;
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use crate::catalog::Availability;
 use crate::jobs::Jobs;
 
 pub(crate) enum Done {
     Loaded {
-        profiles: Profiles,
+        profiles: Providers,
     },
     Reloaded {
-        profiles: Profiles,
+        profiles: Providers,
     },
     Probed {
         agent: String,
@@ -24,17 +24,19 @@ pub(crate) enum Done {
     },
     Saved {
         result: Result<(), String>,
-        profiles: Profiles,
+        profiles: Providers,
     },
     /// The Accounts page saved: only the account table is new, profile drafts stay as they are.
     AccountsSaved {
         result: Result<(), String>,
-        profiles: Profiles,
+        profiles: Providers,
     },
 }
 
 pub(crate) fn load(jobs: &Jobs<Done>, ctx: &egui::Context, paths: TidewatchPaths, path: OsString) {
-    jobs.spawn(ctx, move || Done::Loaded { profiles: Profiles::load_or_seed(&paths, Some(&path)) });
+    jobs.spawn(ctx, move || Done::Loaded {
+        profiles: Providers::load_or_seed(&paths, Some(&path)),
+    });
 }
 
 pub(crate) fn reload(
@@ -44,7 +46,7 @@ pub(crate) fn reload(
     path: OsString,
 ) {
     jobs.spawn(ctx, move || Done::Reloaded {
-        profiles: Profiles::load_or_seed(&paths, Some(&path)),
+        profiles: Providers::load_or_seed(&paths, Some(&path)),
     });
 }
 
@@ -65,7 +67,7 @@ pub(crate) fn save(
     jobs: &Jobs<Done>,
     ctx: &egui::Context,
     paths: TidewatchPaths,
-    profiles: Profiles,
+    profiles: Providers,
 ) {
     jobs.spawn(ctx, move || {
         let result = profiles.save(&paths.profiles_file()).map_err(|e| e.to_string());
@@ -78,7 +80,7 @@ pub(crate) fn save_accounts(
     jobs: &Jobs<Done>,
     ctx: &egui::Context,
     paths: TidewatchPaths,
-    profiles: Profiles,
+    profiles: Providers,
 ) {
     jobs.spawn(ctx, move || {
         let result = profiles.save(&paths.profiles_file()).map_err(|e| e.to_string());
@@ -153,12 +155,12 @@ mod tests {
     fn saving_writes_profiles_toml_and_hands_the_profiles_back() {
         let home = tempfile::tempdir().unwrap();
         let paths = TidewatchPaths::new(home.path());
-        let profiles = Profiles::seeded(&["claude".to_owned()]);
+        let profiles = Providers::seeded(&["claude".to_owned()]);
         let jobs = Jobs::new();
         save(&jobs, &egui::Context::default(), paths.clone(), profiles.clone());
         let Done::Saved { result, profiles: back } = next(&jobs) else { panic!("expected Saved") };
         assert_eq!(result, Ok(()));
         assert_eq!(back, profiles);
-        assert_eq!(Profiles::load(&paths.profiles_file()), profiles);
+        assert_eq!(Providers::load(&paths.profiles_file()), profiles);
     }
 }

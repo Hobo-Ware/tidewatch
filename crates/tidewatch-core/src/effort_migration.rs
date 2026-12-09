@@ -1,4 +1,4 @@
-//! The seeded efforts of older versions moved with the model (see `profiles::default_effort`). Each
+//! The seeded efforts of older versions moved with the model (see `providers::default_effort`). Each
 //! saved file gets them rewritten once; `effort-defaults.migrated` beside the files lists the ones
 //! done, one per line, so an effort set by hand afterwards is never touched again.
 

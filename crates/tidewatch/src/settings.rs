@@ -1,7 +1,7 @@
 //! What the settings view holds: the profile and window editors and which page shows.
 //! Pure state; `settings_view` draws it and the app saves what `Save` builds.
 
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use tidewatch_core::prefs::WindowPrefs;
 
@@ -16,7 +16,7 @@ use crate::window_settings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     General,
-    Profiles,
+    Providers,
     Accounts,
     Trust,
     Shortcuts,
@@ -38,12 +38,12 @@ pub(crate) struct Settings {
 impl Settings {
     /// `agents` are `(id, display name)` of every agent in the table.
     pub(crate) fn new(
-        profiles: &Profiles,
+        profiles: &Providers,
         agents: Vec<(String, String)>,
         window: &WindowPrefs,
     ) -> Self {
         Self {
-            section: Section::Profiles,
+            section: Section::Providers,
             profiles: profile_editor::Editor::new(profiles, agents),
             window: window_settings::Editor::new(window),
             font: font_view::Picker::default(),
@@ -57,7 +57,7 @@ impl Settings {
     pub(crate) fn sections(&self) -> [(Section, &'static str, bool); 7] {
         [
             (Section::General, "General", false),
-            (Section::Profiles, "Agents and profiles", self.profiles.dirty),
+            (Section::Providers, "Agents and profiles", self.profiles.dirty),
             (Section::Accounts, "Accounts", false),
             (Section::Trust, "Folder trust", false),
             (Section::Shortcuts, "Shortcuts", false),
@@ -66,9 +66,9 @@ impl Settings {
         ]
     }
 
-    /// Profiles were replaced on disk by a sync. A page with unsaved edits keeps its drafts; a page
+    /// Providers were replaced on disk by a sync. A page with unsaved edits keeps its drafts; a page
     /// without any shows what arrived.
-    pub(crate) fn pulled(&mut self, profiles: &Profiles, agents: Vec<(String, String)>) {
+    pub(crate) fn pulled(&mut self, profiles: &Providers, agents: Vec<(String, String)>) {
         if !self.profiles.dirty {
             let selected = self.profiles.selected;
             self.profiles = profile_editor::Editor::new(profiles, agents);
@@ -76,7 +76,7 @@ impl Settings {
         }
     }
 
-    pub(crate) fn profiles_saved(&mut self, profiles: &Profiles) {
+    pub(crate) fn profiles_saved(&mut self, profiles: &Providers) {
         self.profiles.saved(profiles.clone());
     }
 }
@@ -86,13 +86,13 @@ mod tests {
     use super::*;
 
     fn settings() -> Settings {
-        let profiles = Profiles::seeded(&["claude".to_owned()]);
+        let profiles = Providers::seeded(&["claude".to_owned()]);
         let agents = vec![("claude".to_owned(), "Claude Code".to_owned())];
         Settings::new(&profiles, agents, &WindowPrefs::default())
     }
 
-    fn pulled_profiles() -> Profiles {
-        let mut profiles = Profiles::seeded(&["claude".to_owned()]);
+    fn pulled_profiles() -> Providers {
+        let mut profiles = Providers::seeded(&["claude".to_owned()]);
         profiles.profile.remove("reviewer");
         profiles
     }
@@ -131,12 +131,12 @@ mod tests {
     #[test]
     fn settings_open_on_profiles_with_nothing_unsaved() {
         let settings = settings();
-        assert_eq!(settings.section, Section::Profiles);
+        assert_eq!(settings.section, Section::Providers);
         assert_eq!(
             settings.sections(),
             [
                 (Section::General, "General", false),
-                (Section::Profiles, "Agents and profiles", false),
+                (Section::Providers, "Agents and profiles", false),
                 (Section::Accounts, "Accounts", false),
                 (Section::Trust, "Folder trust", false),
                 (Section::Shortcuts, "Shortcuts", false),

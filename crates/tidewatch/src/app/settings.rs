@@ -140,7 +140,7 @@ impl Tidewatch {
     fn save_settings(&mut self, ctx: &egui::Context) {
         let (Some(settings), Some(paths)) = (&mut self.settings, &self.paths) else { return };
         match settings.section {
-            Section::Profiles => match settings.profiles.build() {
+            Section::Providers => match settings.profiles.build() {
                 Ok(profiles) => {
                     settings.profiles.saving = true;
                     agent_jobs::save(&self.agent_jobs, ctx, paths.clone(), profiles);

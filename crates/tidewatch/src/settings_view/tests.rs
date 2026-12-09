@@ -3,7 +3,7 @@
 use egui::{Event, PointerButton, Pos2, RawInput, Rect, UiBuilder, Vec2, pos2, vec2};
 
 use tidewatch_core::prefs::{ResumeAgents, WindowPrefs};
-use tidewatch_core::profiles::Profiles;
+use tidewatch_core::providers::Providers;
 
 use super::*;
 use crate::catalog::Availability;
@@ -14,7 +14,7 @@ use crate::touch_id_view::{self, TouchId};
 use crate::window_view;
 
 fn settings() -> Settings {
-    let profiles = Profiles::seeded(&["claude".to_owned()]);
+    let profiles = Providers::seeded(&["claude".to_owned()]);
     let agents = vec![("claude".to_owned(), "Claude Code".to_owned())];
     Settings::new(&profiles, agents, &WindowPrefs::default())
 }
@@ -232,7 +232,7 @@ fn escape_closes_the_settings_unless_something_else_owns_the_key() {
 
 #[test]
 fn escape_while_a_text_field_is_focused_only_leaves_the_field() {
-    let mut harness = Harness::new(Section::Profiles);
+    let mut harness = Harness::new(Section::Providers);
     harness.frame(vec![]);
     let mut found = None;
     'scan: for y in (150..260).step_by(6) {

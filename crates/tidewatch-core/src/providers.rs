@@ -1,4 +1,4 @@
-//! Profiles and agent overrides in `~/.config/tidewatch/profiles.toml`: load, save, first-launch seeding.
+//! Providers and agent overrides in `~/.config/tidewatch/profiles.toml`: load, save, first-launch seeding.
 //!
 //! A bad file never stops the app: it loads as the defaults (no profiles, built-in agents) with a
 //! stderr note, and is left on disk for the user to fix.
@@ -25,7 +25,7 @@ fn no_args(args: &ArgList) -> bool {
 
 /// One launch recipe: which agent, with what model and freedom, and the per-tab behavior around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Profile {
+pub struct LaunchSpec {
     /// Shown in the UI. Empty in the file means the table key.
     #[serde(default)]
     pub name: String,
@@ -48,7 +48,7 @@ pub struct Profile {
     pub account: Option<String>,
 }
 
-impl Profile {
+impl LaunchSpec {
     /// The profile id a tab saves when its CLI ran on `defaults_for`, which `profiles.toml` has no key for.
     pub const DEFAULTS_ID: &'static str = "default";
 
@@ -77,9 +77,9 @@ impl Profile {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Profiles {
+pub struct Providers {
     #[serde(default)]
-    pub profile: BTreeMap<String, Profile>,
+    pub profile: BTreeMap<String, LaunchSpec>,
     #[serde(default)]
     pub agent: BTreeMap<String, AgentOverride>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -89,7 +89,7 @@ pub struct Profiles {
 /// Agents ordered by how good a default they make: verified ones first, Codex last.
 const SEED_ORDER: [&str; 4] = ["claude", "gemini", "copilot", "codex"];
 
-impl Profiles {
+impl Providers {
     /// Parses the file text. A profile without a `name` is named after its key.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let mut parsed: Self = toml::from_str(text)?;
@@ -252,13 +252,13 @@ fn seed_profile(
     suffix: &str,
     label: &str,
     level: Level,
-) -> (String, Profile) {
+) -> (String, LaunchSpec) {
     let (id_prefix, name_prefix) = if plain {
         (String::new(), String::new())
     } else {
         (format!("{}-", agent.id), format!("{} ", agent.name))
     };
-    let mut seeded = Profile {
+    let mut seeded = LaunchSpec {
         name: format!("{name_prefix}{label}"),
         agent: agent.id.clone(),
         model: None,
@@ -277,7 +277,7 @@ fn seed_profile(
     (format!("{id_prefix}{suffix}"), seeded)
 }
 
-fn legacy_yolo_seeds() -> Vec<(String, Profile)> {
+fn legacy_yolo_seeds() -> Vec<(String, LaunchSpec)> {
     let table = AgentTable::builtin();
     SEED_ORDER
         .iter()
@@ -304,13 +304,13 @@ mod tests {
         ids.iter().map(|id| (*id).to_owned()).collect()
     }
 
-    fn summary(profiles: &Profiles) -> Vec<(String, String, Level)> {
+    fn summary(profiles: &Providers) -> Vec<(String, String, Level)> {
         profiles.profile.iter().map(|(id, p)| (id.clone(), p.agent.clone(), p.level)).collect()
     }
 
     #[test]
     fn seeding_one_agent_gives_builder_and_reviewer_only() {
-        let seeded = Profiles::seeded(&found(&["claude"]));
+        let seeded = Providers::seeded(&found(&["claude"]));
         assert_eq!(
             summary(&seeded),
             [
@@ -324,7 +324,7 @@ mod tests {
 
     #[test]
     fn seeded_claude_profiles_carry_models_and_other_agents_do_not() {
-        let seeded = Profiles::seeded(&found(&["claude", "gemini"]));
+        let seeded = Providers::seeded(&found(&["claude", "gemini"]));
         let claude_builder = &seeded.profile["builder"];
         assert_eq!(
             (claude_builder.model.as_deref(), claude_builder.effort.as_deref()),
@@ -366,7 +366,7 @@ mod tests {
 
     #[test]
     fn extra_agents_get_prefixed_ids_and_names() {
-        let seeded = Profiles::seeded(&found(&["gemini", "copilot", "claude"]));
+        let seeded = Providers::seeded(&found(&["gemini", "copilot", "claude"]));
         let ids: Vec<_> = seeded.profile.keys().map(String::as_str).collect();
         assert_eq!(
             ids,
@@ -385,27 +385,27 @@ mod tests {
 
     #[test]
     fn codex_is_seeded_last_like_any_verified_agent() {
-        let seeded = Profiles::seeded(&found(&["codex", "gemini"]));
+        let seeded = Providers::seeded(&found(&["codex", "gemini"]));
         assert_eq!(seeded.profile["builder"].agent, "gemini");
         let codex: Vec<_> = seeded.profile.keys().filter(|id| id.starts_with("codex-")).collect();
         assert_eq!(codex, ["codex-builder", "codex-reviewer"]);
-        let only_codex = Profiles::seeded(&found(&["codex"]));
+        let only_codex = Providers::seeded(&found(&["codex"]));
         assert_eq!(only_codex.profile.keys().collect::<Vec<_>>(), ["builder", "reviewer"]);
     }
 
     #[test]
     fn no_agents_found_seeds_nothing() {
-        assert_eq!(Profiles::seeded(&[]), Profiles::default());
+        assert_eq!(Providers::seeded(&[]), Providers::default());
     }
 
     #[test]
     fn nothing_seeded_is_at_yolo() {
-        let seeded = Profiles::seeded(&found(&["claude", "codex", "gemini", "copilot"]));
+        let seeded = Providers::seeded(&found(&["claude", "codex", "gemini", "copilot"]));
         assert!(seeded.profile.values().all(|p| p.level != Level::Yolo));
     }
 
-    fn with_legacy_yolo(ids: &[&str]) -> Profiles {
-        let mut profiles = Profiles::seeded(&found(&["claude", "gemini", "codex"]));
+    fn with_legacy_yolo(ids: &[&str]) -> Providers {
+        let mut profiles = Providers::seeded(&found(&["claude", "gemini", "codex"]));
         let seeds = legacy_yolo_seeds();
         for id in ids {
             let (_, seed) = seeds.iter().find(|(seed_id, _)| seed_id == id).unwrap();
@@ -418,7 +418,7 @@ mod tests {
     fn an_untouched_seeded_yolo_profile_is_removed_and_the_rest_stays() {
         let mut profiles =
             with_legacy_yolo(&["builder-yolo", "gemini-builder-yolo", "codex-builder-yolo"]);
-        let expected = Profiles::seeded(&found(&["claude", "gemini", "codex"]));
+        let expected = Providers::seeded(&found(&["claude", "gemini", "codex"]));
         let mut removed = profiles.drop_seeded_yolo();
         removed.sort();
         assert_eq!(removed, ["builder-yolo", "codex-builder-yolo", "gemini-builder-yolo"]);
@@ -432,14 +432,14 @@ mod tests {
                     house_style = true\n\
                     [profile.copilot-builder-yolo]\nname = \"Copilot CLI Builder YOLO\"\nagent = \"copilot\"\n\
                     permissions = \"yolo\"\nnever_push = false\n";
-        let mut parsed = Profiles::parse(text).unwrap();
+        let mut parsed = Providers::parse(text).unwrap();
         assert_eq!(parsed.drop_seeded_yolo(), ["builder-yolo", "copilot-builder-yolo"]);
-        assert_eq!(parsed, Profiles::default());
+        assert_eq!(parsed, Providers::default());
     }
 
     #[test]
     fn an_edited_seeded_yolo_profile_stays() {
-        let edits: [fn(&mut Profile); 7] = [
+        let edits: [fn(&mut LaunchSpec); 7] = [
             |p| p.name = "Builder YOLO (mine)".into(),
             |p| p.agent = "gemini".into(),
             |p| p.model = Some("sonnet".into()),
@@ -470,7 +470,7 @@ mod tests {
         profiles.profile.insert("my-builder-yolo".into(), mine);
         profiles.profile.insert(
             "aider-builder-yolo".into(),
-            Profile {
+            LaunchSpec {
                 name: "Aider Builder YOLO".into(),
                 agent: "aider".into(),
                 model: None,
@@ -493,20 +493,20 @@ mod tests {
         let paths = TidewatchPaths::new(home.path());
         let mut old = with_legacy_yolo(&["builder-yolo", "gemini-builder-yolo"]);
         old.profile.get_mut("reviewer").unwrap().setup = "make".into();
-        old.agent = toml::from_str::<Profiles>("[agent.aider]\nbin = \"aider\"\n").unwrap().agent;
+        old.agent = toml::from_str::<Providers>("[agent.aider]\nbin = \"aider\"\n").unwrap().agent;
         old.save(&paths.profiles_file()).unwrap();
         let (_bin_dir, path) = path_with(&["claude"]);
 
-        let loaded = Profiles::load_or_seed(&paths, Some(&path));
+        let loaded = Providers::load_or_seed(&paths, Some(&path));
         let mut expected = old.clone();
         expected.profile.remove("builder-yolo");
         expected.profile.remove("gemini-builder-yolo");
         assert_eq!(loaded, expected);
-        assert_eq!(Profiles::load(&paths.profiles_file()), expected);
+        assert_eq!(Providers::load(&paths.profiles_file()), expected);
         let cleaned = std::fs::read_to_string(paths.profiles_file()).unwrap();
         assert!(!cleaned.contains("yolo"), "{cleaned}");
 
-        assert_eq!(Profiles::load_or_seed(&paths, Some(&path)), expected);
+        assert_eq!(Providers::load_or_seed(&paths, Some(&path)), expected);
         assert_eq!(std::fs::read_to_string(paths.profiles_file()).unwrap(), cleaned);
     }
 
@@ -518,7 +518,7 @@ mod tests {
         let text = "# mine\n[profile.builder]\nagent = \"claude\"\npermissions = \"edits\"\n";
         std::fs::write(paths.profiles_file(), text).unwrap();
         let (_bin_dir, path) = path_with(&["claude"]);
-        let loaded = Profiles::load_or_seed(&paths, Some(&path));
+        let loaded = Providers::load_or_seed(&paths, Some(&path));
         assert_eq!(loaded.profile.len(), 1);
         assert_eq!(std::fs::read_to_string(paths.profiles_file()).unwrap(), text);
     }
@@ -527,25 +527,25 @@ mod tests {
     fn round_trip_keeps_profiles_and_agent_overrides() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("profiles.toml");
-        let mut profiles = Profiles::seeded(&found(&["claude", "copilot"]));
+        let mut profiles = Providers::seeded(&found(&["claude", "copilot"]));
         profiles.profile.get_mut("builder").unwrap().extra_args =
             ArgList(vec!["--verbose".into(), "two words".into()]);
         profiles.profile.get_mut("builder").unwrap().setup = "npm ci".into();
         profiles.profile.get_mut("reviewer").unwrap().house_style = false;
-        profiles.agent = toml::from_str::<Profiles>(
+        profiles.agent = toml::from_str::<Providers>(
             "[agent.claude.permissions]\nedits = \"--permission-mode acceptEdits --verbose\"\n\
              [agent.aider]\nbin = \"aider\"\n[agent.aider.permissions]\nplan = \"--chat-mode ask\"\n",
         )
         .unwrap()
         .agent;
         profiles.save(&file).unwrap();
-        assert_eq!(Profiles::load(&file), profiles);
+        assert_eq!(Providers::load(&file), profiles);
         assert_eq!(profiles.agent_table().get("aider").unwrap().bin, "aider");
     }
 
     #[test]
     fn concept_style_toml_parses_with_defaults_and_aliases() {
-        let parsed = Profiles::parse(
+        let parsed = Providers::parse(
             "[profile.builder]\nname = \"Builder\"\nagent = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\n\
              permissions = \"edits\"\nsetup = \"npm ci\"\nextra_args = \"--verbose --foo\"\n\
              [profile.old]\nagent = \"gemini\"\nlevel = \"plan\"\n",
@@ -563,7 +563,7 @@ mod tests {
     #[test]
     fn a_file_written_with_never_push_still_loads() {
         for flag in ["true", "false"] {
-            let parsed = Profiles::parse(&format!(
+            let parsed = Providers::parse(&format!(
                 "[profile.builder]\nagent = \"claude\"\npermissions = \"edits\"\nnever_push = {flag}\n"
             ))
             .unwrap();
@@ -581,7 +581,7 @@ mod tests {
             "[profile.x]\npermissions = \"plan\"\n",
         ] {
             std::fs::write(&file, bad).unwrap();
-            assert_eq!(Profiles::load(&file), Profiles::default(), "text {bad:?}");
+            assert_eq!(Providers::load(&file), Providers::default(), "text {bad:?}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
         }
     }
@@ -589,7 +589,7 @@ mod tests {
     #[test]
     fn missing_file_loads_as_defaults() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Profiles::load(&dir.path().join("none.toml")), Profiles::default());
+        assert_eq!(Providers::load(&dir.path().join("none.toml")), Providers::default());
     }
 
     fn path_with(bins: &[&str]) -> (tempfile::TempDir, std::ffi::OsString) {
@@ -610,7 +610,7 @@ mod tests {
         let paths = TidewatchPaths::new(home.path());
         let (_bin_dir, path) = path_with(&["claude", "copilot"]);
 
-        let first = Profiles::load_or_seed(&paths, Some(&path));
+        let first = Providers::load_or_seed(&paths, Some(&path));
         assert_eq!(first.profile.keys().filter(|id| id.starts_with("copilot-")).count(), 2);
         assert!(paths.profiles_file().exists());
 
@@ -618,7 +618,7 @@ mod tests {
         edited.profile.remove("reviewer");
         edited.save(&paths.profiles_file()).unwrap();
         let (_other_dir, other_path) = path_with(&["claude", "gemini", "codex"]);
-        assert_eq!(Profiles::load_or_seed(&paths, Some(&other_path)), edited);
+        assert_eq!(Providers::load_or_seed(&paths, Some(&other_path)), edited);
     }
 
     const OLD_SEED: &str = "[profile.builder]\nname = \"Builder\"\nagent = \"claude\"\nmodel = \"opus\"\n\
@@ -637,15 +637,15 @@ mod tests {
     #[test]
     fn a_builder_seeded_at_opus_high_moves_to_medium_once() {
         let (_home, paths) = saved(OLD_SEED);
-        let first = Profiles::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
+        let first = Providers::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
         assert_eq!(first.profile["builder"].effort.as_deref(), Some("medium"));
         assert_eq!(first.profile["reviewer"].effort, None);
-        assert_eq!(Profiles::load(&paths.profiles_file()), first);
+        assert_eq!(Providers::load(&paths.profiles_file()), first);
 
         let mut by_hand = first.clone();
         by_hand.profile.get_mut("builder").unwrap().effort = Some("high".into());
         by_hand.save(&paths.profiles_file()).unwrap();
-        let second = Profiles::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
+        let second = Providers::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
         assert_eq!(second, by_hand);
     }
 
@@ -662,8 +662,8 @@ mod tests {
         ];
         for text in cases {
             let (_home, paths) = saved(&text);
-            let before = Profiles::parse(&text).unwrap();
-            assert_eq!(Profiles::load_or_seed(&paths, Some(std::ffi::OsStr::new(""))), before);
+            let before = Providers::parse(&text).unwrap();
+            assert_eq!(Providers::load_or_seed(&paths, Some(std::ffi::OsStr::new(""))), before);
             assert_eq!(std::fs::read_to_string(paths.profiles_file()).unwrap(), text);
         }
     }
@@ -671,10 +671,10 @@ mod tests {
     #[test]
     fn a_bad_file_is_not_marked_so_fixing_it_still_migrates() {
         let (_home, paths) = saved("[[[");
-        let _ = Profiles::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
+        let _ = Providers::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
         assert!(!effort_migration::is_done(&paths, effort_migration::PROFILES));
         std::fs::write(paths.profiles_file(), OLD_SEED).unwrap();
-        let fixed = Profiles::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
+        let fixed = Providers::load_or_seed(&paths, Some(std::ffi::OsStr::new("")));
         assert_eq!(fixed.profile["builder"].effort.as_deref(), Some("medium"));
     }
 
@@ -683,10 +683,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let paths = TidewatchPaths::new(home.path());
         let (_bin_dir, path) = path_with(&["claude"]);
-        let mut seeded = Profiles::load_or_seed(&paths, Some(&path));
+        let mut seeded = Providers::load_or_seed(&paths, Some(&path));
         seeded.profile.get_mut("builder").unwrap().effort = Some("high".into());
         seeded.save(&paths.profiles_file()).unwrap();
-        assert_eq!(Profiles::load_or_seed(&paths, Some(&path)), seeded);
+        assert_eq!(Providers::load_or_seed(&paths, Some(&path)), seeded);
     }
 
     #[test]
@@ -696,7 +696,7 @@ mod tests {
         std::fs::create_dir_all(paths.config_dir()).unwrap();
         std::fs::write(paths.profiles_file(), "[[[").unwrap();
         let (_bin_dir, path) = path_with(&["claude"]);
-        assert_eq!(Profiles::load_or_seed(&paths, Some(&path)), Profiles::default());
+        assert_eq!(Providers::load_or_seed(&paths, Some(&path)), Providers::default());
         assert_eq!(std::fs::read_to_string(paths.profiles_file()).unwrap(), "[[[");
     }
 }
