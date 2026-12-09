@@ -21,7 +21,7 @@ use crate::brand;
 use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::pane::{Body, Pane};
-use crate::progress_model::{TabRing, tab_ring};
+use crate::progress_model::{TabRing, position, tab_ring};
 use crate::screen_kit::{Size, body, heading, primary_button_keyed};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
@@ -32,6 +32,8 @@ mod repo_menu;
 
 pub(crate) const LIST_W: f32 = 248.0;
 pub(crate) const ROW_H: f32 = 46.0;
+/// A row that also shows where the agent's plan stands.
+const ROW_H_PLAN: f32 = 62.0;
 const HEAD_H: f32 = 28.0;
 const PAD_X: i8 = 8;
 const PAD_Y: i8 = 8;
@@ -73,6 +75,8 @@ pub(crate) struct TabExtras<'a> {
     pub(crate) can_draw: bool,
     /// The line under the title: the lead job's `21% · 1h 52m`, else the status in words.
     pub(crate) line: String,
+    /// Where the agent's report puts it in its plan: `Step 2 of 4 \u{b7} Build`.
+    pub(crate) plan: Option<String>,
     /// The lead job's share done and whether it stalled, drawn as a ring at the row's end.
     pub(crate) ring: Option<(f32, bool)>,
 }
@@ -228,6 +232,7 @@ impl Tidewatch {
             status_view::describe(agent.run.status()).replace(" - ", ", ")
         });
         let line = row_line(board.and_then(|board| lane_line(board, now_ms, job_agent)), status);
+        let plan = self.progress.ledger(id).and_then(|known| position(&known.ledger));
         TabExtras {
             tip: Some(Box::new(move || TabTip {
                 ring: self
@@ -244,6 +249,7 @@ impl Tidewatch {
             avatar: self.avatar_live.get(id).cloned(),
             can_draw,
             line,
+            plan,
             ring: job.map(|job| (job.fraction, job.stalled)),
         }
     }
@@ -435,9 +441,10 @@ where
     let tab = &inputs.tabs.items()[index];
     let agent = tab.pane.agent.as_ref();
     let draft = matches!(tab.pane.body, Body::Draft(_));
-    let TabExtras { tip, avatar, can_draw, line, ring } =
+    let TabExtras { tip, avatar, can_draw, line, plan, ring } =
         agent.map_or_default(|_| (inputs.extras)(tab.id));
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+    let height = if plan.is_some() { ROW_H_PLAN } else { ROW_H };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let resp = ui.interact(rect, Id::new(("chat-row", tab.id)), Sense::click_and_drag());
     let hovered = resp.contains_pointer();
     let painter = ui.painter().clone();
@@ -463,7 +470,7 @@ where
         _ => "Shell".to_owned(),
     };
     let text_right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
-    paint_lines(&painter, rect, (&label, &second), text_right, (selected, draft));
+    paint_lines(&painter, rect, (&label, &second, plan.as_deref()), text_right, (selected, draft));
     let side = Rect::from_center_size(
         pos2(rect.right() - ROW_INSET - SIDE_SLOT / 2.0, rect.center().y),
         vec2(SIDE_SLOT, SIDE_SLOT),
@@ -543,7 +550,7 @@ fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) 
 fn paint_lines(
     painter: &egui::Painter,
     row: Rect,
-    (title, line): (&str, &str),
+    (title, line, plan): (&str, &str, Option<&str>),
     right: f32,
     (selected, draft): (bool, bool),
 ) {
@@ -559,11 +566,21 @@ fn paint_lines(
         egui::text::LayoutJob::simple_singleline(line.to_owned(), body(LINE_PX), brand::muted());
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let line = painter.layout_job(job);
-    let total = title.size().y + LINES_GAP + line.size().y;
+    let plan = plan.map(|text| {
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.to_owned(), body(LINE_PX), brand::soft());
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        painter.layout_job(job)
+    });
+    let plan_h = plan.as_ref().map_or(0.0, |plan| LINES_GAP + plan.size().y);
+    let total = title.size().y + LINES_GAP + line.size().y + plan_h;
     let top = row.center().y - total / 2.0;
     let line_top = top + title.size().y + LINES_GAP;
     painter.galley(pos2(x, top), title, title_ink);
-    painter.galley(pos2(x, line_top), line, brand::muted());
+    painter.galley(pos2(x, line_top), line.clone(), brand::muted());
+    if let Some(plan) = plan {
+        painter.galley(pos2(x, line_top + line.size().y + LINES_GAP), plan, brand::soft());
+    }
 }
 
 fn paint_ring(painter: &egui::Painter, center: egui::Pos2, fraction: f32, stalled: bool) {
@@ -592,7 +609,7 @@ fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
     let face = face_rect(rect);
     overview_view::paint_today_face(&painter, face);
     let right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
-    paint_lines(&painter, rect, ("Today", &today.line), right, (today.on, false));
+    paint_lines(&painter, rect, ("Today", &today.line, None), right, (today.on, false));
     let total: usize = today.needs.iter().map(|(_, count)| count).sum();
     if total > 0 {
         let side = Rect::from_center_size(

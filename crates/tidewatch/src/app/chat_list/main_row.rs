@@ -56,7 +56,7 @@ pub(super) fn draw(
     let face = face_rect(rect);
     let ink = if selected { brand::teal_text() } else { brand::soft() };
     paint_glyph(&painter, face, ink);
-    paint_lines(&painter, rect, (LABEL, branch), rect.right() - 12.0, (selected, false));
+    paint_lines(&painter, rect, (LABEL, branch, None), rect.right() - 12.0, (selected, false));
     if *running {
         let center = dot_center(face);
         painter.circle_filled(center, DOT_RING / 2.0, brand::sidebar());
