@@ -12,9 +12,11 @@ use tidewatch_core::paths::home_dir;
 use crate::brand;
 use crate::changes_view::{self, ROW_H};
 use crate::history_pane::CARD_PAD;
-use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG, body, mono};
+use crate::screen_kit::{Size, TEXT_SECONDARY, TEXT_TAG, body, mono, quiet_button};
 use crate::search_bar::{self, CHIP_HEIGHT};
 use crate::selectable;
+use crate::task_files::{self, FileRow};
+use crate::task_undo;
 
 pub(crate) const NO_REPO: &str = "No git repo in this folder";
 pub(crate) const NOTHING_RECENT: &str = "Nothing changed in the last hour";
@@ -236,6 +238,172 @@ fn file_row(ui: &mut Ui, path: &str, age_secs: i64) {
         (rect.left() + ROW_PAD, right - AGE_W - 8.0),
         (rect.center().y, brand::text()),
     );
+}
+
+const FILE_ROW_H: f32 = 44.0;
+const PLATE_W: f32 = 36.0;
+const PLATE_H: f32 = 28.0;
+const FOOTER_PAD: f32 = 14.0;
+pub(crate) const FILES_HEAD: &str = "MADE OR CHANGED BY THE AGENT";
+pub(crate) const NO_FILES: &str = "Nothing yet. Files the agent makes or changes show up here.";
+pub(crate) const UNDO_LABEL: &str = "Undo last change";
+
+/// What the Files pane of a task folder draws.
+pub(crate) struct FilesIn<'a> {
+    pub(crate) rows: &'a [FileRow],
+    pub(crate) undo: &'a task_undo::View,
+}
+
+#[derive(Default)]
+pub(crate) struct FilesOut {
+    pub(crate) open: Option<PathBuf>,
+    pub(crate) undo: bool,
+}
+
+/// The Files pane of a task folder under the header: the files the agent made or changed, each
+/// opening in Preview, and Undo last change under them.
+pub(crate) fn show_files(ui: &mut Ui, rect: Rect, files: &FilesIn<'_>, now_ms: i64) -> FilesOut {
+    let mut out = FilesOut::default();
+    let left = rect.left() + CARD_PAD;
+    selectable::text(
+        ui,
+        pos2(left, rect.top() + 24.0),
+        Align2::LEFT_CENTER,
+        FILES_HEAD,
+        body(TEXT_TAG),
+        brand::faint(),
+    );
+    let footer_top = footer(ui, rect, files, &mut out);
+    let list =
+        Rect::from_min_max(pos2(rect.left(), rect.top() + 42.0), pos2(rect.right(), footer_top));
+    if files.rows.is_empty() {
+        selectable::text(
+            ui,
+            pos2(list.center().x, list.top() + 40.0),
+            Align2::CENTER_CENTER,
+            NO_FILES,
+            body(TEXT_SECONDARY),
+            brand::faint(),
+        );
+        return out;
+    }
+    let mut child = ui.new_child(UiBuilder::new().id_salt("task-files").max_rect(list));
+    child.set_clip_rect(list.intersect(ui.clip_rect()));
+    child.spacing_mut().item_spacing.y = 0.0;
+    ScrollArea::vertical().auto_shrink(false).show_rows(
+        &mut child,
+        FILE_ROW_H,
+        files.rows.len(),
+        |ui, span| {
+            for row in &files.rows[span] {
+                if file_card(ui, row, now_ms) {
+                    out.open = Some(row.path.clone());
+                }
+            }
+        },
+    );
+    out
+}
+
+/// Draws Undo last change and what the last undo did at the bottom of `rect`; returns the top of
+/// that block.
+fn footer(ui: &mut Ui, rect: Rect, files: &FilesIn<'_>, out: &mut FilesOut) -> f32 {
+    let width = rect.width() - 2.0 * CARD_PAD;
+    let painter = ui.painter().clone();
+    let said = files
+        .undo
+        .said
+        .as_ref()
+        .map(|text| painter.layout(text.clone(), body(TEXT_SECONDARY), brand::soft(), width));
+    let button_h = Size::Compact.height();
+    let said_h = said.as_ref().map_or(0.0, |galley| galley.size().y + 8.0);
+    let height = FOOTER_PAD * 2.0 + button_h + said_h;
+    let top = rect.bottom() - height;
+    painter.hline(rect.x_range(), top, egui::Stroke::new(1.0, brand::card_line()));
+    let button =
+        Rect::from_min_size(pos2(rect.left() + CARD_PAD, top + FOOTER_PAD), vec2(width, button_h));
+    let mut inner = ui.new_child(
+        UiBuilder::new()
+            .id_salt("task-undo")
+            .max_rect(button)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let enabled = files.undo.refusal.is_none();
+    let response = quiet_button(&mut inner, UNDO_LABEL, enabled, Size::Compact);
+    let response = match files.undo.refusal {
+        Some(why) => response.on_disabled_hover_text(why.text()),
+        None => response.on_hover_text(
+            "Puts the files back as they were before the agent's last turn. Nothing is deleted.",
+        ),
+    };
+    out.undo = response.clicked();
+    if let Some(galley) = said {
+        ui.painter().galley(pos2(left_of(rect), button.bottom() + 8.0), galley, brand::soft());
+    }
+    top
+}
+
+fn left_of(rect: Rect) -> f32 {
+    rect.left() + CARD_PAD
+}
+
+/// One file: a plate with its kind, its name and when it was written, and Open at the end. A click
+/// anywhere on the row opens it; true when it was clicked.
+fn file_card(ui: &mut Ui, row: &FileRow, now_ms: i64) -> bool {
+    let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), FILE_ROW_H), Sense::hover());
+    let response = ui
+        .interact(slot, ui.id().with(("task-file", &row.path)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(row.path.display().to_string());
+    let painter = ui.painter_at(slot);
+    let card = slot.shrink2(vec2(SIDE_PAD, 2.0));
+    if response.hovered() {
+        painter.rect_filled(card, CornerRadius::same(8), brand::item());
+    }
+    let plate = Rect::from_min_size(
+        pos2(card.left() + ROW_PAD, card.center().y - PLATE_H / 2.0),
+        vec2(PLATE_W, PLATE_H),
+    );
+    painter.rect(
+        plate,
+        CornerRadius::same(4),
+        brand::item(),
+        egui::Stroke::new(1.0, brand::card_line()),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        plate.center(),
+        Align2::CENTER_CENTER,
+        task_files::kind_of(&row.name),
+        mono(TEXT_TAG),
+        brand::soft(),
+    );
+    let open = painter.layout_no_wrap("Open".to_owned(), body(TEXT_SECONDARY), brand::teal_text());
+    let open_at =
+        pos2(card.right() - ROW_PAD - open.size().x, card.center().y - open.size().y / 2.0);
+    painter.galley(open_at, open, brand::teal_text());
+    let text_left = plate.right() + 10.0;
+    let text_right = open_at.x - 10.0;
+    let name = crate::reader_view::ellipsized(
+        &painter,
+        &row.name,
+        body(13.0),
+        brand::text(),
+        (text_right - text_left).max(0.0),
+    );
+    painter.galley(pos2(text_left, card.center().y - 15.0), name, brand::text());
+    let when = row.modified_ms.map_or_else(
+        || "Written by the agent".to_owned(),
+        |ms| format!("Written {}", age_text((now_ms - ms) / 1000)),
+    );
+    painter.text(
+        pos2(text_left, card.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        when,
+        body(TEXT_TAG),
+        brand::faint(),
+    );
+    response.clicked()
 }
 
 #[cfg(test)]

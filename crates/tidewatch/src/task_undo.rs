@@ -154,7 +154,10 @@ impl Undo {
         });
     }
 
-    pub(crate) fn drain(&mut self) {
+    /// Collects finished jobs; the tabs whose folder an undo just changed, for the caller to look
+    /// at again.
+    pub(crate) fn drain(&mut self) -> Vec<u64> {
+        let mut changed = Vec::new();
         for done in self.jobs.drain() {
             match done {
                 Done::Counted { tab, kept } => {
@@ -176,6 +179,7 @@ impl Undo {
                     let Some(entry) = self.tabs.get_mut(&tab) else { continue };
                     entry.undoing = false;
                     entry.kept = Some(kept);
+                    changed.push(tab);
                     entry.said = Some(match result {
                         Ok(Some(restored)) => said(&restored),
                         Ok(None) => "There was no copy to put back.".to_owned(),
@@ -184,6 +188,7 @@ impl Undo {
                 }
             }
         }
+        changed
     }
 
     pub(crate) fn view(&self, tab: u64, agent_working: bool) -> View {

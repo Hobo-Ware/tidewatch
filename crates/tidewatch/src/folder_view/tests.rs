@@ -38,6 +38,8 @@ struct Screen {
     state: TabState,
     texts: Vec<(String, egui::Rect)>,
     picked: Option<PathBuf>,
+    opened: Option<PathBuf>,
+    undone: bool,
 }
 
 impl Screen {
@@ -49,6 +51,8 @@ impl Screen {
             state: TabState::default(),
             texts: Vec::new(),
             picked: None,
+            opened: None,
+            undone: false,
         }
     }
 
@@ -71,6 +75,10 @@ impl Screen {
         if out.repo.is_some() {
             self.picked = out.repo;
         }
+        if out.files.open.is_some() {
+            self.opened = out.files.open;
+        }
+        self.undone |= out.files.undo;
         self.texts.clear();
         for clipped in &output.shapes {
             painted_text_rects(&clipped.shape, &mut self.texts);
@@ -147,6 +155,7 @@ fn a_folder_tab_draws_the_picker_and_the_history_rows_of_the_picked_repo_and_the
                 state,
                 face: None,
                 folder: Some(Head { repos: head.repos, picked: head.picked, open: false }),
+                task: None,
                 pane: None,
             };
             history_pane::show(ui, rect, &mut view, avatars, true, panel)
@@ -185,8 +194,15 @@ fn a_folder_with_no_repo_draws_its_path_the_line_and_the_recent_files() {
     let mut screen = Screen::new();
     let draw = |screen: &mut Screen, events: Vec<Event>| {
         screen.run(events, |ui, rect, _, state| {
-            let panel =
-                Panel { agent: "", progress: None, state, face: None, folder: None, pane: None };
+            let panel = Panel {
+                agent: "",
+                progress: None,
+                state,
+                face: None,
+                folder: None,
+                task: None,
+                pane: None,
+            };
             history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
         });
     };
@@ -209,8 +225,15 @@ fn an_empty_folder_still_says_so_and_never_draws_an_empty_panel() {
     let mut screen = Screen::new();
     let draw = |screen: &mut Screen, events: Vec<Event>| {
         screen.run(events, |ui, rect, _, state| {
-            let panel =
-                Panel { agent: "", progress: None, state, face: None, folder: None, pane: None };
+            let panel = Panel {
+                agent: "",
+                progress: None,
+                state,
+                face: None,
+                folder: None,
+                task: None,
+                pane: None,
+            };
             history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
         });
     };
@@ -242,4 +265,95 @@ fn names_and_ages_are_cut_and_worded_for_the_picker_and_the_rows() {
     for (secs, want) in ages {
         assert_eq!(age_text(secs), want, "{secs}");
     }
+}
+
+fn task_rows() -> Vec<FileRow> {
+    vec![
+        FileRow {
+            path: "/t/hotels.md".into(),
+            name: "hotels.md".into(),
+            modified_ms: Some(now_ms()),
+        },
+        FileRow { path: "/t/flights.md".into(), name: "flights.md".into(), modified_ms: None },
+    ]
+}
+
+fn files_screen() -> Screen {
+    let mut screen = Screen::new();
+    screen.state.chosen = Some(crate::progress_view::Side::Changes);
+    screen
+}
+
+fn draw_task(screen: &mut Screen, rows: &[FileRow], undo: &task_undo::View, events: Vec<Event>) {
+    let scan = folder_repos::Scan { folder: "/t".into(), ..folder_repos::Scan::default() };
+    screen.run(events, |ui, rect, _, state| {
+        let panel = Panel {
+            agent: "claude",
+            progress: None,
+            state,
+            face: None,
+            folder: None,
+            task: Some(FilesIn { rows, undo }),
+            pane: Some(history_pane::PaneIn { file_open: false, previewing: false, agent: true }),
+        };
+        history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
+    });
+}
+
+#[test]
+fn a_task_folder_pane_has_plan_and_files_and_no_git_words() {
+    let undo = task_undo::View { refusal: None, said: None };
+    let rows = task_rows();
+    let mut screen = files_screen();
+    draw_task(&mut screen, &rows, &undo, Vec::new());
+    draw_task(&mut screen, &rows, &undo, Vec::new());
+    for want in ["Plan", "Files 2", FILES_HEAD, "hotels.md", "flights.md", UNDO_LABEL] {
+        assert!(screen.has(want), "{want:?}: {:?}", screen.texts);
+    }
+    for gone in ["Changes", "History", NO_REPO, NOTHING_RECENT] {
+        assert!(!screen.has(gone), "{gone:?}");
+    }
+    assert!(screen.has("Written by the agent"), "an edit known only from the call has no age");
+}
+
+#[test]
+fn a_click_on_a_file_row_asks_to_preview_that_file() {
+    let undo = task_undo::View { refusal: None, said: None };
+    let rows = task_rows();
+    let mut screen = files_screen();
+    draw_task(&mut screen, &rows, &undo, Vec::new());
+    draw_task(&mut screen, &rows, &undo, Vec::new());
+    let at = screen.at("flights.md");
+    click(&mut screen, at, &mut |screen, events| draw_task(screen, &rows, &undo, events));
+    assert_eq!(screen.opened, Some(PathBuf::from("/t/flights.md")));
+}
+
+#[test]
+fn undo_last_change_asks_only_when_it_is_on_and_says_what_the_last_undo_did() {
+    let rows = task_rows();
+    let on = task_undo::View { refusal: None, said: Some("Put back 2 files.".to_owned()) };
+    let mut screen = files_screen();
+    draw_task(&mut screen, &rows, &on, Vec::new());
+    draw_task(&mut screen, &rows, &on, Vec::new());
+    assert!(screen.has("Put back 2 files."));
+    let at = screen.at(UNDO_LABEL);
+    click(&mut screen, at, &mut |screen, events| draw_task(screen, &rows, &on, events));
+    assert!(screen.undone);
+
+    let off = task_undo::View { refusal: Some(task_undo::Refusal::Nothing), said: None };
+    let mut screen = files_screen();
+    draw_task(&mut screen, &rows, &off, Vec::new());
+    draw_task(&mut screen, &rows, &off, Vec::new());
+    let at = screen.at(UNDO_LABEL);
+    click(&mut screen, at, &mut |screen, events| draw_task(screen, &rows, &off, events));
+    assert!(!screen.undone, "a disabled button asks for nothing");
+}
+
+#[test]
+fn a_task_with_no_files_yet_says_so() {
+    let undo = task_undo::View { refusal: Some(task_undo::Refusal::Nothing), said: None };
+    let mut screen = files_screen();
+    draw_task(&mut screen, &[], &undo, Vec::new());
+    draw_task(&mut screen, &[], &undo, Vec::new());
+    assert!(screen.has(NO_FILES) && screen.has("Files 0"), "{:?}", screen.texts);
 }

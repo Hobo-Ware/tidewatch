@@ -42,6 +42,13 @@ pub(crate) const fn tabs(agent: bool, previewing: bool) -> &'static [PaneTab] {
     }
 }
 
+/// The tabs of a task folder outside git: Plan, the Files list (the Changes tab) and Preview only
+/// while something is previewed.
+pub(crate) const fn folder_tabs(previewing: bool) -> &'static [PaneTab] {
+    use PaneTab::{Changes, Plan, Preview};
+    if previewing { &[Plan, Changes, Preview] } else { &[Plan, Changes] }
+}
+
 /// What the pane decides from: an open file shows in Changes, or in History when that is where it
 /// was opened from, then the preview while it is open and chosen, else the card's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

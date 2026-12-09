@@ -6,6 +6,8 @@ use jiff::tz::TimeZone;
 use kelp_core::refs::RefLabel;
 use kelp_ui::graph::GraphAction;
 use kelp_ui::theme as kelp_theme;
+use tidewatch_core::panel_view::Tone;
+use tidewatch_core::preview_target::Source;
 use tidewatch_core::sent::{Reason, because};
 
 use super::frame::FrameIntent;
@@ -20,6 +22,7 @@ use crate::pane_tabs::{self, Pick, Room};
 use crate::panel_blocks::{Blocks, Kept};
 use crate::repo::Workspace;
 use crate::tab_view::ViewSpec;
+use crate::task_undo;
 use crate::{diff_pane, flow_glue, history_pane, job_model, layout, pane_jobs, progress_view};
 
 impl Tidewatch {
@@ -153,6 +156,7 @@ impl Tidewatch {
         let side = self.side_layout();
         let open: Vec<String> =
             self.open_tool_questions(active_id).into_iter().map(|question| question.text).collect();
+        let task_undo = self.task_undo_view(ctx, active_id);
         let view = self.views.get_mut(&active_id);
         let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref();
         let status = agent.map(|agent| agent.run.status().clone());
@@ -216,12 +220,16 @@ impl Tidewatch {
         if let Some(section) = self.dev_section.take() {
             self.progress_ui.tab(active_id).section = section;
         }
+        let task = task_undo
+            .as_ref()
+            .map(|undo| folder_view::FilesIn { rows: self.folders.rows(active_id), undo });
         let panel = history_pane::Panel {
             agent: agent_id,
             progress,
             state: self.progress_ui.tab(active_id),
             face,
             folder,
+            task,
             pane: pane_mode.then(|| history_pane::PaneIn {
                 file_open: view.as_ref().is_some_and(|view| view.file_open()),
                 previewing: self.preview.showing(active_id),
@@ -233,11 +241,12 @@ impl Tidewatch {
                 paint_empty_panes(ui, areas, side);
                 return;
             };
-            let out = history_pane::show_folder(ui, areas.history, scan, now_ms, panel);
+            let mut out = history_pane::show_folder(ui, areas.history, scan, now_ms, panel);
             if !side {
                 ui.painter().rect_filled(areas.diff, 0.0, kelp_theme::bg());
             }
-            self.apply_progress_action(active_id, out.progress, ctx);
+            self.apply_progress_action(active_id, out.progress.take(), ctx);
+            self.apply_files_out(out, active_id, ctx, frame, ui);
             return;
         };
         let shown = history_pane::show(ui, areas.history, view, &mut self.avatars, side, panel);
@@ -315,9 +324,66 @@ impl Tidewatch {
     }
 
     /// Whether the window draws the chat-first right pane: the side layout with its panes showing
-    /// on a tab with a view.
+    /// on a tab with a view, or on an agent tab of a task folder, which has Files in place of one.
     pub(super) fn pane_mode(&self, active_id: u64) -> bool {
-        self.side_layout() && self.panes_showing() && self.views.contains_key(&active_id)
+        self.side_layout()
+            && self.panes_showing()
+            && (self.views.contains_key(&active_id) || self.active_is_task_tab())
+    }
+
+    /// An agent tab in a folder outside git whose folder holds no repo: Files and Undo, no git.
+    fn active_is_task_tab(&self) -> bool {
+        let active = &self.tabs.items()[self.tabs.active()];
+        let workspace = &self.workspaces[active.group];
+        !workspace.is_repo()
+            && folder_panel::folder_of(workspace, active).is_some()
+            && matches!(self.folders.shown(active.id, None, &[]), Some(Shown::Folder(_)) | None)
+    }
+
+    /// What the Undo button of a task tab shows, `None` for any other tab; reads the tab's copies
+    /// once.
+    fn task_undo_view(&mut self, ctx: &egui::Context, active_id: u64) -> Option<task_undo::View> {
+        if !self.active_is_task_tab() {
+            return None;
+        }
+        let active = &self.tabs.items()[self.tabs.active()];
+        let working =
+            active.pane.agent.as_ref().is_some_and(|agent| agent.run.shown_tone() == Tone::Working);
+        if let Some((_, store)) = task_undo::task_of(&self.workspaces[active.group], active) {
+            self.task_undo.look(ctx, active_id, &store);
+        }
+        Some(self.task_undo.view(active_id, working))
+    }
+
+    fn apply_files_out(
+        &mut self,
+        out: history_pane::Out,
+        active_id: u64,
+        ctx: &egui::Context,
+        frame: &FrameIntent,
+        ui: &mut egui::Ui,
+    ) {
+        if let Some(pick) = out.pick {
+            pane_tabs::remember(self.progress_ui.tab(active_id), pick);
+            if pick == Pick::ClosePreview {
+                self.preview.close(active_id);
+            }
+            ctx.request_repaint();
+        }
+        if let Some(path) = out.files.open {
+            self.open_preview(active_id, Source::File(path), ctx);
+        }
+        if out.files.undo {
+            let active = &self.tabs.items()[self.tabs.active()];
+            let place = task_undo::task_of(&self.workspaces[active.group], active);
+            if let Some(place) = place {
+                self.task_undo.undo(ctx, active_id, place);
+            }
+        }
+        if let Some((Room::Preview, rect)) = out.room {
+            let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
+            self.preview.show(ui, rect.expand(layout::CARD_MARGIN), active_id, keys_free);
+        }
     }
 }
 
