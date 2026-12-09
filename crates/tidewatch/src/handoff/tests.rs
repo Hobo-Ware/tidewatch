@@ -869,3 +869,14 @@ fn the_name_an_agent_chose_crosses_the_handover() {
     let chosen = otter.pane.agent.as_ref().and_then(|agent| agent.chosen_name.as_deref());
     assert_eq!(chosen, Some("fix-login-redirect"));
 }
+
+#[test]
+fn a_window_from_0_4_10_hands_its_agents_over_with_their_old_field_name() {
+    let w = window();
+    let (handover, _) = handover_of(&w);
+    let text =
+        serde_json::to_string(&handover).unwrap().replace("\"agent_name\"", "\"profile_name\"");
+    assert!(text.contains("\"profile_name\""));
+    let back: Handover = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, handover);
+}

@@ -128,6 +128,8 @@ pub(crate) struct TabEntry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct AgentEntry {
     pub(crate) agent_id: String,
+    /// Named `profile_name` by windows up to 0.4.10, which still hand over to this one.
+    #[serde(alias = "profile_name")]
     pub(crate) agent_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) launched: Option<Launched>,
