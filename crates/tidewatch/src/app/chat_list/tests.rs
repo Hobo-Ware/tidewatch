@@ -931,3 +931,86 @@ fn redraw_in_an_agent_rows_right_click_menu_hands_the_choice_to_the_frame() {
         );
     }
 }
+
+fn agent_pane(n: u32, status: tidewatch_core::status::AgentStatus) -> Pane<u32> {
+    use crate::agent_run::AgentRun;
+    use crate::pane::AgentTab;
+    let mut agent = AgentTab::new("Builder".into(), AgentRun::setting_up("claude".into(), 0.0));
+    agent.run.set_status(status);
+    let mut pane = Pane::shell(n);
+    pane.agent = Some(agent);
+    pane
+}
+
+/// `web` holds alpha (working) and bravo (working); `api` holds charlie (working) and delta.
+fn agents_in_two_repos(delta: tidewatch_core::status::AgentStatus) -> List {
+    use tidewatch_core::status::AgentStatus::Working;
+    let mut list = List::new();
+    list.tabs = Tabs::new(Pane::shell(0));
+    list.tabs.push_in(0, "alpha".into(), agent_pane(1, Working));
+    list.tabs.push_in(0, "bravo".into(), agent_pane(2, Working));
+    list.tabs.add_group(Pane::shell(10));
+    list.tabs.push_in(1, "charlie".into(), agent_pane(3, Working));
+    list.tabs.push_in(1, "delta".into(), agent_pane(4, delta));
+    list.sections = vec![section(0, "web", false), section(1, "api", false)];
+    list.frame(Vec::new());
+    list
+}
+
+#[test]
+fn an_agent_that_needs_you_floats_to_a_section_at_the_top_whatever_its_repo() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    let head = list.text("NEEDS YOU \u{b7} 1").expect("the needs you head");
+    let web = list.text("web").expect("the web head");
+    let delta = list.text("delta").expect("delta's row");
+    assert!(head.bottom() <= delta.top(), "delta sits under the head");
+    assert!(delta.bottom() <= web.top(), "and over every repo's section");
+    let api = list.text("api").expect("the api head");
+    assert!(
+        list.texts.iter().filter(|(text, _)| text == "delta").count() == 1,
+        "delta is drawn once, not again in api: {:?}",
+        list.texts
+    );
+    assert!(api.top() > web.top());
+}
+
+#[test]
+fn a_floated_agent_goes_back_to_its_own_place_once_it_stops_asking() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    let mut list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    list.tabs.items_mut()[5]
+        .pane
+        .agent
+        .as_mut()
+        .expect("an agent")
+        .run
+        .set_status(AgentStatus::Working);
+    list.frame(Vec::new());
+    assert!(list.text("NEEDS YOU \u{b7} 1").is_none(), "{:?}", list.texts);
+    let api = list.text("api").expect("the api head");
+    let delta = list.text("delta").expect("delta's row");
+    let charlie = list.text("charlie").expect("charlie's row");
+    assert!(api.bottom() <= charlie.top() && charlie.bottom() <= delta.top(), "after charlie");
+}
+
+#[test]
+fn floating_keeps_the_order_of_the_other_rows_and_counts_what_is_left_in_each_section() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    let alpha = list.text("alpha").expect("alpha");
+    let bravo = list.text("bravo").expect("bravo");
+    assert!(alpha.bottom() <= bravo.top());
+    assert!(list.text("1").is_some(), "api keeps charlie: {:?}", list.texts);
+    assert!(list.text("2").is_some(), "web keeps alpha and bravo: {:?}", list.texts);
+    assert_eq!(list.asked.fold, None);
+}
+
+#[test]
+fn a_floated_row_still_selects_and_closes_its_own_tab() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    let mut list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    let delta = list.text("delta").expect("delta's row").center();
+    list.click(delta);
+    assert!(list.seen.contains(&Action::Select(5)), "{:?}", list.seen);
+}
