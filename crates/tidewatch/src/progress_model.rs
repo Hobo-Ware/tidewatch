@@ -97,6 +97,12 @@ pub(crate) fn step(ledger: &Ledger, kind: Kind) -> Option<Step> {
     })
 }
 
+/// Where the plan stands in words: `Step 2 of 4 \u{b7} Build`, once the report has stages.
+pub(crate) fn position(ledger: &Ledger) -> Option<String> {
+    let step = step(ledger, ledger.status.kind.unwrap_or_default())?;
+    Some(format!("Step {} of {} \u{b7} {}", step.number, step.of, step.name))
+}
+
 pub(crate) fn ring(ledger: &Ledger) -> Ring {
     ring_as(ledger, tone(ledger))
 }
@@ -839,6 +845,14 @@ mod tests {
             Some((2, "Build".to_owned()))
         );
         assert_eq!(step(&ledger("# Goal\nx\n"), Kind::Edit), None);
+    }
+
+    #[test]
+    fn the_position_names_the_stage_and_says_nothing_without_a_report() {
+        assert_eq!(position(&ledger(MIDDLE)).as_deref(), Some("Step 2 of 4 \u{b7} Build"));
+        let ticked = "# Goal\nx\n\n## Checklist\n### 1. A\n- [x] a\n- [x] b\n";
+        assert_eq!(position(&ledger(ticked)).as_deref(), Some("Step 1 of 1 \u{b7} A"));
+        assert_eq!(position(&ledger("# Goal\nx\n")), None);
     }
 
     #[test]

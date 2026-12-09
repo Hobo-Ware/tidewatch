@@ -1014,3 +1014,28 @@ fn a_floated_row_still_selects_and_closes_its_own_tab() {
     list.click(delta);
     assert!(list.seen.contains(&Action::Select(5)), "{:?}", list.seen);
 }
+
+#[test]
+fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
+    let tabs = agent_tabs();
+    let plan = Some("Step 2 of 4 \u{b7} Build".to_owned());
+    let drawn = |plan: Option<String>| {
+        let shapes = agent_shapes(&tabs, |_| TabExtras {
+            line: "Working".into(),
+            plan: plan.clone(),
+            ..TabExtras::default()
+        });
+        let mut texts = Vec::new();
+        for clipped in &shapes {
+            painted_text_rects(&clipped.shape, &mut texts);
+        }
+        texts
+    };
+    let with = drawn(plan);
+    let status = with.iter().find(|(text, _)| text == "Working").expect("the status").1;
+    let position =
+        with.iter().find(|(text, _)| text == "Step 2 of 4 \u{b7} Build").expect("the position").1;
+    assert!(status.bottom() <= position.top(), "the position sits under the status");
+    let without = drawn(None);
+    assert!(without.iter().all(|(text, _)| !text.starts_with("Step ")), "{without:?}");
+}
