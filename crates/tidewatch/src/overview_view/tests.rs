@@ -524,7 +524,7 @@ fn a_card_says_what_the_agent_does_now_and_where_it_is_in_its_plan() {
     let texts = screen.texts();
     assert!(has(&texts, "doing it"), "the report's now line: {texts:?}");
     let places: Vec<&String> =
-        texts.iter().filter(|text| text.starts_with("Step 1 of 2 \u{b7} Build")).collect();
+        texts.iter().filter(|text| text.starts_with("Build \u{b7} stage 1 of 2")).collect();
     assert_eq!(places.len(), 3, "every card with a report shows its position: {texts:?}");
     assert!(has(&texts, "Deploy failed twice: retry or skip? (+1 more)"), "{texts:?}");
     assert!(!has(&texts, MAC), "an owner step is no card line: {texts:?}");

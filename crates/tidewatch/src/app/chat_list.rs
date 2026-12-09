@@ -75,7 +75,7 @@ pub(crate) struct TabExtras<'a> {
     pub(crate) can_draw: bool,
     /// The line under the title: the lead job's `21% · 1h 52m`, else the status in words.
     pub(crate) line: String,
-    /// Where the agent's report puts it in its plan: `Step 2 of 4 \u{b7} Build`.
+    /// Where the agent's report puts it in its plan: `Build \u{b7} stage 2 of 4`.
     pub(crate) plan: Option<String>,
     /// The lead job's share done and whether it stalled, drawn as a ring at the row's end.
     pub(crate) ring: Option<(f32, bool)>,

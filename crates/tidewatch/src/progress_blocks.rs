@@ -117,7 +117,7 @@ pub(crate) fn now_parts(now: &Now, blocks: &Blocks) -> Vec<String> {
     let mut parts = Vec::new();
     if let Some((done, total)) = now.steps {
         let noun = if total == 1 { "step" } else { "steps" };
-        parts.push(format!("{done} of {total} {noun}"));
+        parts.push(format!("{done} of {total} {noun} done"));
     }
     match (blocks.card_age(), blocks.report.as_deref()) {
         (Some(quiet), _) if quiet.starts_with(QUIET_PREFIX) => parts.push(quiet.to_owned()),

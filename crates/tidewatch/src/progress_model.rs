@@ -64,6 +64,13 @@ pub(crate) struct Step {
     pub(crate) name: String,
 }
 
+impl Step {
+    /// `Build \u{b7} stage 2 of 4`: the one way every screen names where the plan stands.
+    pub(crate) fn text(&self) -> String {
+        format!("{} \u{b7} stage {} of {}", self.name, self.number, self.of)
+    }
+}
+
 /// The bars of a ledger and which one the work is in: the stages of `kind`, with the phases of an
 /// older ledger gathered under theirs, and any phase with another name as a bar of its own.
 fn grouped(ledger: &Ledger, kind: Kind) -> (Vec<Group>, Option<usize>) {
@@ -95,10 +102,10 @@ pub(crate) fn step(ledger: &Ledger, kind: Kind) -> Option<Step> {
     })
 }
 
-/// Where the plan stands in words: `Step 2 of 4 \u{b7} Build`, once the report has stages.
+/// Where the plan stands in words: `Build \u{b7} stage 2 of 4`, once the report has stages.
 pub(crate) fn position(ledger: &Ledger) -> Option<String> {
     let step = step(ledger, ledger.status.kind.unwrap_or_default())?;
-    Some(format!("Step {} of {} \u{b7} {}", step.number, step.of, step.name))
+    Some(step.text())
 }
 
 pub(crate) fn ring(ledger: &Ledger) -> Ring {
@@ -618,7 +625,7 @@ pub(crate) struct Look {
     pub(crate) line: String,
     /// What the agent says it is doing now: the report's `now` line.
     pub(crate) now: String,
-    /// `Step 2 of 4 \u{b7} Build`, once the report has stages.
+    /// `Build \u{b7} stage 2 of 4`, once the report has stages.
     pub(crate) position: Option<String>,
     /// What the current stage is for, when the agent said.
     pub(crate) kind: Option<StageKind>,
@@ -790,9 +797,9 @@ mod tests {
 
     #[test]
     fn the_position_names_the_stage_and_says_nothing_without_a_report() {
-        assert_eq!(position(&ledger(MIDDLE)).as_deref(), Some("Step 2 of 4 \u{b7} Build"));
+        assert_eq!(position(&ledger(MIDDLE)).as_deref(), Some("Build \u{b7} stage 2 of 4"));
         let ticked = "# Goal\nx\n\n## Checklist\n### 1. A\n- [x] a\n- [x] b\n";
-        assert_eq!(position(&ledger(ticked)).as_deref(), Some("Step 1 of 1 \u{b7} A"));
+        assert_eq!(position(&ledger(ticked)).as_deref(), Some("A \u{b7} stage 1 of 1"));
         assert_eq!(position(&ledger("# Goal\nx\n")), None);
     }
 
