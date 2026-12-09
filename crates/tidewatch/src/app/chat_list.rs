@@ -317,11 +317,18 @@ where
         .max_height(rows_h)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            let floated = floated(inputs.tabs);
+            if !floated.is_empty() {
+                needs_head(ui, floated.len());
+                for &index in &floated {
+                    let selected = index == inputs.tabs.active() && !inputs.today.on;
+                    let shown = chat_row(ui, inputs, index, selected, actions);
+                    out.rows.push((index, shown.rect));
+                }
+            }
             for section in inputs.sections {
-                let needs =
-                    inputs.tabs.in_group(section.group).any(|(_, tab)| needs_you(&tab.pane));
                 let several = inputs.sections.len() > 1;
-                let head = section_head(ui, section, inputs.tabs, (needs, several));
+                let head = section_head(ui, section, inputs.tabs, (&floated, several));
                 if head.fold {
                     out.fold = Some(section.group);
                 }
@@ -334,6 +341,9 @@ where
                 let mut slots = Vec::new();
                 for (index, tab) in inputs.tabs.in_group(section.group) {
                     let selected = index == inputs.tabs.active() && !inputs.today.on;
+                    if floated.contains(&index) {
+                        continue;
+                    }
                     if tab.pinned {
                         let (rect, clicked) =
                             main_row::draw(ui, index, selected, &section.main, &section.branch);
@@ -364,6 +374,29 @@ where
         });
     out.new_tab = footer(ui, full);
     out
+}
+
+/// The agent tabs that need the owner, in tab order: they sit in one section at the top of the
+/// list whatever their repo, and go back to their own section once they stop asking.
+fn floated<T>(tabs: &Tabs<Pane<T>>) -> Vec<usize> {
+    tabs.items()
+        .iter()
+        .enumerate()
+        .filter(|(_, tab)| !tab.pinned && needs_you(&tab.pane))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn needs_head(ui: &mut egui::Ui, count: usize) {
+    ui.add_space(6.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+    let galley = ui.painter().layout_no_wrap(
+        format!("NEEDS YOU \u{b7} {count}"),
+        heading(HEAD_PX),
+        brand::needs(),
+    );
+    let at = pos2(rect.left() + ROW_INSET + CARET, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, brand::needs());
 }
 
 fn drag_feedback(ui: &egui::Ui, slots: &[Slot], from: usize, y: f32, actions: &mut Vec<Action>) {
@@ -581,7 +614,7 @@ fn section_head<T>(
     ui: &mut egui::Ui,
     section: &Section,
     tabs: &Tabs<Pane<T>>,
-    (needs, several): (bool, bool),
+    (floated, several): (&[usize], bool),
 ) -> Head {
     ui.add_space(6.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::click());
@@ -592,27 +625,21 @@ fn section_head<T>(
     let ink = if pointed { brand::soft() } else { brand::faint() };
     let caret = pos2(rect.left() + ROW_INSET + CARET, rect.center().y);
     paint_caret(&painter, caret, section.folded, ink);
-    let count = tabs.in_group(section.group).filter(|(_, tab)| !tab.pinned).count();
+    let tab_count = tabs.in_group(section.group).filter(|(_, tab)| !tab.pinned).count();
+    let count = tabs
+        .in_group(section.group)
+        .filter(|(index, tab)| !tab.pinned && !floated.contains(index))
+        .count();
     let count_galley = painter.layout_no_wrap(count.to_string(), body(HEAD_PX), brand::faint());
     let count_x = rect.right() - ROW_INSET - count_galley.size().x;
     let more = repo_menu::more_rect(rect);
     let x = caret.x + CARET + 8.0;
-    let dot_room = if section.folded && needs { DOT + 8.0 } else { 0.0 };
     let label_end = count_x.min(more.left());
     let mut job =
         egui::text::LayoutJob::simple_singleline(section.label.clone(), body(HEAD_PX), ink);
-    job.wrap =
-        egui::text::TextWrapping::truncate_at_width((label_end - x - dot_room - 8.0).max(1.0));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((label_end - x - 8.0).max(1.0));
     let label = painter.layout_job(job);
-    let label_w = label.size().x;
     painter.galley(pos2(x, rect.center().y - label.size().y / 2.0), label, ink);
-    if section.folded && needs {
-        painter.circle_filled(
-            pos2(x + label_w + 8.0 + DOT / 2.0, rect.center().y),
-            DOT / 2.0,
-            brand::needs(),
-        );
-    }
     let mut toggled = false;
     if pointed || open {
         toggled = repo_menu::more_button(ui, section.group, more, open)
@@ -632,7 +659,7 @@ fn section_head<T>(
     } else {
         None
     };
-    let repo = repo_menu::Repo { label: &section.label, tabs: count, can_close: several };
+    let repo = repo_menu::Repo { label: &section.label, tabs: tab_count, can_close: several };
     let pick = repo_menu::menu(ui, section.group, rect, command, &repo);
     let verb = if section.folded { "Unfold" } else { "Fold" };
     let fold = resp
