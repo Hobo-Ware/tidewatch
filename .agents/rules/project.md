@@ -23,7 +23,7 @@ in the sibling repo, never in a local copy.
 ## Layout
 
 ```
-crates/tidewatch-core/  no UI: worktrees, profiles, agents and launch, status and hooks, the
+crates/tidewatch-core/  no UI: worktrees, provider defaults, agents and launch, status and hooks, the
                         listener and MCP tools, progress reports, PR and GitHub, guards,
                         sessions and restore, transcripts, services, keep-awake (pure where it can be)
   tests/                end-to-end runs on throwaway repos, a fake gh, real ptys
