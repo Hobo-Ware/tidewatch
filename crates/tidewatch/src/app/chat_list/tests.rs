@@ -44,7 +44,7 @@ struct Asked {
     today: bool,
     new_tab: bool,
     repo: Option<(usize, repo_menu::Pick)>,
-    open_repo: bool,
+    add: Option<Add>,
     fold: Option<usize>,
 }
 
@@ -120,7 +120,7 @@ impl List {
         self.asked.today |= out.today;
         self.asked.new_tab |= out.new_tab;
         self.asked.repo = self.asked.repo.or(out.repo);
-        self.asked.open_repo |= out.open_repo;
+        self.asked.add = out.add.or(self.asked.add);
         self.asked.fold = self.asked.fold.or(out.fold);
         self.out = out;
         for action in actions {
@@ -409,7 +409,18 @@ fn the_open_repo_row_ends_the_list_with_its_keys_and_asks_to_open_a_repo() {
     let cap = list.text(&last_key).expect("the chord as key caps");
     assert!(cap.left() > row.right() && (cap.center().y - row.center().y).abs() < 2.0);
     list.click(row.center());
-    assert!(list.asked.open_repo);
+    assert_eq!(list.asked.add, Some(Add::Repo));
+    assert_eq!(list.seen, Vec::<Action>::new(), "no tab is touched");
+}
+
+#[test]
+fn the_new_task_row_sits_under_open_repo_and_asks_for_a_task_not_a_repo() {
+    let mut list = two_repos();
+    let open = list.text(repo_menu::OPEN_REPO).expect("the Open repo row");
+    let row = list.text(repo_menu::NEW_TASK).expect("the New task row");
+    assert!(row.top() > open.bottom(), "under Open repo");
+    list.click(row.center());
+    assert_eq!(list.asked.add, Some(Add::Task));
     assert_eq!(list.seen, Vec::<Action>::new(), "no tab is touched");
 }
 

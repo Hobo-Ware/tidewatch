@@ -83,6 +83,7 @@ pub(crate) enum Target {
     Tab(usize),
     Repo(usize),
     OpenRepo,
+    NewTask,
     CloseRepo,
     Agent(String),
     MessageAll,
@@ -210,6 +211,7 @@ pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
         });
     let repo_menu = [
         Some(("Open repo...", Target::OpenRepo, Command::OpenRepo.keys_on(platform))),
+        Some(("New task...", Target::NewTask, String::new())),
         several.then_some(("Close repo", Target::CloseRepo, String::new())),
     ]
     .into_iter()
@@ -426,6 +428,7 @@ mod tests {
                 "Switch to tab 2: calm-comet",
                 "Switch to tab 3: brave-otter",
                 "Open repo...",
+                "New task...",
                 "Message all agents",
                 "New tab: Builder",
             ]
@@ -472,6 +475,13 @@ mod tests {
         let kept: Vec<_> = one.iter().filter(|item| item.label.contains("repo")).collect();
         assert_eq!(kept.len(), 1, "only Open repo is left in a window with one repo");
         assert_eq!(kept[0].target, Target::OpenRepo);
+    }
+
+    #[test]
+    fn new_task_is_always_listed_with_the_repo_rows_and_has_no_chord() {
+        let all = items(&sources(), Platform::Mac);
+        let row = all.iter().find(|item| item.target == Target::NewTask).unwrap();
+        assert_eq!((row.label.as_str(), row.keys.as_str(), row.kind), ("New task...", "", "repo"));
     }
 
     #[test]

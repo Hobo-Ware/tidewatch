@@ -31,6 +31,7 @@ impl Tidewatch {
                     self.restore.begin(ctx, paths, &self.catalog);
                 }
                 self.run_dev_agent(ctx);
+                self.run_dev_new_task(ctx);
             }
             agent_jobs::Done::Reloaded { providers } => {
                 let probes = self.catalog.set_providers(providers.clone());

@@ -27,6 +27,7 @@ const ICON_PX: f32 = 16.0;
 const ROW_GAP: f32 = 10.0;
 const OPEN_ROW_H: f32 = 32.0;
 pub(super) const OPEN_REPO: &str = "Open repo...";
+pub(super) const NEW_TASK: &str = "New task...";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
@@ -227,6 +228,17 @@ fn paint_item(
 
 /// The `＋ Open repo...` row at the end of the list, with the Open repo chord as key caps.
 pub(super) fn open_row(ui: &mut egui::Ui) -> Response {
+    plus_row(ui, OPEN_REPO, Some(&Command::OpenRepo.keys()))
+        .on_hover_text("Add another repo to this window")
+}
+
+/// The `＋ New task...` row under it: a folder that is not code, named and made for you.
+pub(super) fn task_row(ui: &mut egui::Ui) -> Response {
+    plus_row(ui, NEW_TASK, None)
+        .on_hover_text("A task that is not code: it gets a folder of its own")
+}
+
+fn plus_row(ui: &mut egui::Ui, label: &str, caps: Option<&str>) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), OPEN_ROW_H), Sense::click());
     let painter = ui.painter();
@@ -243,11 +255,11 @@ pub(super) fn open_row(ui: &mut egui::Ui) -> Response {
         FontId::proportional(ICON_PX),
         ink,
     );
-    let caps_left = paint_caps(painter, rect.right() - ROW_INSET, mid, &Command::OpenRepo.keys());
+    let caps_left = caps.map_or(rect.right() - ROW_INSET, |keys| {
+        paint_caps(painter, rect.right() - ROW_INSET, mid, keys)
+    });
     let left = rect.left() + ROW_INSET + FACE + FACE_GAP;
-    let text = ellipsized(painter, OPEN_REPO, body(TEXT_BODY), ink, caps_left - ROW_GAP - left);
+    let text = ellipsized(painter, label, body(TEXT_BODY), ink, caps_left - ROW_GAP - left);
     painter.galley(pos2(left, mid - text.size().y / 2.0), text, ink);
-    response
-        .on_hover_text("Add another repo to this window")
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

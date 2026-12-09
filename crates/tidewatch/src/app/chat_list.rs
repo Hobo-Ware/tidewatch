@@ -111,7 +111,14 @@ pub(crate) struct ListOut {
     pub(crate) new_tab: bool,
     /// What a section head's menu asked for, and for which repo.
     pub(crate) repo: Option<(usize, repo_menu::Pick)>,
-    pub(crate) open_repo: bool,
+    /// Which add row at the end of the list was clicked.
+    pub(crate) add: Option<Add>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Add {
+    Repo,
+    Task,
 }
 
 /// What the rows of one frame are drawn from, so the headless tests can build it with plain data.
@@ -174,8 +181,10 @@ impl Tidewatch {
                 frame.repo_command = command;
             }
         }
-        if out.open_repo {
-            frame.repo_command = Some(RepoCommand::Open);
+        match out.add {
+            Some(Add::Repo) => frame.repo_command = Some(RepoCommand::Open),
+            Some(Add::Task) => self.open_new_task_dialog(),
+            None => {}
         }
         if let Some(group) = out.fold {
             let dir = self.workspaces[group].dir().to_path_buf();
@@ -382,7 +391,12 @@ where
                 }
             }
             ui.add_space(6.0);
-            out.open_repo = repo_menu::open_row(ui).clicked();
+            if repo_menu::open_row(ui).clicked() {
+                out.add = Some(Add::Repo);
+            }
+            if repo_menu::task_row(ui).clicked() {
+                out.add = Some(Add::Task);
+            }
         });
     out.new_tab = footer(ui, full);
     out

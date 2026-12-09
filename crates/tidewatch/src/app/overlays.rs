@@ -91,6 +91,7 @@ impl Tidewatch {
         self.show_palette(ctx);
         self.show_broadcast(ctx);
         self.show_open_link(ctx);
+        self.show_new_task(ctx);
         self.show_service_dialog(ctx);
         self.show_paste_confirm(ctx);
         self.leftovers.show(ctx, self.paths.as_ref(), self.trust.grant().as_ref());

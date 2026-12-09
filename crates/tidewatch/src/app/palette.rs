@@ -90,6 +90,7 @@ impl Tidewatch {
             Target::Repo(group) => self.dispatch(Action::ShowGroup(group), ctx),
             Target::MessageAll => self.open_broadcast(),
             Target::OpenRepo => self.run_repo_command(RepoCommand::Open, ctx),
+            Target::NewTask => self.open_new_task_dialog(),
             Target::CloseRepo => self.run_repo_command(RepoCommand::Close, ctx),
             Target::Agent(id) => self.open_new_tab_dialog(ctx, Some(&id)),
         }
