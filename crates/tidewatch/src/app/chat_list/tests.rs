@@ -35,6 +35,7 @@ fn section(group: usize, label: &str, folded: bool) -> Section {
         folded,
         main: (false, "main tip".to_owned()),
         branch: "main".to_owned(),
+        repo: true,
     }
 }
 
@@ -226,6 +227,17 @@ fn every_repo_gets_a_section_with_its_main_row_first_then_its_tabs() {
     for pair in list.rects.windows(2) {
         assert!(pair[0].bottom() <= pair[1].top(), "rows never overlap: {pair:?}");
     }
+}
+
+#[test]
+fn a_task_folder_has_no_main_row_and_keeps_its_agent_rows() {
+    let mut list = two_repos();
+    let mains = |list: &List| list.texts.iter().filter(|(text, _)| text == "main").count();
+    let before = mains(&list);
+    list.sections[1].repo = false;
+    list.frame(Vec::new());
+    assert_eq!(list.rects.len(), 5, "api's main row is gone, its tab stays");
+    assert_eq!(mains(&list), before / 2, "only web draws a main row: {:?}", list.texts);
 }
 
 #[test]
@@ -616,8 +628,8 @@ fn the_main_row_tip_names_the_repo_the_branch_the_chord_and_a_running_command() 
         format!("main \u{b7} acme-web \u{b7} feat/auth \u{b7} {keys}")
     );
     assert_eq!(
-        main_row::tip("Other: notes", None, true),
-        format!("main \u{b7} Other: notes \u{b7} {keys}\nRunning a command")
+        main_row::tip("notes", None, true),
+        format!("main \u{b7} notes \u{b7} {keys}\nRunning a command")
     );
 }
 

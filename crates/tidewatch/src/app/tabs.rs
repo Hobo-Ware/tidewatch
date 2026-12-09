@@ -52,7 +52,9 @@ impl Tidewatch {
     }
 
     pub(super) fn open_draft(&mut self, ctx: &egui::Context, state: NewTab) -> u64 {
-        self.bases.refresh(ctx, state.repo(), self.paths.as_ref());
+        if state.makes_a_worktree() {
+            self.bases.refresh(ctx, state.repo(), self.paths.as_ref());
+        }
         let title = state.title().to_owned();
         self.tabs.push(title, Pane::draft(state))
     }
@@ -60,9 +62,7 @@ impl Tidewatch {
     pub(super) fn draft_state(&self, preselect: Option<&str>) -> NewTab {
         let (group, label, dir) = match self.workspace() {
             Workspace::Repo(repo) => (Group::Repo, repo.label.clone(), repo.root.clone()),
-            Workspace::Other { dir, label } => {
-                (Group::Other, format!("Other: {label}"), dir.clone())
-            }
+            Workspace::Other { dir, label } => (Group::Other, label.clone(), dir.clone()),
         };
         let running = agent_tabs_in_folder(&self.tabs);
         let last = self.last_agent.as_deref();

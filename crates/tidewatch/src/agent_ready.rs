@@ -48,7 +48,7 @@ fn header_for(room: f32, note_h: f32) -> Header {
 pub(crate) fn empty_state(ui: &Ui, area: Rect, ready: Ready) {
     let painter = ui.painter();
     let note = painter.layout(
-        "A fresh worktree on its own branch. Nothing runs until you say what to do.".to_owned(),
+        "Nothing runs until you say what to do.".to_owned(),
         body(14.0),
         brand::muted(),
         (area.width() - 48.0).min(520.0),

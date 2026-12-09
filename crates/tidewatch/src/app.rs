@@ -514,7 +514,9 @@ impl Tidewatch {
             if !restored {
                 app.restore.enqueue(group, workspace);
             }
-            app.bases.refresh(&cc.egui_ctx, workspace.dir(), app.paths.as_ref());
+            if workspace.is_repo() {
+                app.bases.refresh(&cc.egui_ctx, workspace.dir(), app.paths.as_ref());
+            }
         }
         if restored {
             app.restore.mark_settled();

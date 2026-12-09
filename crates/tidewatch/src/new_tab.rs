@@ -88,7 +88,10 @@ pub(crate) fn level_hint(level: Level) -> &'static str {
     }
 }
 
+/// The level a form opens at. A task folder outside git starts on the lowest level that can still
+/// make files, whatever the provider's default says; the person raises it from the form.
 fn opening_level(group: Group, agent: &Agent, wanted: Level) -> Level {
+    let wanted = if group == Group::Other { Level::Ask } else { wanted };
     [wanted, Level::Auto]
         .into_iter()
         .chain(Level::ALL)
@@ -295,7 +298,7 @@ impl NewTab {
             self.select_id(&wanted, catalog);
         }
         self.apply_selection(catalog);
-        if let Some(level) = self.defaults.permission
+        if let Some(level) = self.defaults.permission.filter(|_| self.group == Group::Repo)
             && !self.set_level(level, catalog)
             && let Some(agent) = self.selected_agent(catalog)
         {
