@@ -59,7 +59,7 @@ pub(crate) struct Card {
     pub(crate) state_ink: Color32,
     /// The goal of the agent's report.
     pub(crate) goal: Option<String>,
-    /// `Step 2 of 4 \u{b7} Build`, then how long it has been going or waiting.
+    /// `Build \u{b7} stage 2 of 4`, then how long it has been going or waiting.
     pub(crate) where_line: String,
     /// The share of the plan's steps done, drawn as the card's bar.
     pub(crate) steps: Option<(usize, usize)>,
@@ -172,7 +172,7 @@ mod tests {
     fn a_working_card_says_what_the_agent_does_now_and_where_it_is_in_its_plan() {
         let card = card(&row(AgentStatus::Working, WORKING), Group::Working);
         assert_eq!(card.state, "running the suite");
-        assert_eq!(card.where_line, "Step 2 of 3 \u{b7} Build \u{b7} 12m");
+        assert_eq!(card.where_line, "Build \u{b7} stage 2 of 3 \u{b7} 12m");
         assert_eq!(card.steps, Some((2, 5)));
         assert_eq!(card.goal.as_deref(), Some("Fix pushes on forks"));
         assert_eq!(card.pick, None);
@@ -193,7 +193,7 @@ mod tests {
         );
         let card = card(&row(AgentStatus::NeedsYou(Reason::Question), &asking), Group::Needs);
         assert_eq!(card.state, "Push now or open a draft PR first?");
-        assert_eq!(card.where_line, "Step 2 of 3 \u{b7} Build \u{b7} waiting 1h 35m");
+        assert_eq!(card.where_line, "Build \u{b7} stage 2 of 3 \u{b7} waiting 1h 35m");
         assert_eq!(card.pick, Some(Pick { label: "Draft PR".to_owned(), option: Some(0) }));
     }
 

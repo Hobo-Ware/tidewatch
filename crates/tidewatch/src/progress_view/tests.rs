@@ -539,7 +539,7 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     let order = [
         "Link each recap line to its cast, and backfill old rows",
         "Needs you",
-        "1 of 4 steps",
+        "1 of 4 steps done",
         "Waiting on you",
         "When should step 3 run?",
         "Answer in the question card",
@@ -1063,7 +1063,7 @@ fn the_status_line_says_how_many_steps_are_done_and_how_old_the_report_and_the_n
     panel.frame(Vec::new());
     let word = rect_of(&panel, "Needs you");
     let note = rect_of(&panel, "writing the validator");
-    let meta = rect_of(&panel, "3 of 13 steps \u{b7} updated 2m ago");
+    let meta = rect_of(&panel, "3 of 13 steps done \u{b7} updated 2m ago");
     assert!((word.center().y - meta.center().y).abs() < 3.0 && meta.left() > word.right());
     assert!(meta.bottom() <= rect_of(&panel, "Now").top() && note.top() > meta.bottom());
     assert!(
@@ -1094,7 +1094,7 @@ fn answers_since_the_report_are_what_the_now_line_counts_during_a_walk() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = Blocks { since: Some("3 answers since".to_owned()), ..aged("6m ago") };
     panel.frame(Vec::new());
-    assert!(panel.drawn("3 of 13 steps \u{b7} updated 6m ago \u{b7} 3 answers since"));
+    assert!(panel.drawn("3 of 13 steps done \u{b7} updated 6m ago \u{b7} 3 answers since"));
 }
 
 #[test]
@@ -1179,11 +1179,11 @@ fn a_quiet_turn_source_takes_the_age_slot_of_the_now_line_with_no_word_since() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = Blocks { turn: Some("no word since 14:02".to_owned()), ..aged("8m ago") };
     panel.frame(Vec::new());
-    assert!(panel.drawn("3 of 13 steps \u{b7} no word since 14:02"), "{:?}", panel.texts);
+    assert!(panel.drawn("3 of 13 steps done \u{b7} no word since 14:02"), "{:?}", panel.texts);
     assert!(!panel.texts.iter().any(|(t, _)| t.contains("8m ago")));
     panel.blocks = Blocks { turn: Some("now".to_owned()), ..aged("8m ago") };
     panel.frame(Vec::new());
-    assert!(panel.drawn("3 of 13 steps \u{b7} updated 8m ago"));
+    assert!(panel.drawn("3 of 13 steps done \u{b7} updated 8m ago"));
 }
 
 const SCHEDULED: &str = "# Goal\nShip the digest\n\n## Status\nstate: waiting\nnote: Waiting for the partner\n\n## Checklist\n### 1. Build\n- [x] Write it -- ran the suite\n- [~] Wire the opt-out\n\n## Scheduled\n- [ ] 2026-11-09 -- Retire the old flag -- after the soak\n- [ ] 2026-11-02 -- Check the opt-out counts\n- [ ] on: the partner replies -- Reconcile the list\n";
@@ -1291,7 +1291,7 @@ fn a_label_and_its_value_stack_below_360_and_sit_side_by_side_from_360_up() {
 #[test]
 fn one_step_reads_as_one_step() {
     let panel = Panel::new("# Goal\nx\n\n## Checklist\n### 1. Build\n- [~] only\n", 420.0);
-    assert!(panel.drawn("0 of 1 step"), "{:?}", panel.texts);
+    assert!(panel.drawn("0 of 1 step done"), "{:?}", panel.texts);
 }
 
 #[test]

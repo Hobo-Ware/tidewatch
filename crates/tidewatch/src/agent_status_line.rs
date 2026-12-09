@@ -27,7 +27,7 @@ const PR_DOT: f32 = 7.0;
 /// One thing the strip says about the tab after who runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fact {
-    /// The stage the work is in: `Build 2/3`.
+    /// The stage the work is in: `Build · stage 2 of 3`.
     Stage(String),
     /// The lead job: `21% \u{b7} 1h 39m`.
     Job(String),

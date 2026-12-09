@@ -667,11 +667,14 @@ fn the_tooltip_names_the_number_the_chord_and_the_job() {
 fn the_tooltip_lists_the_ledger_then_the_running_agents_then_the_tokens() {
     let cases = [
         ([None, None, None], "tab"),
-        ([Some("Step 2 of 4"), None, Some("1.2M tokens")], "tab\nStep 2 of 4\n1.2M tokens"),
+        (
+            [Some("Build \u{b7} stage 2 of 4"), None, Some("1.2M tokens")],
+            "tab\nBuild \u{b7} stage 2 of 4\n1.2M tokens",
+        ),
         ([None, Some("4 agents running"), None], "tab\n4 agents running"),
         (
-            [Some("Step 2 of 4"), Some("1 agent running"), Some("1.2M tokens")],
-            "tab\nStep 2 of 4\n1 agent running\n1.2M tokens",
+            [Some("Build \u{b7} stage 2 of 4"), Some("1 agent running"), Some("1.2M tokens")],
+            "tab\nBuild \u{b7} stage 2 of 4\n1 agent running\n1.2M tokens",
         ),
     ];
     for (lines, want) in cases {
@@ -1041,7 +1044,7 @@ fn a_floated_row_still_selects_and_closes_its_own_tab() {
 #[test]
 fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
     let tabs = agent_tabs();
-    let plan = Some("Step 2 of 4 \u{b7} Build".to_owned());
+    let plan = Some("Build \u{b7} stage 2 of 4".to_owned());
     let drawn = |plan: Option<String>| {
         let shapes = agent_shapes(&tabs, |_| TabExtras {
             line: "Working".into(),
@@ -1057,7 +1060,7 @@ fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
     let with = drawn(plan);
     let status = with.iter().find(|(text, _)| text == "Working").expect("the status").1;
     let position =
-        with.iter().find(|(text, _)| text == "Step 2 of 4 \u{b7} Build").expect("the position").1;
+        with.iter().find(|(text, _)| text == "Build \u{b7} stage 2 of 4").expect("the position").1;
     assert!(status.bottom() <= position.top(), "the position sits under the status");
     let without = drawn(None);
     assert!(without.iter().all(|(text, _)| !text.starts_with("Step ")), "{without:?}");

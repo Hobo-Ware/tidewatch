@@ -43,7 +43,7 @@ impl Tidewatch {
             .ledger(active_id)
             .and_then(|known| crate::progress_model::step(&known.ledger, Kind::default()));
         [
-            stage.map(|step| Fact::Stage(stage_text(&step))),
+            stage.map(|step| Fact::Stage(step.text())),
             job.map(Fact::Job),
             self.pr_bar_item(active_id).map(|(tone, text)| Fact::Pr(tone, text)),
             self.review_chip(active_id).map(Fact::Review),
@@ -54,22 +54,5 @@ impl Tidewatch {
         .into_iter()
         .flatten()
         .collect()
-    }
-}
-
-/// `Build 2/3`: the stage's name and its place among the stages.
-fn stage_text(step: &crate::progress_model::Step) -> String {
-    format!("{} {}/{}", step.name, step.number, step.of)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::stage_text;
-    use crate::progress_model::Step;
-
-    #[test]
-    fn the_stage_says_its_name_and_its_place_among_the_stages() {
-        let step = Step { number: 2, of: 3, name: "Build".into() };
-        assert_eq!(stage_text(&step), "Build 2/3");
     }
 }
