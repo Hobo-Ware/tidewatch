@@ -28,6 +28,7 @@ pub(crate) enum Group {
 pub(crate) enum Kind {
     Agent,
     Shell,
+    Resume,
 }
 
 impl Kind {
@@ -35,6 +36,7 @@ impl Kind {
         match self {
             Self::Agent => "New agent",
             Self::Shell => "New shell",
+            Self::Resume => "Resume a session",
         }
     }
 }
@@ -145,6 +147,7 @@ pub(crate) struct NewTab {
     last_agent: Option<String>,
     filter: String,
     agent_pick: usize,
+    resume_pick: usize,
     level: Level,
     defaults: NewTabPrefs,
     running_here: Vec<String>,
@@ -187,6 +190,7 @@ impl NewTab {
             last_agent: last_agent.map(str::to_owned),
             filter: String::new(),
             agent_pick: 0,
+            resume_pick: 0,
             level: Level::Auto,
             defaults: NewTabPrefs::default(),
             running_here,
@@ -271,7 +275,15 @@ impl NewTab {
     }
 
     pub(crate) fn selected(&self) -> usize {
-        self.agent_pick
+        match self.kind {
+            Kind::Agent | Kind::Shell => self.agent_pick,
+            Kind::Resume => self.resume_pick,
+        }
+    }
+
+    /// Picks the closed session at `index` of the `count` the Resume list shows, held in the list.
+    pub(crate) fn pick_resume(&mut self, index: usize, count: usize) {
+        self.resume_pick = index.min(count.saturating_sub(1));
     }
 
     /// Whether the form has a worktree to name and a branch to start from.
@@ -280,7 +292,7 @@ impl NewTab {
     }
 
     pub(crate) fn shows_name_fields(&self) -> bool {
-        self.makes_a_worktree()
+        self.makes_a_worktree() && matches!(self.kind, Kind::Agent | Kind::Shell)
     }
 
     /// Settles the form on the catalog the first time it is known: the default agent, else the
@@ -310,15 +322,19 @@ impl NewTab {
     }
 
     pub(crate) fn jump(&mut self, preselect: &str, catalog: &Catalog) {
+        if preselect == "resume" {
+            self.enter(Kind::Resume);
+            return;
+        }
         self.enter(Kind::Agent);
         self.select_id(preselect, catalog);
     }
 
-    /// Shell is a request at once; Agent switches the form.
+    /// Shell is a request at once; Agent and Resume switch the form.
     pub(crate) fn choose(&mut self, kind: Kind) -> Option<Request> {
         match kind {
             Kind::Shell => return Some(Request::Shell),
-            Kind::Agent => {
+            Kind::Agent | Kind::Resume => {
                 if kind != self.kind {
                     self.enter(kind);
                 }
@@ -343,6 +359,9 @@ impl NewTab {
 
     /// The ids of the agents that match the filter, in the table's order: what the number keys pick from.
     pub(crate) fn visible(&self, catalog: &Catalog) -> Vec<String> {
+        if self.kind == Kind::Resume {
+            return Vec::new();
+        }
         catalog
             .launchable()
             .into_iter()
@@ -441,7 +460,10 @@ impl NewTab {
 
     pub(crate) fn select(&mut self, index: usize, catalog: &Catalog) {
         if index < self.visible(catalog).len() && index != self.selected() {
-            self.agent_pick = index;
+            match self.kind {
+                Kind::Agent | Kind::Shell => self.agent_pick = index,
+                Kind::Resume => self.resume_pick = index,
+            }
             self.apply_selection(catalog);
         } else {
             self.scroll_to_selected = true;
@@ -585,6 +607,7 @@ impl NewTab {
         match self.kind {
             Kind::Shell => Ok(Request::Shell),
             Kind::Agent => self.agent_request(catalog, facts),
+            Kind::Resume => Err("Pick a session to resume.".to_owned()),
         }
     }
 
