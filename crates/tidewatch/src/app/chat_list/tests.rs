@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::test_support::painted_text_rects;
+use stdusk_egui::ui::icons;
 
 const AGENTS: u32 = 3;
 const WIDTH: f32 = LIST_W;
@@ -29,7 +30,13 @@ fn order(tabs: &Tabs<Pane<u32>>) -> Vec<u32> {
 }
 
 fn section(group: usize, label: &str, folded: bool) -> Section {
-    Section { group, label: label.to_owned(), folded, terminal: terminal_button::State::default() }
+    Section {
+        group,
+        label: label.to_owned(),
+        folded,
+        terminal: terminal_button::State::default(),
+        done_shown: false,
+    }
 }
 
 #[derive(Default)]
@@ -40,6 +47,8 @@ struct Asked {
     add: Option<Add>,
     fold: Option<usize>,
     terminal: Option<usize>,
+    empty: Option<usize>,
+    done_fold: Option<usize>,
 }
 
 /// One frame of the list over plain shells, as the window draws it in its left panel.
@@ -116,6 +125,8 @@ impl List {
         self.asked.add = out.add.or(self.asked.add);
         self.asked.fold = self.asked.fold.or(out.fold);
         self.asked.terminal = self.asked.terminal.or(out.terminal);
+        self.asked.empty = self.asked.empty.or(out.empty);
+        self.asked.done_fold = self.asked.done_fold.or(out.done_fold);
         self.out = out;
         for action in actions {
             self.tabs.apply(action, || unreachable!());
@@ -196,6 +207,22 @@ impl List {
         self.frame(Vec::new());
     }
 
+    fn caret(&self, head: &str) -> egui::Pos2 {
+        let label = self.text(head).expect("the head");
+        pos2(label.left() - 12.0, label.center().y)
+    }
+
+    fn fold(&mut self, group: usize) {
+        self.sections[group].folded = true;
+        self.frame(Vec::new());
+    }
+
+    fn open_add_menu(&mut self) {
+        let plus = self.text(icons::PLUS).expect("the + button");
+        self.click(plus.center());
+        assert!(egui::Popup::is_id_open(&self.ctx, egui::Id::new("chat-list-add-menu")), "opened");
+    }
+
     fn moves(&self) -> Vec<Action> {
         self.seen.iter().copied().filter(|a| matches!(a, Action::Move(..))).collect()
     }
@@ -239,23 +266,29 @@ fn no_shell_tab_is_a_row_and_none_is_counted() {
     for label in ["main", "shell 1", "shell 2", "Shell", "Running a command"] {
         assert!(list.text(label).is_none(), "{label} in {:?}", list.texts);
     }
+    list.fold(0);
+    list.fold(1);
     assert!(list.text("3").is_some(), "web still counts three: {:?}", list.texts);
     assert!(list.text("1").is_some(), "api still counts one: {:?}", list.texts);
 }
 
 #[test]
-fn a_section_head_counts_the_repos_agents() {
-    let list = two_repos();
+fn an_open_head_shows_no_count_and_a_folded_one_counts_its_agents() {
+    let mut list = two_repos();
+    assert!(list.text("3").is_none(), "open, the rows say it: {:?}", list.texts);
+    list.fold(0);
+    list.fold(1);
     assert!(list.text("3").is_some(), "web has three tabs: {:?}", list.texts);
     assert!(list.text("1").is_some(), "api has one: {:?}", list.texts);
 }
 
 #[test]
-fn a_click_on_a_section_head_asks_to_fold_it_and_a_folded_section_draws_no_rows() {
+fn a_click_on_a_heads_caret_asks_to_fold_it_and_a_folded_section_draws_no_rows() {
     let mut list = two_repos();
-    let head = list.text("api").unwrap().center();
-    list.click(head);
+    let caret = list.caret("api");
+    list.click(caret);
     assert_eq!(list.asked.fold, Some(1));
+    assert_eq!(list.asked.terminal, None, "the caret only folds");
     list.sections[1].folded = true;
     list.frame(Vec::new());
     assert_eq!(list.rects.len(), 3, "only web's rows");
@@ -301,31 +334,89 @@ fn the_today_line_says_who_needs_you_and_who_works() {
 }
 
 #[test]
-fn a_rows_second_line_is_the_lead_job_else_the_status() {
-    assert_eq!(row_line(Some("21% \u{b7} 1h".into()), "Working".into()), "21% \u{b7} 1h");
-    assert_eq!(row_line(None, "Needs you".into()), "Needs you");
+fn a_rows_line_joins_what_the_dot_cannot_say_the_plan_and_the_job() {
+    let plan = || Some("Build \u{b7} 2/4".to_owned());
+    let job = || Some("21% \u{b7} 1h".to_owned());
+    let cases = [
+        ([None, plan(), job()], "Working", "Build \u{b7} 2/4 \u{b7} 21% \u{b7} 1h"),
+        (
+            [Some("Needs you".into()), plan(), None],
+            "Needs you",
+            "Needs you \u{b7} Build \u{b7} 2/4",
+        ),
+        ([None, None, job()], "Working", "21% \u{b7} 1h"),
+        ([None, None, None], "Done", "Done"),
+        ([Some(String::new()), None, None], "Working", "Working"),
+    ];
+    for (parts, status, want) in cases {
+        assert_eq!(row_line(parts, status.into()), want);
+    }
 }
 
 #[test]
-fn the_footer_holds_only_new_agent_at_its_place_and_a_click_asks_for_one() {
+fn the_status_word_shows_only_when_the_dot_does_not_say_it() {
+    use crate::pane::FirstPrompt::{Awaiting, Sent};
+    let cases = [
+        (Sent, Tone::Working, false),
+        (Sent, Tone::Done, false),
+        (Awaiting, Tone::Done, true),
+        (Sent, Tone::Needs, true),
+        (Sent, Tone::Waiting, true),
+        (Sent, Tone::Blocked, true),
+        (Sent, Tone::Failed, true),
+        (Sent, Tone::Stopped, true),
+    ];
+    for (first, tone, want) in cases {
+        assert_eq!(says_more_than_its_dot(first, tone), want, "{first:?} {tone:?}");
+    }
+}
+
+#[test]
+fn the_footer_holds_new_agent_and_the_plus_under_a_line_below_the_rows() {
     let mut list = List::new();
     let button = list.text(NEW_AGENT).expect("the New agent button");
-    assert!(button.top() > list.rects[2].bottom());
-    let full_bottom = HEIGHT - 8.0;
-    let button_top = full_bottom - FOOTER_H + 8.0;
-    let want = button_top + Size::Compact.height() / 2.0;
-    assert!((button.center().y - want).abs() < 1.0, "{} vs {want}", button.center().y);
-    assert!(list.text("Find an agent").is_none(), "no hint line: {:?}", list.texts);
-    assert!(list.text(&crate::commands::palette_keys()).is_none(), "no palette cap");
+    let plus = list.text(icons::PLUS).expect("the + button");
+    assert!(button.top() > list.rects[2].bottom() + DOCK_GAP - 1.0, "a gap over the footer");
+    assert!(plus.left() > button.right(), "the + sits right of New agent");
+    assert!((plus.center().y - button.center().y).abs() < 2.0, "on one line");
+    assert!(button.top() > HEIGHT - 8.0 - FOOTER_H, "inside the footer");
+    assert!(list.text(repo_menu::OPEN_REPO).is_none(), "no add row in the list: {:?}", list.texts);
+    assert!(list.text(repo_menu::NEW_TASK).is_none(), "no add row in the list");
     list.click(button.center());
     assert!(list.asked.new_tab);
+}
+
+#[test]
+fn the_plus_menu_offers_open_repo_with_its_keys_and_new_task() {
+    let mut list = two_repos();
+    list.open_add_menu();
+    let rows: Vec<&str> = list.menu_placed().rows.iter().map(|(name, _)| *name).collect();
+    assert_eq!(rows, [repo_menu::OPEN_REPO, repo_menu::NEW_TASK]);
+    let open = list.menu_row(repo_menu::OPEN_REPO).unwrap();
+    let keys = Command::OpenRepo.keys();
+    let last_key = crate::screen_kit::chord_keys(&keys).last().copied().unwrap().to_owned();
+    let cap = list.text(&last_key).expect("the chord as key caps");
+    assert!(open.contains(cap.center()), "the caps sit in the Open repo row");
+    let plus = list.text(icons::PLUS).unwrap();
+    assert!(open.bottom() <= plus.top(), "the menu opens over the button");
+}
+
+#[test]
+fn each_plus_menu_row_asks_for_its_own_add_and_touches_no_tab() {
+    for (name, want) in [(repo_menu::OPEN_REPO, Add::Repo), (repo_menu::NEW_TASK, Add::Task)] {
+        let mut list = two_repos();
+        list.open_add_menu();
+        let row = list.menu_row(name).expect(name);
+        list.click(row.center());
+        assert_eq!(list.asked.add, Some(want), "{name}");
+        assert_eq!(list.seen, Vec::<Action>::new(), "{name}: no tab is touched");
+    }
 }
 
 #[test]
 fn a_heads_more_button_shows_under_the_pointer_and_stays_while_its_menu_is_open() {
     let mut list = two_repos();
     assert_eq!(list.more_button(1), None, "hidden at rest");
-    assert!(list.text("1").is_some(), "the count shows instead");
     list.open_menu(1, "api");
     let away = list.rects[0].center();
     list.pointer(away);
@@ -400,31 +491,6 @@ fn a_right_click_on_a_head_opens_its_menu_and_folds_nothing() {
     let row = list.menu_row("Add service").unwrap();
     list.click(row.center());
     assert_eq!(list.asked.repo, Some((0, repo_menu::Pick::AddService)));
-}
-
-#[test]
-fn the_open_repo_row_ends_the_list_with_its_keys_and_asks_to_open_a_repo() {
-    let mut list = two_repos();
-    let row = list.text(repo_menu::OPEN_REPO).expect("the Open repo row");
-    assert!(row.top() > list.rects[3].bottom(), "after the last section's rows");
-    let keys = Command::OpenRepo.keys();
-    let last_key = crate::screen_kit::chord_keys(&keys).last().copied().unwrap().to_owned();
-    let cap = list.text(&last_key).expect("the chord as key caps");
-    assert!(cap.left() > row.right() && (cap.center().y - row.center().y).abs() < 2.0);
-    list.click(row.center());
-    assert_eq!(list.asked.add, Some(Add::Repo));
-    assert_eq!(list.seen, Vec::<Action>::new(), "no tab is touched");
-}
-
-#[test]
-fn the_new_task_row_sits_under_open_repo_and_asks_for_a_task_not_a_repo() {
-    let mut list = two_repos();
-    let open = list.text(repo_menu::OPEN_REPO).expect("the Open repo row");
-    let row = list.text(repo_menu::NEW_TASK).expect("the New task row");
-    assert!(row.top() > open.bottom(), "under Open repo");
-    list.click(row.center());
-    assert_eq!(list.asked.add, Some(Add::Task));
-    assert_eq!(list.seen, Vec::<Action>::new(), "no tab is touched");
 }
 
 #[test]
@@ -893,87 +959,205 @@ fn agents_in_two_repos(delta: tidewatch_core::status::AgentStatus) -> List {
     list
 }
 
-#[test]
-fn an_agent_that_needs_you_floats_to_a_section_at_the_top_whatever_its_repo() {
-    use tidewatch_core::status::{AgentStatus, Reason};
-    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
-    let head = list.text("NEEDS YOU \u{b7} 1").expect("the needs you head");
-    let web = list.text("web").expect("the web head");
-    let delta = list.text("delta").expect("delta's row");
-    assert!(head.bottom() <= delta.top(), "delta sits under the head");
-    assert!(delta.bottom() <= web.top(), "and over every repo's section");
-    let api = list.text("api").expect("the api head");
-    assert!(
-        list.texts.iter().filter(|(text, _)| text == "delta").count() == 1,
-        "delta is drawn once, not again in api: {:?}",
-        list.texts
-    );
-    assert!(api.top() > web.top());
+fn needs_tints(list: &List) -> usize {
+    let tint = brand::needs().gamma_multiply(NEEDS_TINT);
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, HEIGHT))),
+        focused: true,
+        ..Default::default()
+    };
+    let output = list.ctx.run_ui(raw, |ui| {
+        let needs = [];
+        let inputs = Inputs {
+            tabs: &list.tabs,
+            sections: &list.sections,
+            today: Today { on: false, line: String::new(), needs: &needs },
+            now: 0.0,
+            extras: |_| TabExtras::default(),
+            marker: std::marker::PhantomData,
+        };
+        chat_list(ui, &inputs, &mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    for clipped in &output.shapes {
+        fills(&clipped.shape, &mut seen);
+    }
+    seen.iter().filter(|fill| **fill == tint).count()
 }
 
 #[test]
-fn a_floated_agent_goes_back_to_its_own_place_once_it_stops_asking() {
+fn an_agent_that_needs_you_stays_in_its_own_place_and_is_marked_there() {
     use tidewatch_core::status::{AgentStatus, Reason};
-    let mut list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
-    list.tabs.items_mut()[5]
-        .pane
-        .agent
-        .as_mut()
-        .expect("an agent")
-        .run
-        .set_status(AgentStatus::Working);
-    list.frame(Vec::new());
-    assert!(list.text("NEEDS YOU \u{b7} 1").is_none(), "{:?}", list.texts);
+    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    assert!(list.text("NEEDS YOU \u{b7} 1").is_none(), "no group of its own: {:?}", list.texts);
     let api = list.text("api").expect("the api head");
-    let delta = list.text("delta").expect("delta's row");
     let charlie = list.text("charlie").expect("charlie's row");
+    let delta = list.text("delta").expect("delta's row");
     assert!(api.bottom() <= charlie.top() && charlie.bottom() <= delta.top(), "after charlie");
+    assert_eq!(list.texts.iter().filter(|(text, _)| text == "delta").count(), 1, "drawn once");
+    assert_eq!(needs_tints(&list), 1, "delta alone wears the amber tint");
+    let calm = agents_in_two_repos(AgentStatus::Working);
+    assert_eq!(needs_tints(&calm), 0, "no tint once it stops asking");
 }
 
 #[test]
-fn floating_keeps_the_order_of_the_other_rows_and_counts_what_is_left_in_each_section() {
-    use tidewatch_core::status::{AgentStatus, Reason};
-    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
-    let alpha = list.text("alpha").expect("alpha");
-    let bravo = list.text("bravo").expect("bravo");
-    assert!(alpha.bottom() <= bravo.top());
-    assert!(list.text("1").is_some(), "api keeps charlie: {:?}", list.texts);
-    assert!(list.text("2").is_some(), "web keeps alpha and bravo: {:?}", list.texts);
-    assert_eq!(list.asked.fold, None);
-}
-
-#[test]
-fn a_floated_row_still_selects_and_closes_its_own_tab() {
+fn a_folded_repo_still_shows_its_agent_that_needs_you_and_says_so_on_its_head() {
     use tidewatch_core::status::{AgentStatus, Reason};
     let mut list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
-    let delta = list.text("delta").expect("delta's row").center();
+    list.fold(1);
+    assert!(list.text("delta").is_some(), "folding never hides it: {:?}", list.texts);
+    assert!(list.text("charlie").is_none(), "the calm rows fold away");
+    assert!(list.text("1 waiting").is_some(), "the head names it: {:?}", list.texts);
+    let delta = list.text("delta").unwrap().center();
     list.click(delta);
     assert!(list.seen.contains(&Action::Select(5)), "{:?}", list.seen);
 }
 
 #[test]
-fn an_agent_with_a_report_shows_its_plan_position_under_the_status() {
-    let tabs = agent_tabs();
-    let plan = Some("Build \u{b7} stage 2 of 4".to_owned());
-    let drawn = |plan: Option<String>| {
-        let shapes = agent_shapes(&tabs, |_| TabExtras {
-            line: "Working".into(),
-            plan: plan.clone(),
-            ..TabExtras::default()
+fn next_needing_walks_the_agents_that_need_you_round_from_the_active_tab() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    let mut list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    list.tabs.items_mut()[1]
+        .pane
+        .agent
+        .as_mut()
+        .unwrap()
+        .run
+        .set_status(AgentStatus::NeedsYou(Reason::Permission));
+    list.tabs.apply(Action::Select(1), || unreachable!());
+    assert_eq!(next_needing(&list.tabs), Some(5), "after the active one");
+    list.tabs.apply(Action::Select(5), || unreachable!());
+    assert_eq!(next_needing(&list.tabs), Some(1), "round to the start");
+    let calm = agents_in_two_repos(AgentStatus::Working);
+    assert_eq!(next_needing(&calm.tabs), None);
+}
+
+#[test]
+fn the_overview_count_asks_for_the_next_agent_that_needs_you_not_for_the_overview() {
+    let mut list = List::new();
+    let raw = |events| RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, HEIGHT))),
+        events,
+        focused: true,
+        ..Default::default()
+    };
+    let mut asked = ListOut::default();
+    let mut run = |list: &mut List, events| {
+        let output = list.ctx.run_ui(raw(events), |ui| {
+            let needs = [("web".to_owned(), 1)];
+            let inputs = Inputs {
+                tabs: &list.tabs,
+                sections: &list.sections,
+                today: Today { on: false, line: today_line(1, 0), needs: &needs },
+                now: 0.0,
+                extras: |_| TabExtras::default(),
+                marker: std::marker::PhantomData,
+            };
+            let out = chat_list(ui, &inputs, &mut Vec::new());
+            asked.today |= out.today;
+            asked.next_needs |= out.next_needs;
         });
         let mut texts = Vec::new();
-        for clipped in &shapes {
+        for clipped in &output.shapes {
             painted_text_rects(&clipped.shape, &mut texts);
         }
         texts
     };
-    let with = drawn(plan);
-    let status = with.iter().find(|(text, _)| text == "Working").expect("the status").1;
-    let position =
-        with.iter().find(|(text, _)| text == "Build \u{b7} stage 2 of 4").expect("the position").1;
-    assert!(status.bottom() <= position.top(), "the position sits under the status");
-    let without = drawn(None);
-    assert!(without.iter().all(|(text, _)| !text.starts_with("Step ")), "{without:?}");
+    let texts = run(&mut list, Vec::new());
+    let count = texts.iter().find(|(text, _)| text == "1").expect("the count").1.center();
+    run(&mut list, vec![Event::PointerMoved(count)]);
+    for pressed in [true, false] {
+        let press = Event::PointerButton {
+            pos: count,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        run(&mut list, vec![press]);
+    }
+    assert!(asked.next_needs);
+    assert!(!asked.today, "the count does not open the overview");
+}
+
+#[test]
+fn a_repo_with_no_agent_offers_one_in_its_place() {
+    let mut list = two_repos();
+    assert!(list.text(EMPTY_LINE).is_none(), "web and api have agents");
+    list.tabs = Tabs::new(Pane::shell(0));
+    list.tabs.add_group(Pane::shell(10));
+    list.tabs.push_in(
+        1,
+        "api".into(),
+        agent_pane(11, tidewatch_core::status::AgentStatus::Working),
+    );
+    list.frame(Vec::new());
+    let empty = list.text(EMPTY_LINE).expect("web says it has none");
+    let api = list.text("api").unwrap();
+    assert!(empty.bottom() <= api.top(), "in web's section");
+    list.click(empty.center());
+    assert_eq!(list.asked.empty, Some(0));
+    assert_eq!(list.seen, Vec::<Action>::new(), "the window opens the form");
+}
+
+fn finished_list(count: usize) -> List {
+    let mut list = List::new();
+    list.tabs = Tabs::new(Pane::shell(0));
+    list.tabs.push_in(
+        0,
+        "live".into(),
+        agent_pane(1, tidewatch_core::status::AgentStatus::Working),
+    );
+    for n in 0..count {
+        let mut pane = agent_pane(2 + n as u32, tidewatch_core::status::AgentStatus::Done);
+        pane.agent.as_mut().unwrap().first_prompt = crate::pane::FirstPrompt::Sent;
+        list.tabs.push_in(0, format!("done {n}"), pane);
+    }
+    list.tabs.apply(Action::Select(1), || unreachable!());
+    list.frame(Vec::new());
+    list
+}
+
+#[test]
+fn three_finished_agents_fold_into_one_row_and_fewer_stay_listed() {
+    let two = finished_list(2);
+    assert!(two.text("done 0").is_some() && two.text("done 1").is_some());
+    assert!(two.text("2 done").is_none(), "{:?}", two.texts);
+    let mut three = finished_list(3);
+    assert!(three.text("done 0").is_none(), "folded: {:?}", three.texts);
+    assert!(three.text("live").is_some(), "the live one stays");
+    let row = three.text("3 done").expect("the fold row");
+    three.click(row.center());
+    assert_eq!(three.asked.done_fold, Some(0));
+    assert_eq!(three.asked.fold, None);
+    three.sections[0].done_shown = true;
+    three.frame(Vec::new());
+    assert!(three.text("done 2").is_some(), "listed once shown");
+    assert!(three.text("Hide 3 done").is_some(), "{:?}", three.texts);
+}
+
+#[test]
+fn a_selected_finished_agent_is_never_folded_away() {
+    let mut list = finished_list(3);
+    list.tabs.apply(Action::Select(3), || unreachable!());
+    list.frame(Vec::new());
+    assert!(list.text("done 1").is_some(), "{:?}", list.texts);
+    assert!(list.text("2 done").is_none() && list.text("3 done").is_some());
+}
+
+#[test]
+fn every_agent_row_is_one_height_with_its_line_under_the_title() {
+    let tabs = agent_tabs();
+    let shapes = agent_shapes(&tabs, |_| TabExtras {
+        line: "Build \u{b7} 2/4 \u{b7} 21%".into(),
+        ..TabExtras::default()
+    });
+    let mut texts = Vec::new();
+    for clipped in &shapes {
+        painted_text_rects(&clipped.shape, &mut texts);
+    }
+    let line = texts.iter().find(|(text, _)| text.starts_with("Build")).expect("the line").1;
+    assert!(texts.iter().any(|(_, rect)| rect.bottom() <= line.top()), "a title over it");
+    assert_eq!(texts.iter().filter(|(text, _)| text.starts_with("Build")).count(), 1);
 }
 
 #[test]
@@ -990,10 +1174,12 @@ fn a_row_says_ready_exactly_when_the_header_does() {
 }
 
 #[test]
-fn every_repo_head_has_a_terminal_button_at_the_end_of_its_row_and_a_click_asks_for_that_repo() {
+fn a_heads_terminal_button_shows_under_the_pointer_and_a_click_asks_for_that_repo() {
     let mut list = two_repos();
+    assert_eq!(list.terminal_button(0), None, "quiet heads hide it at rest");
     for (group, head) in [(0, "web"), (1, "api")] {
-        let button = list.terminal_button(group).expect("a button on every head");
+        list.pointer(list.text(head).unwrap().center());
+        let button = list.terminal_button(group).expect("a button under the pointer");
         let label = list.text(head).unwrap();
         assert!(button.left() > label.right(), "{head}: the button is after the name");
         assert!((button.center().y - label.center().y).abs() < 2.0, "{head}: on the head's line");
@@ -1007,18 +1193,42 @@ fn every_repo_head_has_a_terminal_button_at_the_end_of_its_row_and_a_click_asks_
 }
 
 #[test]
-fn a_task_folder_head_has_the_terminal_button_too() {
-    let list = List::new();
-    assert!(list.terminal_button(0).is_some());
+fn a_head_keeps_its_terminal_button_while_on_show_or_after_a_command() {
+    use crate::repo_terminal::Mark;
+    let mut list = List::new();
+    for state in [
+        terminal_button::State { on: true, mark: Mark::Quiet },
+        terminal_button::State { on: false, mark: Mark::Running },
+        terminal_button::State { on: false, mark: Mark::Failed },
+    ] {
+        list.sections[0].terminal = state;
+        list.frame(Vec::new());
+        assert!(list.terminal_button(0).is_some(), "{state:?}");
+    }
 }
 
 #[test]
-fn the_terminal_button_stays_beside_the_count_and_the_more_button_and_the_name_makes_room() {
+fn a_click_on_a_heads_name_shows_its_terminal_and_the_head_on_show_is_filled() {
     let mut list = two_repos();
-    let button = list.terminal_button(1).unwrap();
-    let count = list.text("1").expect("the count");
-    assert!(button.right() <= count.left(), "{button:?} vs {count:?}");
+    let name = list.text("api").unwrap().center();
+    list.click(name);
+    assert_eq!(list.asked.terminal, Some(1));
+    assert_eq!(list.asked.fold, None, "the name does not fold");
+    let mut on = two_repos();
+    on.sections[1].terminal.on = true;
+    on.tabs.apply(Action::Select(0), || unreachable!());
+    on.frame(Vec::new());
+    on.asked = Asked::default();
+    let name = on.text("api").unwrap().center();
+    on.click(name);
+    assert_eq!(on.asked.terminal, None, "a second click does not leave it");
+}
+
+#[test]
+fn the_terminal_button_stays_beside_the_more_button_and_the_name_makes_room() {
+    let mut list = two_repos();
     list.pointer(list.text("api").unwrap().center());
+    let button = list.terminal_button(1).unwrap();
     let more = list.more_button(1).expect("the more button under the pointer");
     assert!(button.right() <= more.left(), "{button:?} vs {more:?}");
 }

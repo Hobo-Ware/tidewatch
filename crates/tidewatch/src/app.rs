@@ -229,6 +229,9 @@ pub(crate) struct Tidewatch {
     dev_flow: DevFlow,
     notifier: Notifier,
     overview: bool,
+    /// The main tab of a repo the owner just opened: once its saved tabs are back, a repo with no
+    /// agent opens the new-agent form instead of leaving the bare terminal on show.
+    draft_when_settled: Option<u64>,
     focus: bool,
     side_fraction: f32,
     status_log: bool,
@@ -497,6 +500,7 @@ impl Tidewatch {
             dev_flow,
             notifier: Notifier::desktop(),
             overview: dev_view.overview,
+            draft_when_settled: None,
             focus: dev_view.focus || focus,
             side_fraction: dev_view.side.unwrap_or(layout::SIDE_FRACTION),
             status_log: dev_view.status_log,

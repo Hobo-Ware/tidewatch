@@ -1,6 +1,7 @@
 //! A repo section's `···` button and the menu it opens (New agent here, Add service... and Close
-//! with the repo's name and `closes N tabs`), also opened by a right-click on the section head, and
-//! the Open repo... row at the end of the list. Each acts on its own repo, never on the one on show.
+//! with the repo's name and `closes N tabs`), also opened by a right-click on the section head; each
+//! acts on its own repo, never on the one on show. Also the footer `+` button's menu with Open
+//! repo... and New task....
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Margin, Painter, Rect, RectAlign, Response, Sense,
@@ -8,7 +9,7 @@ use egui::{
 };
 use stdusk_egui::ui::icons;
 
-use super::{FACE, FACE_GAP, ROW_INSET, ROW_RADIUS};
+use super::{Add, ROW_INSET};
 use crate::brand;
 use crate::commands::Command;
 use crate::reader_view::ellipsized;
@@ -25,7 +26,7 @@ const MENU_MARGIN: i8 = 6;
 const ICON_SLOT: f32 = 20.0;
 const ICON_PX: f32 = 16.0;
 const ROW_GAP: f32 = 10.0;
-const OPEN_ROW_H: f32 = 32.0;
+const ADD_MENU_W: f32 = 220.0;
 pub(super) const OPEN_REPO: &str = "Open repo...";
 pub(super) const NEW_TASK: &str = "New task...";
 
@@ -231,40 +232,78 @@ fn paint_item(
     painter.galley(pos2(left, mid - text.size().y / 2.0), text, ink);
 }
 
-/// The `＋ Open repo...` row at the end of the list, with the Open repo chord as key caps.
-pub(super) fn open_row(ui: &mut egui::Ui) -> Response {
-    plus_row(ui, OPEN_REPO, Some(&Command::OpenRepo.keys()))
-        .on_hover_text("Add another repo to this window")
+fn add_menu_id() -> Id {
+    Id::new("chat-list-add-menu")
 }
 
-/// The `＋ New task...` row under it: a folder that is not code, named and made for you.
-pub(super) fn task_row(ui: &mut egui::Ui) -> Response {
-    plus_row(ui, NEW_TASK, None)
-        .on_hover_text("A task that is not code: it gets a folder of its own")
+/// `TIDEWATCH_DEV_ADD_MENU=1` keeps the footer's `+` menu open, for captures.
+fn dev_add_open() -> bool {
+    static OPEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OPEN.get_or_init(|| std::env::var_os("TIDEWATCH_DEV_ADD_MENU").is_some())
 }
 
-fn plus_row(ui: &mut egui::Ui, label: &str, caps: Option<&str>) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), OPEN_ROW_H), Sense::click());
-    let painter = ui.painter();
-    let hovered = response.hovered();
-    if hovered {
-        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), brand::item());
+/// The footer `+` button's menu, opened over it: Open repo... with its chord, and New task....
+pub(super) fn add_menu(ui: &egui::Ui, plus: &Response) -> Option<Add> {
+    let open = if dev_add_open() {
+        Some(egui::SetOpenCommand::Bool(true))
+    } else if plus.clicked() {
+        Some(egui::SetOpenCommand::Toggle)
+    } else {
+        None
+    };
+    let mut pick = None;
+    let mut rows = Vec::new();
+    egui::Popup::new(add_menu_id(), ui.ctx().clone(), plus.rect, ui.layer_id())
+        .kind(egui::PopupKind::Menu)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .open_memory(open)
+        .align(RectAlign::TOP_END)
+        .align_alternatives(&[RectAlign::BOTTOM_END])
+        .gap(6.0)
+        .frame(menu_frame())
+        .show(|ui| {
+            ui.set_width(ADD_MENU_W - f32::from(MENU_MARGIN) * 2.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let keys = Command::OpenRepo.keys();
+            let items = [
+                (OPEN_REPO, icons::FOLDER, Some(keys.as_str()), Add::Repo),
+                (NEW_TASK, icons::PLUS, None, Add::Task),
+            ];
+            for (label, icon, caps, target) in items {
+                let (rect, row) = menu_row(ui, MENU_ROW_H, false, true);
+                rows.push((label, rect));
+                let painter = ui.painter();
+                let mid = rect.center().y;
+                let slot = pos2(rect.left() + MENU_ROW_PAD + ICON_SLOT / 2.0, mid);
+                painter.text(
+                    slot,
+                    Align2::CENTER_CENTER,
+                    icon,
+                    FontId::proportional(ICON_PX),
+                    brand::soft(),
+                );
+                let right = caps.map_or(rect.right() - MENU_ROW_PAD, |keys| {
+                    paint_caps(painter, rect.right() - MENU_ROW_PAD, mid, keys)
+                });
+                let left = slot.x + ICON_SLOT / 2.0 + ROW_GAP;
+                let text = ellipsized(
+                    painter,
+                    label,
+                    body(TEXT_BODY),
+                    brand::text(),
+                    right - ROW_GAP - left,
+                );
+                painter.galley(pos2(left, mid - text.size().y / 2.0), text, brand::text());
+                if row.clicked() {
+                    pick = Some(target);
+                }
+            }
+            if pick.is_some() {
+                ui.close();
+            }
+        });
+    if !rows.is_empty() {
+        note_placed(ui.ctx(), |placed| placed.rows = rows);
     }
-    let ink = if hovered { brand::text() } else { brand::muted() };
-    let mid = rect.center().y;
-    painter.text(
-        pos2(rect.left() + ROW_INSET + FACE / 2.0, mid),
-        Align2::CENTER_CENTER,
-        icons::PLUS,
-        FontId::proportional(ICON_PX),
-        ink,
-    );
-    let caps_left = caps.map_or(rect.right() - ROW_INSET, |keys| {
-        paint_caps(painter, rect.right() - ROW_INSET, mid, keys)
-    });
-    let left = rect.left() + ROW_INSET + FACE + FACE_GAP;
-    let text = ellipsized(painter, label, body(TEXT_BODY), ink, caps_left - ROW_GAP - left);
-    painter.galley(pos2(left, mid - text.size().y / 2.0), text, ink);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    pick
 }

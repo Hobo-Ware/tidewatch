@@ -429,6 +429,7 @@ mod tests {
                 "Split pane right",
                 "Split pane down",
                 "Terminal",
+                "Next agent that needs you",
                 "Overview",
                 "Focus mode",
                 "Interface bigger",
@@ -614,7 +615,7 @@ mod tests {
                 .count()
         };
         assert_eq!(steps(&window()), 0);
-        assert_eq!(steps(&Sources { shells: true, ..window() }), 2);
+        assert_eq!(steps(&Sources { shells: true, ..window() }), 3);
     }
 
     #[test]

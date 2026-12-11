@@ -12,6 +12,7 @@ use super::Tidewatch;
 use crate::pane::Pane;
 use crate::pty::spawn_shell;
 use crate::repo::Workspace;
+use crate::repo_terminal;
 use crate::session_save::WindowView;
 use crate::single_instance::workspace_key;
 use crate::split::Splits;
@@ -83,6 +84,22 @@ impl Tidewatch {
         }
         let group = self.add_workspace(workspace, ctx);
         self.dispatch(Action::ShowGroup(group), ctx);
+        self.draft_when_settled = self.tabs.in_group(group).next().map(|(_, tab)| tab.id);
+    }
+
+    /// Opens the new-agent form in a just-opened repo whose restore brought back no agent, while
+    /// its terminal is still what shows.
+    pub(super) fn draft_if_still_empty(&mut self, ctx: &egui::Context) {
+        let Some(main) = self.draft_when_settled.filter(|_| self.restore.settled()) else { return };
+        self.draft_when_settled = None;
+        let Some(index) = self.tabs.index_of(main) else { return };
+        let group = self.tabs.items()[index].group;
+        if repo_terminal::others(&self.tabs, group).is_empty()
+            && repo_terminal::showing(&self.tabs, self.overview)
+            && self.tabs.active_group() == group
+        {
+            self.dispatch(Action::New, ctx);
+        }
     }
 
     /// Adds a repo as a group of the window, replacing the welcome screen when that is what shows,
