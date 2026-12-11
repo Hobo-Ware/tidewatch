@@ -1,22 +1,22 @@
-//! The top of the Plan page under the goal: the status line with the agent's note, the amber Needs
-//! you box and the Now card, which draws every job once.
+//! The top of the Plan page under the goal: the one status line with the agent's note, and the
+//! rows the timeline shows under the lit step: stuck jobs in orange, the wait line, running and
+//! finished jobs.
 
-use egui::epaint::RectShape;
-use egui::{CornerRadius, Rect, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
 use crate::brand;
-use crate::history_pane::CARD_RADIUS;
-use crate::job_model::{BarCard, Card, Segment, SegmentsCard};
+use crate::job_model::{BarCard, Card, Segment, SegmentsCard, StalledCard};
 use crate::job_view;
 use crate::link_text::Text;
-use crate::panel_blocks::{self, Blocks};
-use crate::progress_blocks::{Column, now_parts};
-use crate::progress_model::{Asked, Now, job_right};
+use crate::panel_blocks;
+use crate::progress_blocks::Column;
+use crate::progress_model::{Now, job_right};
 use crate::progress_ring::tone_color;
 use crate::reader_view::ellipsized;
-use crate::screen_kit::{TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, body, heading};
+use crate::screen_kit::{
+    Size, TEXT_SECONDARY, TEXT_TAG, body, button_width, heading, quiet_button,
+};
 
-const PAD: f32 = 12.0;
 const MIN_TEXT_W: f32 = 60.0;
 const MIN_META_W: f32 = 120.0;
 const MIN_NAME_W: f32 = 96.0;
@@ -26,26 +26,25 @@ const JOB_BAR_H: f32 = 5.0;
 const JOB_GAP: f32 = 8.0;
 const SEGMENT_GAP: f32 = 3.0;
 const QUIET_H: f32 = 20.0;
+const STUCK_EDGE: f32 = 2.0;
+const STUCK_PAD_X: f32 = 10.0;
+const STUCK_PAD_Y: f32 = 8.0;
+const STUCK_GAP: f32 = 10.0;
+const MIN_STUCK_TEXT_W: f32 = 140.0;
+const ASK_TO_CHECK: &str = "Ask agent to check";
 
 fn format(font: egui::FontId, ink: egui::Color32) -> egui::epaint::text::TextFormat {
     egui::epaint::text::TextFormat::simple(font, ink)
 }
 
-/// One line: the state word in its color, a dot, then `Build · stage 3 of 4 · 5 of 8 steps done ·
-/// updated 2m ago`, which wraps on its own and drops under the word when the line leaves it too
-/// little room.
-pub(crate) fn status_line(
-    ui: &mut Ui,
-    column: Column,
-    (now, position): (&Now, Option<&str>),
-    blocks: &Blocks,
-) {
+/// One line: the state word in its color, a dot, then `parts` (`5 of 8 steps done · 4m ago`), which
+/// wrap on their own and drop under the word when the line leaves them too little room.
+pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, parts: &[String]) {
     let painter = ui.painter().clone();
     let ink = tone_color(now.tone);
     let mut word = Text::new();
     word.run(now.tone.word(), &format(heading(TEXT_SECONDARY), ink));
     let word = word.lay_out(&painter);
-    let parts = now_parts(now, position, blocks);
     let dot = painter.layout_no_wrap(" \u{b7} ".to_owned(), body(TEXT_SECONDARY), brand::faint());
     let lead = word.size().x + dot.size().x;
     let beside = column.width - lead >= MIN_META_W;
@@ -79,124 +78,135 @@ pub(crate) fn note_line(ui: &mut Ui, column: Column, text: &str) {
     paragraph(ui, column, (text, body(TEXT_SECONDARY), brand::muted()), ("now-note", 0));
 }
 
-/// What needs the owner, in one amber box: `NEEDS YOU`, the open question with where to answer
-/// it, then a line per step only the owner can do.
-pub(crate) fn needs_box(ui: &mut Ui, column: Column, asked: Option<&Asked>, steps: &[String]) {
-    let painter = ui.painter().clone();
-    let inner = (column.width - 2.0 * PAD).max(MIN_TEXT_W);
-    let label = painter.layout_no_wrap("NEEDS YOU".to_owned(), heading(TEXT_TAG), brand::needs());
-    let line = |text: &str, font: egui::FontId, ink, rows| {
-        let mut run = Text::new();
-        run.run(text, &format(font, ink));
-        (run.wrapped(inner, rows).lay_out(&painter), ink)
-    };
-    let hint = asked.map(Asked::hint);
-    let lines: Vec<_> =
-        asked
-            .map(|asked| line(&asked.text, body(TEXT_BODY), column.ink(brand::text()), 4))
-            .into_iter()
-            .chain(hint.as_deref().map(|hint| line(hint, body(TEXT_SECONDARY), brand::muted(), 2)))
-            .chain(steps.iter().map(|step| {
-                line(step.trim(), body(TEXT_BODY), column.ink(brand::text()), usize::MAX)
-            }))
-            .collect();
-    let lines_h: f32 = lines.iter().map(|(galley, _)| galley.size().y + 2.0).sum();
-    let height = 2.0 * PAD + label.size().y + 4.0 + lines_h;
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    painter.rect(
-        rect,
-        CornerRadius::same(CARD_RADIUS),
-        brand::needs_fill(),
-        Stroke::new(1.0, brand::needs().gamma_multiply(0.45)),
-        StrokeKind::Inside,
-    );
-    let (left, mut y) = (rect.left() + PAD, rect.top() + PAD);
-    let label_h = label.size().y;
-    painter.galley(pos2(left, y), label, brand::needs());
-    y += label_h + 4.0;
-    for (index, (galley, ink)) in lines.into_iter().enumerate() {
-        let line_h = galley.size().y;
-        galley.paint_selectable(ui, ui.id().with(("needs-you", index)), pos2(left, y), ink);
-        y += line_h + 2.0;
-    }
-}
-
-/// What the Now card holds: what the agent waits on that no job shows, its jobs.
-pub(crate) struct NowCard<'a> {
+/// What the timeline shows besides the steps: what the agent waits on that no job shows, and its
+/// jobs.
+pub(crate) struct Extras<'a> {
     pub(crate) wait: Option<String>,
     pub(crate) jobs: &'a [Card],
     pub(crate) age: Option<&'a str>,
 }
 
-impl NowCard<'_> {
+impl Extras<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         self.wait.is_none() && self.jobs.is_empty()
     }
 }
 
-/// Draws the Now card and returns the job and the message of an Ask agent click.
-pub(crate) fn now_card(ui: &mut Ui, column: Column, card: &NowCard<'_>) -> Option<(u64, String)> {
-    let frame = ui.painter().add(Shape::Noop);
-    let top_left = ui.cursor().min;
-    let inner_w = (column.width - 2.0 * PAD).max(MIN_TEXT_W);
-    let area = Rect::from_min_size(top_left + vec2(PAD, PAD), vec2(inner_w, f32::INFINITY));
-    let mut child = ui.new_child(UiBuilder::new().max_rect(area).id_salt("now-card"));
-    child.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    let inner = Column { width: inner_w, ..column };
-    let action = card_content(&mut child, inner, card);
-    let used = child.min_rect().height().max(0.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, used + 2.0 * PAD), Sense::hover());
-    ui.painter().set(
-        frame,
-        RectShape::new(
-            rect,
-            CornerRadius::same(CARD_RADIUS),
-            brand::item(),
-            Stroke::new(1.0, brand::item_line()),
-            StrokeKind::Inside,
-        ),
-    );
-    action
-}
-
-fn card_content(ui: &mut Ui, column: Column, card: &NowCard<'_>) -> Option<(u64, String)> {
-    let painter = ui.painter().clone();
-    let (head, _) = ui.allocate_exact_size(vec2(column.width, HEAD_H), Sense::hover());
-    let word =
-        painter.layout_no_wrap("Now".to_owned(), heading(TEXT_SECONDARY), brand::teal_text());
-    let mid = head.center().y;
-    painter.galley(pos2(head.left(), mid - word.size().y / 2.0), word, brand::teal_text());
-    if let Some(age) = card.age.filter(|_| !card.jobs.is_empty()) {
-        panel_blocks::paint_age(&painter, head.right(), mid, age);
+/// Draws the stuck jobs as orange rows, then the wait line and the other jobs as quiet rows.
+/// Returns the job and the message of an Ask agent to check click.
+pub(crate) fn extras(ui: &mut Ui, column: Column, extras: &Extras<'_>) -> Option<(u64, String)> {
+    let mut action = None;
+    let mut first = true;
+    let mut gap = |ui: &mut Ui, space: f32| {
+        if !std::mem::replace(&mut first, false) {
+            ui.add_space(space);
+        }
+    };
+    for job in extras.jobs {
+        if let Card::Stalled(card) = job {
+            gap(ui, 6.0);
+            if stuck_row(ui, column, card) {
+                action = Some((card.id, card.ask.clone()));
+            }
+        }
     }
-    if let Some(wait) = &card.wait {
-        ui.add_space(4.0);
+    if let Some(wait) = &extras.wait {
+        gap(ui, 6.0);
         wait_row(ui, column, wait);
     }
-    let mut action = None;
-    let mut rest = Vec::new();
-    for job in card.jobs {
+    let running = extras
+        .jobs
+        .iter()
+        .any(|job| matches!(job, Card::Bar(_) | Card::Segments(_) | Card::Quiet(_)));
+    if let (Some(age), true) = (extras.age, running) {
+        gap(ui, 6.0);
+        jobs_label(ui, column, age);
+    }
+    let mut finished = Vec::new();
+    for job in extras.jobs {
         match job {
             Card::Bar(bar) => {
-                ui.add_space(JOB_GAP);
+                gap(ui, JOB_GAP);
                 bar_row(ui, column, bar);
             }
             Card::Segments(segments) => {
-                ui.add_space(JOB_GAP);
+                gap(ui, JOB_GAP);
                 segments_row(ui, column, segments);
             }
             Card::Quiet(line) => {
-                ui.add_space(4.0);
+                gap(ui, 4.0);
                 quiet_row(ui, column, &line.name, &line.elapsed, line.no_total);
             }
-            Card::Stalled(_) | Card::Finished(_) => rest.push(job.clone()),
+            Card::Finished(_) => finished.push(job.clone()),
+            Card::Stalled(_) => {}
         }
     }
-    if !rest.is_empty() {
-        ui.add_space(JOB_GAP);
-        action = job_view::show(ui, column.width, column.stack, &rest);
+    if !finished.is_empty() {
+        gap(ui, JOB_GAP);
+        job_view::show(ui, column.width, column.stack, &finished);
     }
     action
+}
+
+/// `JOBS` at the left and how old the jobs' news is at the right.
+fn jobs_label(ui: &mut Ui, column: Column, age: &str) {
+    let painter = ui.painter().clone();
+    let (head, _) = ui.allocate_exact_size(vec2(column.width, HEAD_H), Sense::hover());
+    let word = painter.layout_no_wrap("JOBS".to_owned(), heading(TEXT_TAG), brand::muted());
+    let mid = head.center().y;
+    painter.galley(pos2(head.left(), mid - word.size().y / 2.0), word, brand::muted());
+    panel_blocks::paint_age(&painter, head.right(), mid, age);
+}
+
+/// A job that stopped moving: an orange left edge, orange text and a small ghost button.
+fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
+    let button_w = button_width(ui, ASK_TO_CHECK, Size::Compact);
+    let inner_w = (column.width - STUCK_EDGE - 2.0 * STUCK_PAD_X).max(MIN_TEXT_W);
+    let beside = inner_w - button_w - STUCK_GAP >= MIN_STUCK_TEXT_W;
+    let room = if beside { inner_w - button_w - STUCK_GAP } else { inner_w };
+    let mut run = Text::new();
+    run.run(&card.line, &format(body(TEXT_SECONDARY), brand::orange()));
+    let text = run.wrapped(room, usize::MAX).lay_out(ui.painter());
+    let button_h = Size::Compact.height();
+    let content_h = if beside {
+        text.size().y.max(button_h)
+    } else {
+        text.size().y + STUCK_GAP / 2.0 + button_h
+    };
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(column.width, content_h + 2.0 * STUCK_PAD_Y), Sense::hover());
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(8),
+        brand::struggle_fill(),
+        Stroke::new(1.0, brand::struggle_line()),
+        StrokeKind::Inside,
+    );
+    let edge = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + 4.0),
+        pos2(rect.left() + STUCK_EDGE, rect.bottom() - 4.0),
+    );
+    ui.painter().rect_filled(edge, CornerRadius::same(1), brand::orange());
+    let left = rect.left() + STUCK_EDGE + STUCK_PAD_X;
+    let top = rect.top() + STUCK_PAD_Y;
+    let text_top = if beside { top + (content_h - text.size().y) / 2.0 } else { top };
+    let text_h = text.size().y;
+    text.paint_selectable(
+        ui,
+        ui.id().with(("stuck", card.id)),
+        pos2(left, text_top),
+        brand::orange(),
+    );
+    let button = if beside {
+        Rect::from_min_size(
+            pos2(rect.right() - STUCK_PAD_X - button_w, top + (content_h - button_h) / 2.0),
+            vec2(button_w, button_h),
+        )
+    } else {
+        Rect::from_min_size(pos2(left, top + text_h + STUCK_GAP / 2.0), vec2(button_w, button_h))
+    };
+    let mut child = ui.new_child(UiBuilder::new().max_rect(button).id_salt(("stuck-ask", card.id)));
+    quiet_button(&mut child, ASK_TO_CHECK, true, Size::Compact).clicked()
 }
 
 fn paragraph(

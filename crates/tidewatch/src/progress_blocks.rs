@@ -1,6 +1,6 @@
-//! The Progress panel's blocks under the title: the status line's parts, the steps (by stage for
-//! an older ledger; one flat list for a typed report) with each step's tag, and the Decisions, Not
-//! verified and Verified lists.
+//! The Progress panel's blocks under the title: the status line's parts, the steps of an older
+//! ledger by stage, the tags every step row shares, and the Decisions, Not verified and Verified
+//! lists.
 
 use egui::epaint::text::TextFormat;
 use egui::{Color32, CornerRadius, FontId, Rect, Sense, Ui, pos2, vec2};
@@ -13,7 +13,6 @@ use crate::link_text::Text;
 use crate::panel_blocks::{self, Blocks, Proof, QUIET_PREFIX};
 use crate::progress_model::{ItemRow, Now, StageRows, StepTag, Tag, TagTone, step_tag};
 use crate::progress_ring::paint_mark;
-use crate::progress_sections::{Ink, flat_look};
 use crate::progress_view::flow;
 use crate::screen_kit::{
     Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, heading, paint_tag, tag_width,
@@ -70,20 +69,21 @@ pub(crate) fn small_label(ui: &mut Ui, column: Column, text: &str) {
     painter.galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, ink);
 }
 
-/// The parts of the status line after the state word: where the plan stands, the steps done, how
-/// old the report is, what happened since. A turn gone quiet says so in place of the report's age.
-pub(crate) fn now_parts(now: &Now, position: Option<&str>, blocks: &Blocks) -> Vec<String> {
-    let mut parts: Vec<String> = position.map(str::to_owned).into_iter().collect();
+/// The parts of the status line after the state word: the steps done and how old the report is. A
+/// turn gone quiet says so in place of the report's age. What happened since joins them unless the
+/// out of date mark (`marked`) already says it.
+pub(crate) fn now_parts(now: &Now, blocks: &Blocks, marked: bool) -> Vec<String> {
+    let mut parts = Vec::new();
     if let Some((done, total)) = now.steps {
         let noun = if total == 1 { "step" } else { "steps" };
         parts.push(format!("{done} of {total} {noun} done"));
     }
     match (blocks.card_age(), blocks.report.as_deref()) {
         (Some(quiet), _) if quiet.starts_with(QUIET_PREFIX) => parts.push(quiet.to_owned()),
-        (_, Some(age)) => parts.push(format!("updated {age}")),
+        (_, Some(age)) => parts.push(age.to_owned()),
         _ => {}
     }
-    if let Some(since) = &blocks.since {
+    if let Some(since) = blocks.since.as_ref().filter(|_| !marked) {
         parts.push(since.clone());
     }
     parts
@@ -175,47 +175,6 @@ pub(crate) fn steps_block(ui: &mut Ui, column: Column, steps: &Steps<'_>) -> boo
         }
     }
     spinning
-}
-
-/// Every step of every stage in plan order, the stage's name on its first step.
-pub(crate) fn flat_plan(ui: &mut Ui, column: Column, stages: &[StageRows<'_>], facts: Facts<'_>) {
-    for stage in stages {
-        for (index, row) in stage.rows.iter().enumerate() {
-            let name = (index == 0).then_some(stage.title.as_str());
-            flat_step(ui, column, facts, (row, name));
-        }
-    }
-}
-
-/// One step of the flat plan: its mark, its text and, at the right, the stage name when `stage`
-/// says so and the step's own tag (`now`, `you`, a day or a wait).
-pub(crate) fn flat_step(
-    ui: &mut Ui,
-    column: Column,
-    facts: Facts<'_>,
-    (row, stage): (&ItemRow<'_>, Option<&str>),
-) {
-    let ticked = panel_blocks::ticked_by_tidewatch(facts.marks, row.text);
-    let (mark, by_tidewatch) = panel_blocks::tick(row.mark, ticked);
-    let below = under(row, mark, by_tidewatch, facts.checks);
-    let look = flat_look(row, mark, facts.today);
-    let ink = match look.ink {
-        Ink::Done => brand::muted(),
-        Ink::Active => brand::text(),
-        Ink::Open => brand::soft(),
-        Ink::Dim => brand::faint(),
-    };
-    let row_look = StepLook {
-        text: row.text,
-        mark: look.mark,
-        below: below.as_ref(),
-        tag: look.tag.as_ref(),
-        stage,
-        wait: look.line.as_deref(),
-        dot: look.mark == Mark::Doing,
-        ink,
-    };
-    step_row(ui, column, &row_look, facts.time);
 }
 
 /// The fill and text color of a step's day tag; a ticked day has no fill.

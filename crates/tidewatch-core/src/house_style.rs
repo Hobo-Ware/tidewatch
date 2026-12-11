@@ -41,7 +41,7 @@ Your replies show as a chat next to a Plan pane drawn from your progress report.
 const ASKING: &str = "\
 ## Asking the user
 
-Ask each question once, with your question tool (`ask_user` if you have none): two or three options, your pick marked. It shows as a card and in the Plan pane, so don't repeat it in chat or in `needs_you`. When the user answers in their own words, reply in plain text and don't ask with buttons again until they want options.
+Ask each question once, with your question tool (`ask_user` if you have none): two or three options, your pick marked. It shows as a card and in the Plan pane, so don't repeat it in chat or in `needs_you`. When the user answers in their own words, reply in plain text and don't ask with buttons again until they want options. Write a `you` step as what I should do, verb first (`Review and approve PR #3516`).
 ";
 
 const JOBS: &str = "\
@@ -341,6 +341,7 @@ mod tests {
         assert!(text.contains("no Done, Needs you or Next sections in chat"), "{text}");
         assert!(text.contains("Ask each question once"), "{text}");
         assert!(text.contains("don't repeat it in chat or in `needs_you`"), "{text}");
+        assert!(text.contains("Write a `you` step as what I should do, verb first"), "{text}");
     }
 
     #[test]
@@ -477,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn the_launch_text_of_a_claude_agent_tab_stays_within_450_words() {
+    fn the_launch_text_of_a_claude_agent_tab_stays_within_465_words() {
         let text = compose_for_cli(
             DEFAULT_HOUSE_STYLE,
             None,
@@ -486,7 +487,7 @@ mod tests {
             Some(Workflow::default()),
             Presence::default(),
         );
-        assert!(words(&text) <= 450, "{} words:\n{text}", words(&text));
+        assert!(words(&text) <= 465, "{} words:\n{text}", words(&text));
     }
 
     #[test]

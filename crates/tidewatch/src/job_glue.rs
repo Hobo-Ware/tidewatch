@@ -1,6 +1,6 @@
 //! The app's side of long jobs: per-tab boards fed by the progress file and `report_job`.
-//! `TIDEWATCH_FAKE_JOBS=1` gives every agent tab six fake jobs and writes nothing; `idle` or `done`
-//! also treats every agent as not working or as done.
+//! `TIDEWATCH_FAKE_JOBS=1` gives every agent tab six fake jobs and writes nothing; `working`, `idle` or
+//! `done` also treats every agent as working, not working or done.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -80,6 +80,7 @@ impl Host {
             std::env::var_os("TIDEWATCH_FAKE_JOBS").is_some_and(|v| !v.is_empty() && v != "0");
         let mut host = Self::new(writable, fake);
         host.fake_agent = match std::env::var("TIDEWATCH_FAKE_JOBS").as_deref() {
+            Ok("working") => Some(Agent::Working),
             Ok("done") => Some(Agent::Done),
             Ok("idle") => Some(Agent::Idle),
             _ => None,

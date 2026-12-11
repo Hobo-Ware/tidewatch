@@ -122,6 +122,8 @@ impl Tidewatch {
                 let send = Send::by_hand(&message, Reason::StuckJob, because::STUCK_JOB);
                 self.ask_agent(active_id, &send, ctx, ctx.input(|i| i.time));
             }
+            Some(Action::Answer) => self.open_reply_box_of(active_id),
+            Some(Action::Prefill(text)) => self.prefill_reply_box_of(active_id, &text, ctx),
             None => {}
         }
     }

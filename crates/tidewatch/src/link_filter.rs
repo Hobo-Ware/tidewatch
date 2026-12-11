@@ -158,8 +158,10 @@ fn rank(link: &Link) -> u8 {
     }
 }
 
-/// The fewest links that get any chip: three or fewer all show at once.
-pub(crate) const CHIPS_FROM: usize = 4;
+/// The most links a card lists one line each with no chips and no search.
+pub(crate) const PLAIN_UP_TO: usize = 6;
+/// The fewest links that get any chip.
+pub(crate) const CHIPS_FROM: usize = PLAIN_UP_TO + 1;
 /// The fewest links, of more than one kind, that get the search box.
 pub(crate) const SEARCH_FROM: usize = 10;
 

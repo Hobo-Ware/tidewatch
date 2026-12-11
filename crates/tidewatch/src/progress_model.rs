@@ -341,18 +341,6 @@ pub(crate) struct Asked {
     pub(crate) more: usize,
 }
 
-impl Asked {
-    /// The line under the question: where to answer, and how many more wait.
-    pub(crate) fn hint(&self) -> String {
-        let place = "Answer in the question card";
-        match self.more {
-            0 => place.to_owned(),
-            1 => format!("{place} \u{b7} 1 more question"),
-            more => format!("{place} \u{b7} {more} more questions"),
-        }
-    }
-}
-
 /// The Waiting on you line: the first question the agent has open with its question tool, then the
 /// report's.
 pub(crate) fn asked(open: &[String], ledger: &Ledger) -> Option<Asked> {
@@ -913,7 +901,6 @@ mod tests {
         let two = ledger("# Goal\nx\n\n## Needs you\n- Pick a base -- why\n- Pick a name\n");
         let from_report = asked(&[], &two).unwrap();
         assert_eq!(from_report, Asked { text: "Pick a base".into(), more: 1 });
-        assert_eq!(from_report.hint(), "Answer in the question card \u{b7} 1 more question");
         assert_eq!(asked(&[], &ledger("# Goal\nx\n\n## Needs you\n- Nothing\n")), None);
     }
 
