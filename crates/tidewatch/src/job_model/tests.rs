@@ -217,14 +217,14 @@ fn a_small_whole_total_is_segments_with_the_active_one_after_the_done_ones() {
 }
 
 #[test]
-fn a_stalled_job_says_where_it_stuck_and_carries_the_message_to_send() {
+fn a_stalled_job_says_where_it_sat_and_carries_the_message_to_send() {
     let mut board = JobBoard::default();
     running(&mut board, "Import users", 21_940.0, &[(0, 10_000.0), (MIN, 21_370.0)]);
     let now = NOON + 7 * MIN;
     assert!(board.tick(now, Agent::Working));
     let cards = cards(&board, now, Agent::Working, &TimeZone::UTC);
     let [Card::Stalled(card)] = cards.as_slice() else { panic!("{cards:?}") };
-    assert_eq!(card.line, "Import users stuck at 97% for 6m");
+    assert_eq!(card.line, "Job Import users has sat at 97% for 6m");
     assert_eq!(card.ask, "Import users has not moved for 6m. Check on it.");
 }
 
@@ -434,7 +434,7 @@ fn a_job_the_agent_left_unfinished_is_a_muted_ended_line_for_a_done_agent_and_or
     done.tick(now, Agent::Done);
     assert_eq!(
         card_words(&cards(&working, now, Agent::Working, &TimeZone::UTC)),
-        ["stalled deploy api stuck at 97% for 6h 6m"]
+        ["stalled Job deploy api has sat at 97% for 6h 6m"]
     );
     assert_eq!(
         card_words(&cards(&done, now, Agent::Working, &TimeZone::UTC)),
@@ -476,7 +476,7 @@ fn a_stalled_job_is_an_alarm_only_while_its_agent_works_and_a_muted_line_otherwi
     board.tick(now - 31 * MIN, Agent::Working);
     assert_eq!(board.jobs[0].state, JobState::Stalled);
     let working = card_words(&cards(&board, now, Agent::Working, &TimeZone::UTC));
-    assert_eq!(working, ["stalled codex-2360 stuck at 50% for 6h 30m"]);
+    assert_eq!(working, ["stalled Job codex-2360 has sat at 50% for 6h 30m"]);
     for agent in [Agent::Idle, Agent::Done] {
         let muted = cards(&board, now, agent, &TimeZone::UTC);
         let [Card::Quiet(line)] = muted.as_slice() else { panic!("{agent:?} {muted:?}") };

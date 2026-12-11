@@ -1,7 +1,7 @@
-//! The Plan panel in the History card, top to bottom: the goal, the status line with the agent's
-//! note, the Needs you box, the Now card with every job once, then every step in one flat list and
-//! the Decisions, Not verified, Verified and Links blocks under it. Which side a tab shows is kept
-//! here.
+//! The Plan panel in the History card, top to bottom: the goal with the out of date mark, the one
+//! status line with the agent's note, the Waiting on you cards, the timeline of every step with the
+//! jobs under the lit one, and the Decisions, Not verified, Verified and Links blocks under it.
+//! Which side a tab shows is kept here.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -20,12 +20,16 @@ use crate::job_model::Card;
 use crate::link_text::Text;
 use crate::link_view::{self, LinkView};
 use crate::panel_blocks::{self, Blocks};
+use crate::plan_asks;
+use crate::plan_asks_view::{self, Click};
+use crate::plan_rail;
+use crate::plan_rail_view;
 use crate::progress_blocks::{self as blocks_view, Column, Facts, Steps};
 use crate::progress_model::{self as model, Tag, Tone, entries, stage_rows, stages_shown};
-use crate::progress_now_view::{self as now_view, NowCard};
+use crate::progress_now_view::{self as now_view, Extras};
 use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
-use crate::screen_kit::{Size, TEXT_BODY, TEXT_SECONDARY, heading};
+use crate::screen_kit::{TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, body, heading};
 
 const WIDE_PAD: f32 = 22.0;
 const NARROW_PAD: f32 = 14.0;
@@ -35,6 +39,8 @@ pub(crate) const STACK_BELOW: f32 = 360.0;
 const GAP: f32 = 22.0;
 const SMALL_GAP: f32 = 12.0;
 const SPIN_EVERY: Duration = Duration::from_millis(40);
+const GOAL_ROW_H: f32 = 22.0;
+const MARK_GAP: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -146,8 +152,15 @@ impl Memory {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    Ask { job: u64, message: String },
+    Ask {
+        job: u64,
+        message: String,
+    },
     CopyLink(String),
+    /// Bring the question card forward, where answers happen.
+    Answer,
+    /// Put this text in the tab's message box and focus it; nothing is sent.
+    Prefill(String),
 }
 
 pub(crate) struct Input<'a> {
@@ -287,11 +300,11 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     let now = ledger.map(|ledger| model::now_line(ledger, tone, input.jobs, old, input.lead_job));
     if let (Some(ledger), Some(now)) = (ledger, now.as_ref()) {
         gaps.before(ui);
-        blocks_view::small_label(ui, column, "GOAL");
-        header(ui, width, ledger, &input.blocks);
+        goal_row(ui, column, &input.blocks);
+        header(ui, width, ledger);
         ui.add_space(8.0);
-        let position = model::position(ledger);
-        now_view::status_line(ui, column, (now, position.as_deref()), &input.blocks);
+        let parts = blocks_view::now_parts(now, &input.blocks, input.blocks.out_of_date.is_some());
+        now_view::status_line(ui, column, now, &parts);
         if let Some(note) = note_of(now, &stages) {
             ui.add_space(4.0);
             now_view::note_line(ui, column, note);
@@ -299,25 +312,28 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
     }
     let asked = input.asked();
     let you = ledger.map_or_else(Vec::new, model::you_steps);
-    if asked.is_some() || !you.is_empty() {
+    let asks = plan_asks::asks(asked.as_ref(), &you, input.links);
+    if !asks.is_empty() {
         gaps.before_small(ui);
-        now_view::needs_box(ui, column, asked.as_ref(), &you);
+        action = plan_asks_view::show(ui, column, &asks).map(|click| match click {
+            Click::Answer => Action::Answer,
+            Click::Prefill(text) => Action::Prefill(text),
+        });
     }
-    let card = NowCard {
+    let extras = Extras {
         wait: ledger.and_then(|ledger| model::wait_line(ledger, tone, input.jobs)),
         jobs: input.jobs,
         age: input.blocks.jobs.as_deref(),
     };
-    if !card.is_empty() {
-        gaps.before_small(ui);
-        let picked = now_view::now_card(ui, column, &card);
-        action = action.or(picked.map(|(job, message)| Action::Ask { job, message }));
-    }
     if let Some(ledger) = ledger {
         gaps.before_small(ui);
         let report = Column { dim: old, ..column };
-        let plan = Plan { ledger, stages: &stages, old };
+        let plan = Plan { ledger, stages: &stages, extras: &extras };
         action = plan_block(ui, input, &plan, report, state).or(action);
+    } else if !extras.is_empty() {
+        gaps.before_small(ui);
+        let picked = now_view::extras(ui, column, &extras);
+        action = picked.map(|(job, message)| Action::Ask { job, message }).or(action);
     }
     if ledger.is_none()
         && let Some(board) = input.links.filter(|board| !board.is_empty())
@@ -338,22 +354,15 @@ fn note_of<'a>(now: &'a model::Now, stages: &[model::StageRows<'_>]) -> Option<&
     (!text.is_empty() && !repeats).then_some(text)
 }
 
-fn old_heading(ui: &mut Ui, column: Column, shown: &mut bool) {
-    if !std::mem::replace(shown, true) {
-        blocks_view::section_label(ui, Column { dim: false, ..column }, "From the last turn");
-        ui.add_space(4.0);
-    }
-}
-
-/// What the plan draws from: the report and its steps by stage.
+/// What the plan draws from: the report, its steps by stage and what goes under the lit step.
 struct Plan<'s, 'a> {
     ledger: &'a Ledger,
     stages: &'s [model::StageRows<'a>],
-    old: bool,
+    extras: &'s Extras<'s>,
 }
 
 /// Every step, then Decisions, Not verified, Verified and Links, each only when it holds something
-/// and always open. A report from the last turn draws dimmed under one heading.
+/// and always open. A report from the last turn draws its steps dimmed.
 fn plan_block(
     ui: &mut Ui,
     input: &Input<'_>,
@@ -364,14 +373,14 @@ fn plan_block(
     let ledger = plan.ledger;
     let decisions = entries(ledger, Tag::Decisions);
     let checked = [Tag::NotVerified, Tag::Verified].map(|tag| (tag, entries(ledger, tag)));
-    let has_content = !plan.stages.is_empty()
-        || !decisions.is_empty()
-        || checked.iter().any(|(_, list)| !list.is_empty());
-    let mut heading_shown = !plan.old;
-    if has_content {
-        old_heading(ui, column, &mut heading_shown);
-    }
+    let mut action = None;
     let mut gaps = Gaps(false);
+    let timeline = model::is_typed(ledger) && !plan.stages.is_empty();
+    if !timeline && !plan.extras.is_empty() {
+        gaps.before(ui);
+        let picked = now_view::extras(ui, Column { dim: false, ..column }, plan.extras);
+        action = picked.map(|(job, message)| Action::Ask { job, message });
+    }
     if !plan.stages.is_empty() {
         gaps.before(ui);
         let facts = Facts {
@@ -380,8 +389,14 @@ fn plan_block(
             time: input.time,
             today: crate::progress_glue::today(),
         };
-        if model::is_typed(ledger) {
-            blocks_view::flat_plan(ui, column, plan.stages, facts);
+        if timeline {
+            let tick = |row: &model::ItemRow<'_>| {
+                let ticked = panel_blocks::ticked_by_tidewatch(input.marks, row.text);
+                panel_blocks::tick(row.mark, ticked)
+            };
+            let rail = plan_rail::rail(plan.stages, facts.today, tick);
+            let picked = plan_rail_view::show(ui, column, &rail, (facts, plan.extras));
+            action = picked.map(|(job, message)| Action::Ask { job, message });
         } else {
             steps_block(ui, column, plan.stages, input, state);
         }
@@ -394,9 +409,9 @@ fn plan_block(
         gaps.before(ui);
         blocks_view::list_block(ui, column, (*tag, list));
     }
-    let board = input.links.filter(|board| !board.is_empty())?;
+    let Some(board) = input.links.filter(|board| !board.is_empty()) else { return action };
     gaps.before(ui);
-    link_card(ui, column.width, column.stack, board, input, state)
+    link_card(ui, column.width, column.stack, board, input, state).or(action)
 }
 
 fn link_card(
@@ -418,24 +433,48 @@ fn link_card(
     copied.map(Action::CopyLink)
 }
 
-/// The goal as the panel's title, wrapped, with the mark of a report the facts contradict beside
-/// it or, when the title leaves no room, under it.
-fn header(ui: &mut Ui, width: f32, ledger: &Ledger, blocks: &Blocks) {
+/// `GOAL` at the left and, when the facts contradict the report, the out of date mark at the
+/// right with how much happened since.
+fn goal_row(ui: &mut Ui, column: Column, blocks: &Blocks) {
+    let painter = ui.painter().clone();
+    let (rect, _) = ui.allocate_exact_size(vec2(column.width, GOAL_ROW_H), Sense::hover());
+    let mid = rect.center().y;
+    let label =
+        painter.layout_no_wrap("GOAL".to_owned(), heading(TEXT_TAG), column.ink(brand::muted()));
+    let label_w = label.size().x;
+    painter.galley(pos2(rect.left(), mid - label.size().y / 2.0), label, brand::muted());
+    let Some(why) = blocks.out_of_date else { return };
+    let tag_w = panel_blocks::out_of_date_width(&painter);
+    let since = blocks.since.as_deref().map(since_short).map(|text| {
+        painter.layout_no_wrap(format!("\u{b7} {text}"), body(TEXT_TAG), brand::muted())
+    });
+    let since_w = since.as_ref().map_or(0.0, |text| text.size().x + MARK_GAP);
+    let with_since = label_w + MARK_GAP + tag_w + since_w <= rect.width();
+    let total = tag_w + if with_since { since_w } else { 0.0 };
+    let left = (rect.right() - total).max(rect.left() + label_w + MARK_GAP);
+    panel_blocks::paint_out_of_date(ui, left, mid, why);
+    if let (Some(since), true) = (since, with_since) {
+        let at = pos2(left + tag_w + MARK_GAP, mid - since.size().y / 2.0);
+        painter.galley(at, since, brand::muted());
+    }
+}
+
+/// `8 things happened since` as `8 since`; an answer count reads as it is.
+pub(crate) fn since_short(since: &str) -> String {
+    since.replace(" things happened since", " since").replace(" thing happened since", " since")
+}
+
+/// The goal as the panel's title, wrapped.
+fn header(ui: &mut Ui, width: f32, ledger: &Ledger) {
     let narrow = width < NARROW_BELOW - 2.0 * NARROW_PAD;
     let title_size = if narrow { 15.0 } else { 17.0 };
     let painter = ui.painter().clone();
     let title =
         if ledger.title.trim().is_empty() { ledger.goal.trim() } else { ledger.title.trim() };
-    let flag_w = blocks.out_of_date.map(|_| panel_blocks::out_of_date_width(&painter));
     let mut text = Text::new();
     text.run(title, &egui::epaint::text::TextFormat::simple(heading(title_size), brand::text()));
     let title = text.wrapped(width.max(40.0), 3).lay_out(&painter);
-    let size = title.size();
-    let single = size.y < title_size * 1.8;
-    let beside = flag_w.is_some_and(|flag| single && size.x + 8.0 + flag <= width);
-    let below = flag_w.is_some() && !beside;
-    let extra = if below { Size::Tag.height() + 6.0 } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(vec2(width, size.y + extra), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, title.size().y), Sense::hover());
     title
         .paint_selectable(
             ui,
@@ -444,14 +483,6 @@ fn header(ui: &mut Ui, width: f32, ledger: &Ledger, blocks: &Blocks) {
             brand::muted(),
         )
         .on_hover_text(ledger.goal.trim());
-    if let Some(why) = blocks.out_of_date {
-        let (left, mid) = if beside {
-            (rect.left() + size.x + 8.0, rect.top() + size.y / 2.0)
-        } else {
-            (rect.left(), rect.top() + size.y + 6.0 + Size::Tag.height() / 2.0)
-        };
-        panel_blocks::paint_out_of_date(ui, left, mid, why);
-    }
 }
 
 /// Where pills of `row_h` tall, `gap` apart, sit when they flow in rows of `width`: the top left

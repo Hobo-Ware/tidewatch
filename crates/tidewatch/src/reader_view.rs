@@ -219,6 +219,18 @@ impl ViewState {
         self.focus_reply = true;
     }
 
+    /// Adds `text` to the box on a line of its own, the cursor behind it, and asks for the keyboard.
+    pub(crate) fn prefill(&mut self, ctx: &egui::Context, text: &str) {
+        self.reply = crate::plan_asks::prefilled(&self.reply, text);
+        let id = if self.composing { agent_ready::composer_id() } else { reply_id() };
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let at = egui::text::CCursor::new(self.reply.chars().count());
+        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
+        state.store(ctx, id);
+        self.focus_reply = true;
+        ctx.request_repaint();
+    }
+
     /// Puts files into the sentence at the box's cursor, or at its end when the box is not the one typed in.
     pub(crate) fn insert_files(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         let id = if self.composing { agent_ready::composer_id() } else { reply_id() };

@@ -392,10 +392,10 @@ fn a_tab_with_no_check_draws_nothing_of_the_last_turn() {
 }
 
 #[test]
-fn a_ledger_question_sits_in_the_needs_you_box_with_no_answer_button_in_the_panel() {
+fn a_ledger_question_sits_in_the_waiting_on_you_card_with_one_answer_button_and_no_options() {
     let panel = tall(LONG, 420.0);
-    assert!(panel.drawn("NEEDS YOU") && panel.drawn("Answer in the question card"));
-    for text in ["Something else", "Answer", "Not now", "Waiting on you"] {
+    assert!(panel.drawn("WAITING ON YOU") && panel.drawn("Answer"));
+    for text in ["NEEDS YOU", "Answer in the question card", "Something else", "Not now"] {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
 }
@@ -503,16 +503,17 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
         "GOAL",
         "Link each recap line to its cast, and backfill old rows",
         "Needs you",
-        "Backfill \u{b7} stage 3 of 4 \u{b7} 1 of 4 steps done",
+        "1 of 4 steps done",
         "Backfill step 2 is running",
-        "NEEDS YOU",
+        "WAITING ON YOU",
         "When should step 3 run?",
-        "Answer in the question card",
-        "Now",
-        "recap-people-backfill",
+        "Answer",
+        "Backfill",
         "Live season route serves the new line format",
         "Check links against each season's cast",
+        "recap-people-backfill",
         "Guarded backfill writes",
+        "Verify",
         "Check one linked row on the live route",
         "DECISIONS",
         "Batches of 500",
@@ -524,13 +525,15 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     let tops: Vec<f32> = order.iter().map(|text| at(text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{order:?} {tops:?}");
     assert!(panel.drawn("waits on your answer"), "{:?}", panel.texts);
-    assert!(panel.drawn("claimed \u{b7} 200, people empty"), "a finished step shows its proof");
-    for text in ["Let it all run now", "Something else", "Waiting for", "Waiting on you"] {
+    assert!(!panel.drawn("claimed \u{b7} 200, people empty"), "the proof is a tooltip, not a line");
+    for text in
+        ["Let it all run now", "Something else", "Waiting for", "Waiting on you", "NEEDS YOU"]
+    {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
     assert!(panel.drawn("2,246 of 58,650 rows \u{b7} 9h 46m left"), "{:?}", panel.texts);
     let jobs = panel.texts.iter().filter(|(text, _)| text == "recap-people-backfill").count();
-    assert_eq!(jobs, 1, "the job the report waits on is drawn once, in the Now card");
+    assert_eq!(jobs, 1, "the job the report waits on is drawn once, under the lit step");
     for lane in ["DOING NOW", "UP NEXT", "DONE", "PARKED", "Plan 3", "Done 1", "Decisions 1"] {
         assert!(!panel.drawn(lane), "{lane:?} is gone: {:?}", panel.texts);
     }
@@ -570,15 +573,19 @@ fn a_blocked_reason_is_amber_and_wraps_in_full_under_its_step() {
 #[test]
 fn a_working_report_has_no_question_card_and_a_done_one_reads_as_a_summary_with_every_stage() {
     let working = recap_panel("working", 520.0);
-    assert!(!working.drawn("Waiting on you") && working.drawn("Working"));
+    assert!(!working.drawn("WAITING ON YOU") && working.drawn("Working"));
     assert!(!working.texts.iter().any(|(text, _)| text.contains("updated")));
     let mut done = recap_panel("done", 520.0);
     done.jobs.clear();
     done.frame(Vec::new());
     assert!(done.drawn("Done") && !done.drawn("Waiting for"), "{:?}", done.texts);
-    for step in ["Live season route serves the new line format", "Guarded backfill writes"] {
-        assert!(done.drawn(step), "every finished step shows in the plan: {:?}", done.texts);
+    for stage in ["Backfill", "Verify"] {
+        assert!(done.drawn(stage), "every finished stage is a node: {:?}", done.texts);
     }
+    for step in ["Guarded backfill writes", "Check one linked row on the live route"] {
+        assert!(done.drawn(step), "a finished stage shows its last step: {:?}", done.texts);
+    }
+    assert!(!done.drawn("Live season route serves the new line format"), "the rest is a tooltip");
 }
 
 #[test]
@@ -623,11 +630,11 @@ fn a_wait_ends_with_the_question_the_owner_answered() {
     let mut panel = recap_panel("needs_you", 520.0);
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
-    assert!(panel.drawn("NEEDS YOU") && panel.drawn("until 2026-11-02"));
+    assert!(panel.drawn("WAITING ON YOU") && panel.drawn("until 2026-11-02"));
     panel.stale = true;
     panel.blocks.out_of_date = Some(Why::QuestionAnswered);
     panel.frame(Vec::new());
-    assert!(!panel.drawn("NEEDS YOU"), "{:?}", panel.texts);
+    assert!(!panel.drawn("WAITING ON YOU"), "{:?}", panel.texts);
     assert!(!panel.drawn("Waiting for") && !panel.drawn("until 2026-11-02"), "{:?}", panel.texts);
     assert!(panel.drawn("Working"), "{:?}", panel.texts);
 }
@@ -718,11 +725,12 @@ fn assert_clean(panel: &Panel, width: f32) {
 }
 
 #[test]
-fn the_links_card_sits_under_the_title_and_the_needs_you_box() {
+fn the_links_card_sits_under_the_title_and_the_waiting_on_you_card() {
     let panel = with_links(ASKING, 420.0, five_links());
-    assert!(top_of(&panel, "Ship it") < top_of(&panel, "NEEDS YOU"));
-    assert!(top_of(&panel, "NEEDS YOU") < top_of(&panel, "LINKS"));
-    assert!(!panel.drawn("Skip it") && !panel.drawn("Answer"), "the question card is the Reader's");
+    assert!(top_of(&panel, "Ship it") < top_of(&panel, "WAITING ON YOU"));
+    assert!(top_of(&panel, "WAITING ON YOU") < top_of(&panel, "LINKS"));
+    assert!(!panel.drawn("Skip it"), "the options are the question card's, not the panel's");
+    assert!(panel.drawn("Answer"), "one button brings the question card");
     assert!(panel.drawn("5"), "the count tag");
 }
 
@@ -735,8 +743,8 @@ fn without_links_there_is_no_card() {
 }
 
 #[test]
-fn the_card_lists_the_newest_three_with_kind_tags_and_meta_then_show_all_expands_in_place() {
-    let mut panel = with_links(ASKING, 520.0, five_links());
+fn seven_links_list_the_newest_three_with_kind_tags_and_meta_then_show_all_expands_in_place() {
+    let mut panel = with_links(ASKING, 520.0, with_archive());
     for shown in [
         "Split options compared",
         "#42 feat: profit and spend dashboard",
@@ -752,36 +760,38 @@ fn the_card_lists_the_newest_three_with_kind_tags_and_meta_then_show_all_expands
     }
     assert!(panel.drawn(&format!("claude.ai \u{b7} for: {QUESTION} \u{b7} 12m ago")));
     assert!(panel.drawn("o/r \u{b7} 40m ago"));
-    let at = panel.center_of("Show all 5");
+    let at = panel.center_of("Show all 7");
     panel.click(at);
     assert!(panel.state.links.all);
     for shown in ["#38 Spend page loads slowly", "Notes on bonus pools in other teams"] {
         assert!(panel.drawn(shown), "{shown}");
     }
     assert!(panel.drawn("Issue") && panel.drawn("Web"));
-    assert!(!panel.drawn("Show all 5") && panel.drawn("Show less"));
+    assert!(!panel.drawn("Show all 7") && panel.drawn("Show less"));
     let at = panel.center_of("Show less");
     panel.click(at);
     assert!(!panel.state.links.all && !panel.drawn("#38 Spend page loads slowly"));
 }
 
 #[test]
-fn three_links_or_fewer_have_no_fold() {
+fn six_links_or_fewer_have_no_fold() {
     let mut board = LinkBoard::default();
-    for n in 0..3 {
+    for n in 0..6 {
         board.absorb(&shared(&format!("https://a.dev/{n}"), &format!("Link {n}"), None, n));
     }
     let panel = with_links(ASKING, 420.0, board);
-    assert!(!panel.drawn("Show all 3") && !panel.drawn("Show less"));
-    assert!(panel.drawn("Link 0") && panel.drawn("Link 2"));
+    assert!(!panel.drawn("Show all 6") && !panel.drawn("Show less"));
+    assert!(panel.drawn("Link 0") && panel.drawn("Link 5"));
 }
 
 #[test]
 fn no_links_card_text_overlaps_or_leaves_the_card_at_any_width_collapsed_or_open() {
     for width in [200.0, 240.0, 300.0, 420.0, 640.0] {
-        let mut panel = with_links(ASKING, width, five_links());
+        let plain = with_links(ASKING, width, five_links());
+        assert_clean(&plain, width);
+        let mut panel = with_links(ASKING, width, with_archive());
         assert_clean(&panel, width);
-        let at = panel.center_of("Show all 5");
+        let at = panel.center_of("Show all 7");
         panel.click(at);
         assert_clean(&panel, width);
     }
@@ -808,7 +818,7 @@ fn a_tab_with_links_and_no_ledger_still_shows_the_card() {
     panel.frame(Vec::new());
     panel.frame(Vec::new());
     assert!(panel.drawn("LINKS"));
-    assert!(!panel.drawn("NEEDS YOU"));
+    assert!(!panel.drawn("WAITING ON YOU"));
 }
 
 #[test]
@@ -870,7 +880,7 @@ fn needing(url: &str, title: &str, ago_min: i64) -> Link {
 }
 
 #[test]
-fn four_links_or_more_get_only_the_chips_that_split_them_and_no_search_box_under_ten() {
+fn seven_links_or_more_get_only_the_chips_that_split_them_and_no_search_box_under_ten() {
     let panel = with_links(ASKING, 640.0, with_archive());
     for chip in ["All", "PRs", "Issues", "Artifacts", "Docs and web", "Open", "Done"] {
         assert!(panel.drawn(chip), "{chip}");
@@ -882,7 +892,7 @@ fn four_links_or_more_get_only_the_chips_that_split_them_and_no_search_box_under
 }
 
 #[test]
-fn three_links_or_fewer_have_no_chips_and_no_search_box() {
+fn six_links_or_fewer_have_no_chips_and_no_search_box() {
     let mut board = LinkBoard::default();
     for n in 0..3 {
         board.absorb(&shared(&format!("https://a.dev/{n}"), &format!("Link {n}"), None, n));
@@ -964,7 +974,7 @@ fn a_row_says_live_for_a_repo_a_forwarder_delivers_for_and_when_it_was_checked_f
             ..shared(url, title, None, 1)
         });
     }
-    for n in 0..2 {
+    for n in 0..5 {
         board.absorb(&shared(&format!("https://a.dev/{n}"), &format!("Link {n}"), None, 5 + n));
     }
     let mut panel = Panel::new(ASKING, 640.0);
@@ -1020,27 +1030,26 @@ fn rect_of(panel: &Panel, text: &str) -> Rect {
 }
 
 #[test]
-fn the_status_line_says_how_many_steps_are_done_and_how_old_the_report_and_the_note_is_now() {
+fn the_status_line_says_the_steps_done_and_how_old_the_report_and_the_note_is_now() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = aged("2m ago");
     panel.frame(Vec::new());
     let word = rect_of(&panel, "Needs you");
     let note = rect_of(&panel, "writing the validator");
-    let meta = rect_of(
-        &panel,
-        "Build \u{b7} stage 2 of 4 \u{b7} 3 of 13 steps done \u{b7} updated 2m ago",
-    );
+    let meta = rect_of(&panel, "3 of 13 steps done \u{b7} 2m ago");
     assert!(word.top() < meta.bottom() && meta.left() > word.right());
     assert!(note.top() > meta.bottom(), "the note is one line under the status line");
     assert!(
         !panel.drawn("out of date")
-            && !panel.texts.iter().any(|(t, _)| t.contains("happened since"))
+            && !panel
+                .texts
+                .iter()
+                .any(|(t, _)| t.contains("happened since") || t.contains("stage 2"))
     );
 }
 
 #[test]
-fn a_report_the_facts_contradict_is_tagged_right_after_its_title_and_the_count_joins_the_now_line()
-{
+fn a_report_the_facts_contradict_is_marked_on_the_goal_row_with_the_count_beside_the_mark() {
     let mut panel = Panel::new(SMALL, 420.0);
     panel.blocks = Blocks {
         out_of_date: Some(Why::WorkingButTurnEnded),
@@ -1048,19 +1057,43 @@ fn a_report_the_facts_contradict_is_tagged_right_after_its_title_and_the_count_j
         ..aged("14m ago")
     };
     panel.frame(Vec::new());
-    let title = panel.texts.iter().find(|(text, _)| text == "x").unwrap().1;
+    let goal = rect_of(&panel, "GOAL");
     let tag = rect_of(&panel, "out of date");
-    assert!((title.center().y - tag.center().y).abs() < 6.0, "{title:?} {tag:?}");
-    assert!(tag.left() >= title.right(), "{title:?} {tag:?}");
-    assert!(panel.drawn("updated 14m ago \u{b7} 3 things happened since"));
+    let title = panel.texts.iter().find(|(text, _)| text == "x").unwrap().1;
+    assert!((goal.center().y - tag.center().y).abs() < 6.0, "{goal:?} {tag:?}");
+    assert!(tag.left() > goal.right() && title.top() > tag.bottom(), "{goal:?} {tag:?} {title:?}");
+    let since = rect_of(&panel, "\u{b7} 3 since");
+    assert!(since.left() > tag.right() && (since.center().y - tag.center().y).abs() < 6.0);
+    assert!(panel.drawn("14m ago"), "{:?}", panel.texts);
+    assert!(
+        !panel.texts.iter().any(|(t, _)| t.contains("happened since")),
+        "said once, in the mark"
+    );
 }
 
 #[test]
-fn answers_since_the_report_are_what_the_now_line_counts_during_a_walk() {
+fn the_count_since_reads_short_and_an_answer_count_reads_as_it_is() {
+    let cases = [
+        ("8 things happened since", "8 since"),
+        ("1 thing happened since", "1 since"),
+        ("3 answers since", "3 answers since"),
+        ("1 answer since", "1 answer since"),
+    ];
+    for (long, short) in cases {
+        assert_eq!(since_short(long), short);
+    }
+}
+
+#[test]
+fn answers_since_the_report_are_what_the_status_line_counts_during_a_walk() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = Blocks { since: Some("3 answers since".to_owned()), ..aged("6m ago") };
     panel.frame(Vec::new());
-    assert!(panel.drawn("Build \u{b7} stage 2 of 4 \u{b7} 3 of 13 steps done \u{b7} updated 6m ago \u{b7} 3 answers since"));
+    assert!(
+        panel.drawn("3 of 13 steps done \u{b7} 6m ago \u{b7} 3 answers since"),
+        "{:?}",
+        panel.texts
+    );
 }
 
 #[test]
@@ -1119,7 +1152,7 @@ fn the_jobs_and_the_links_each_carry_their_own_age() {
     };
     panel.frame(Vec::new());
     panel.frame(Vec::new());
-    for (head, age) in [("Now", "1m ago"), ("LINKS", "5m ago")] {
+    for (head, age) in [("JOBS", "1m ago"), ("LINKS", "5m ago")] {
         let head = rect_of(&panel, head);
         let age = rect_of(&panel, age);
         assert!((head.center().y - age.center().y).abs() < 4.0, "{head:?} {age:?}");
@@ -1140,23 +1173,15 @@ fn a_block_with_no_age_draws_none() {
 }
 
 #[test]
-fn a_quiet_turn_source_takes_the_age_slot_of_the_now_line_with_no_word_since() {
+fn a_quiet_turn_source_takes_the_age_slot_of_the_status_line_with_no_word_since() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.blocks = Blocks { turn: Some("no word since 14:02".to_owned()), ..aged("8m ago") };
     panel.frame(Vec::new());
-    assert!(
-        panel.drawn(
-            "Build \u{b7} stage 2 of 4 \u{b7} 3 of 13 steps done \u{b7} no word since 14:02"
-        ),
-        "{:?}",
-        panel.texts
-    );
+    assert!(panel.drawn("3 of 13 steps done \u{b7} no word since 14:02"), "{:?}", panel.texts);
     assert!(!panel.texts.iter().any(|(t, _)| t.contains("8m ago")));
     panel.blocks = Blocks { turn: Some("now".to_owned()), ..aged("8m ago") };
     panel.frame(Vec::new());
-    assert!(
-        panel.drawn("Build \u{b7} stage 2 of 4 \u{b7} 3 of 13 steps done \u{b7} updated 8m ago")
-    );
+    assert!(panel.drawn("3 of 13 steps done \u{b7} 8m ago"));
 }
 
 const SCHEDULED: &str = "# Goal\nShip the digest\n\n## Status\nstate: waiting\nnote: Waiting for the partner\n\n## Checklist\n### 1. Build\n- [x] Write it -- ran the suite\n- [~] Wire the opt-out\n\n## Scheduled\n- [ ] 2026-11-09 -- Retire the old flag -- after the soak\n- [ ] 2026-11-02 -- Check the opt-out counts\n- [ ] on: the partner replies -- Reconcile the list\n";
@@ -1180,27 +1205,24 @@ fn a_dated_step_shows_its_tag_on_its_own_row_and_the_panel_has_no_second_list() 
 }
 
 #[test]
-fn a_report_older_than_the_turn_that_runs_shows_under_one_heading_without_its_note() {
+fn a_report_older_than_the_turn_that_runs_is_marked_out_of_date_without_a_heading_or_its_note() {
     let mut panel = Panel::new(LONG, 420.0);
     panel.stale = true;
     panel.blocks = Blocks { out_of_date: Some(Why::DoneButTurnRunning), ..aged("1h ago") };
     panel.frame(Vec::new());
-    let headings = panel.texts.iter().filter(|(t, _)| t == "From the last turn").count();
-    assert_eq!(headings, 1, "{:?}", panel.texts);
+    assert!(panel.drawn("out of date"), "{:?}", panel.texts);
+    assert!(!panel.drawn("From the last turn"), "the mark replaces the heading");
     let top = |text: &str| panel.texts.iter().find(|(t, _)| t.starts_with(text)).unwrap().1.top();
-    assert!(
-        top("From the last turn") < top("Smallest change")
-            && top("Working") < top("From the last turn")
-    );
+    assert!(top("Working") < top("Smallest change"));
     assert!(!panel.drawn("writing the validator"), "the note belongs to the last turn");
     panel.blocks = aged("1h ago");
     panel.stale = false;
     panel.frame(Vec::new());
-    assert!(!panel.drawn("From the last turn") && panel.drawn("writing the validator"));
+    assert!(!panel.drawn("out of date") && panel.drawn("writing the validator"));
 }
 
 #[test]
-fn the_last_turn_heading_has_content_under_it_or_is_not_drawn() {
+fn a_done_report_with_nothing_under_the_goal_draws_no_step_blocks() {
     let mut panel = Panel::new("# Goal\nx\n\n## Status\nstate: done\n", 420.0);
     panel.stale = true;
     panel.blocks = Blocks { out_of_date: Some(Why::OlderThanTurn), ..aged("1h ago") };
@@ -1260,18 +1282,19 @@ fn a_label_and_its_value_stack_below_360_and_sit_side_by_side_from_360_up() {
 #[test]
 fn one_step_reads_as_one_step() {
     let panel = Panel::new("# Goal\nx\n\n## Checklist\n### 1. Build\n- [~] only\n", 420.0);
-    assert!(panel.drawn("Build \u{b7} stage 1 of 1 \u{b7} 0 of 1 step done"), "{:?}", panel.texts);
+    assert!(panel.drawn("0 of 1 step done"), "{:?}", panel.texts);
 }
 
 #[test]
-fn a_long_goal_wraps_and_the_out_of_date_mark_goes_under_it_when_there_is_no_room() {
+fn a_long_goal_wraps_under_the_goal_row_that_holds_the_out_of_date_mark() {
     let mut panel = Panel::new(LONG, 200.0);
     panel.blocks = Blocks { out_of_date: Some(Why::OlderThanTurn), ..aged("1h ago") };
     panel.frame(Vec::new());
     let title = panel.texts.iter().find(|(t, _)| t.starts_with("Add a slugify")).unwrap().1;
     let tag = rect_of(&panel, "out of date");
+    let goal = rect_of(&panel, "GOAL");
     assert!(title.height() > 30.0, "wrapped: {title:?}");
-    assert!(tag.top() >= title.bottom() && tag.left() <= title.left() + 12.0, "{title:?} {tag:?}");
+    assert!(tag.bottom() <= title.top() && (tag.center().y - goal.center().y).abs() < 6.0);
     assert!(!panel.texts.iter().any(|(t, _)| t.ends_with("...") || t.ends_with('\u{2026}')));
 }
 
@@ -1400,14 +1423,14 @@ fn last_top(panel: &Panel, text: &str) -> f32 {
 }
 
 #[test]
-fn a_long_run_reads_the_goal_needs_you_now_then_every_step_in_plan_order() {
+fn a_long_run_reads_the_goal_the_ask_then_every_step_in_plan_order() {
     let panel = long_run_panel(520.0);
     let order = [
         "GOAL",
         "Generate and review the album covers",
         "Rebuilding the redo path",
-        "NEEDS YOU",
-        "Plug the laptop in: on battery",
+        "WAITING ON YOU",
+        "The agent is waiting on you",
         REDO,
         "Redo one cover with better refs",
         DARK,
@@ -1425,8 +1448,8 @@ fn a_long_run_reads_the_goal_needs_you_now_then_every_step_in_plan_order() {
     assert!(head.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{:?} {head:?}", &order[..5]);
     let steps: Vec<f32> = order[5..].iter().map(|text| last_top(&panel, text)).collect();
     assert!(steps.windows(2).all(|pair| pair[0] < pair[1]), "plan order: {order:?} {steps:?}");
-    assert!(head[4] < steps[0], "the box sits above the steps");
-    for gone in ["DOING NOW", "UP NEXT", "DONE", "PARKED", "Plan 6", "Done 4", "Show 4 more"] {
+    assert!(head[4] < steps[0], "the card sits above the steps");
+    for gone in ["NEEDS YOU", "DOING NOW", "UP NEXT", "DONE", "PARKED", "Plan 6", "Done 4"] {
         assert!(!panel.drawn(gone), "{gone:?} is gone: {:?}", panel.texts);
     }
 }
@@ -1462,14 +1485,17 @@ fn a_done_a_now_a_you_and_a_later_step_all_show_at_once_with_their_mark_and_tag(
         assert_eq!(panel.texts.iter().filter(|(text, _)| text == stage).count(), 1, "{stage:?}");
     }
     assert!(
-        rect_of(&panel, "Generate").top() < rect_of(&panel, REDO).top() + 14.0,
-        "the stage name is on its first step"
+        rect_of(&panel, "Generate").bottom() <= rect_of(&panel, REDO).top(),
+        "the stage name is a node of its own above its steps"
     );
-    assert!(panel.drawn("claimed \u{b7} 200 OK"), "a finished step keeps its proof");
+    assert!(
+        !panel.drawn("claimed \u{b7} 200 OK"),
+        "a finished step keeps its proof for the tooltip"
+    );
 }
 
 #[test]
-fn the_needs_you_box_is_absent_when_nothing_needs_the_owner_and_the_step_stays_in_the_list() {
+fn the_waiting_on_you_card_is_absent_when_nothing_needs_the_owner_and_the_step_stays_in_the_list() {
     let mut ledger = long_run_report();
     for item in ledger.checklist.iter_mut().flat_map(|phase| phase.items.iter_mut()) {
         if item.when == Some(tidewatch_core::progress::When::You) {
@@ -1477,21 +1503,21 @@ fn the_needs_you_box_is_absent_when_nothing_needs_the_owner_and_the_step_stays_i
         }
     }
     let mut panel = long_run_panel(520.0);
-    let with_box = top(&panel, REDO);
+    let with_card = top(&panel, REDO);
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
     panel.frame(Vec::new());
-    assert!(!panel.drawn("NEEDS YOU"), "{:?}", panel.texts);
-    assert!(top(&panel, REDO) < with_box, "the steps move up");
+    assert!(!panel.drawn("WAITING ON YOU"), "{:?}", panel.texts);
+    assert!(top(&panel, REDO) < with_card, "the steps move up");
     assert!(panel.drawn("Plug the laptop in: on battery") && !panel.drawn("you"));
 }
 
 #[test]
-fn a_you_step_is_in_the_box_and_in_the_list_and_nothing_is_hidden_behind_a_click() {
+fn a_you_step_is_in_the_card_and_in_the_list_and_nothing_is_hidden_behind_a_click() {
     let panel = long_run_panel(520.0);
     let lines: Vec<&(String, Rect)> =
         panel.texts.iter().filter(|(text, _)| text == "Plug the laptop in: on battery").collect();
-    assert_eq!(lines.len(), 2, "once in the box, once in the plan: {:?}", panel.texts);
+    assert_eq!(lines.len(), 2, "once in the card, once in the plan: {:?}", panel.texts);
     assert!(
         !panel.texts.iter().any(|(text, _)| text.starts_with("Show ")),
         "no fold on the steps: {:?}",
@@ -1503,14 +1529,13 @@ fn a_you_step_is_in_the_box_and_in_the_list_and_nothing_is_hidden_behind_a_click
 }
 
 #[test]
-fn a_report_from_the_last_turn_draws_its_plan_dimmed_under_the_one_heading() {
+fn a_report_from_the_last_turn_draws_its_whole_plan_dimmed_under_the_out_of_date_mark() {
     let mut panel = long_run_panel(420.0);
     panel.stale = true;
     panel.blocks = Blocks { out_of_date: Some(Why::DoneButTurnRunning), ..aged("1h ago") };
     panel.frame(Vec::new());
-    let headings = panel.texts.iter().filter(|(t, _)| t == "From the last turn").count();
-    assert_eq!(headings, 1, "{:?}", panel.texts);
-    assert!(top(&panel, "From the last turn") < top(&panel, REDO));
+    assert!(!panel.drawn("From the last turn"), "{:?}", panel.texts);
+    assert!(top(&panel, "out of date") < top(&panel, REDO));
     assert!(panel.drawn(DARK) && panel.drawn("Upload the approved redo"));
 }
 
@@ -1547,4 +1572,327 @@ fn decisions_list_the_unconfirmed_ones_first_in_orange() {
     assert!(panel.drawn("DECISIONS"), "{:?}", panel.texts);
     let first = rect_of(&panel, "Newer cut wins  unconfirmed");
     assert!(first.bottom() <= rect_of(&panel, "Encrypted copy  owner said yes").top());
+}
+
+const YOU_STEP: &str = "Review and approve PR #3516";
+const LIT_STEP: &str = "Switch delete to natural key, trial, full commit, VIP months";
+const LAST_DONE: &str = "15,772,306 duplicate plays deleted";
+const FIRST_DONE: &str = "Count the duplicates";
+const PR_TITLE: &str = "PR #3516: one play per new title for watch-only-once";
+
+fn board_report(you: &str, lit: bool) -> Ledger {
+    let today = crate::progress_glue::today();
+    let step = |stage: &str, text: &str, status: &str, extra: serde_json::Value| {
+        let mut step = serde_json::json!({ "stage": stage, "text": text, "status": status });
+        step.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        step
+    };
+    let none = || serde_json::json!({});
+    let stage = |name: &str, status: &str| serde_json::json!({ "name": name, "kind": "build", "status": status });
+    let mut steps = vec![
+        step("Full delete", FIRST_DONE, "done", none()),
+        step("Full delete", LAST_DONE, "done", serde_json::json!({ "evidence": "count query" })),
+        step("VIP stats rebuild", "Rebuild months for 22,671 VIPs", "done", none()),
+        step("Older episode cleanup", "Dry run: episode plays before 2026-08-16", "done", none()),
+    ];
+    if lit {
+        let when = serde_json::json!({ "when": { "event": "#3414 rebuild cut-over" } });
+        steps.push(step("Older episode cleanup", LIT_STEP, "todo", when));
+    }
+    steps.extend([
+        step("Watch-only-once", "Draft PR #3516 and Codex review", "done", none()),
+        step(
+            "Watch-only-once",
+            "CI on ready PR",
+            "todo",
+            serde_json::json!({ "when": { "event": "CI finishes" } }),
+        ),
+        step("Watch-only-once", you, "todo", serde_json::json!({ "when": { "you": true } })),
+    ]);
+    let args = serde_json::json!({
+        "goal": "Root cause issue #3324: runaway syncs adding thousands of duplicate plays",
+        "state": "working",
+        "now": "CI on ready PR",
+        "stages": [
+            stage("Full delete", "done"),
+            stage("VIP stats rebuild", "done"),
+            stage("Older episode cleanup", "active"),
+            stage("Watch-only-once", "todo")
+        ],
+        "steps": steps
+    });
+    let mut ledger =
+        tidewatch_core::progress_report::ProgressReport::check(args.as_object().unwrap(), None)
+            .unwrap_or_else(|problems| panic!("{problems:?}"))
+            .to_ledger();
+    let stamp =
+        |days_ago: i64| u64::try_from((today.day_number() - days_ago) * 86_400 + 43_200).unwrap();
+    for item in ledger.checklist.iter_mut().flat_map(|phase| phase.items.iter_mut()) {
+        item.done_at = match item.text.as_str() {
+            FIRST_DONE => Some(stamp(3)),
+            LAST_DONE | "Rebuild months for 22,671 VIPs" => Some(stamp(2)),
+            _ => None,
+        };
+    }
+    ledger
+}
+
+fn board_links() -> LinkBoard {
+    let mut board = LinkBoard::default();
+    for (url, title, ago) in [
+        ("https://github.com/o/r/pull/3516", PR_TITLE, 1),
+        ("https://github.com/o/r/issues/3324", "Issue #3324", 2),
+        (
+            "https://github.com/o/r/pull/3475",
+            "PR #3475: page movies before building play arrays",
+            3,
+        ),
+        ("https://github.com/o/r/pull/3414", "PR #3414: rebuild cut-over", 4),
+    ] {
+        board.absorb(&Link { state: LinkState::Open, ..shared(url, title, None, ago) });
+    }
+    board
+}
+
+fn stuck(id: u64, line: &str) -> Card {
+    Card::Stalled(crate::job_model::StalledCard {
+        id,
+        line: line.to_owned(),
+        ask: format!("job {id} has not moved. Check on it."),
+    })
+}
+
+fn board_panel(you: &str, lit: bool, width: f32, jobs: Vec<Card>) -> Panel {
+    let mut panel = Panel::new("# Goal\nx\n", width);
+    panel.ledger = Some(TabLedger { ledger: board_report(you, lit), updated_ms: Some(0) });
+    panel.links = Some(board_links());
+    panel.jobs = jobs;
+    panel.size = vec2(width, 4000.0);
+    panel.frame(Vec::new());
+    panel.frame(Vec::new());
+    panel
+}
+
+#[test]
+fn a_you_step_naming_a_linked_pull_request_opens_it_or_quotes_the_step_in_the_reply_box() {
+    let mut panel = board_panel(YOU_STEP, true, 440.0, Vec::new());
+    for text in ["WAITING ON YOU", "Open PR #3516", "Reply", PR_TITLE] {
+        assert!(panel.drawn(text), "{text:?} in {:?}", panel.texts);
+    }
+    assert!(!panel.drawn("The agent is waiting on you") && !panel.drawn("Ask what it needs"));
+    let at = panel.center_of("Open PR #3516");
+    assert_eq!(panel.click(at), None, "opening is the link's own path, nothing goes to the app");
+    assert_eq!(panel.opened, ["https://github.com/o/r/pull/3516"]);
+    let at = panel.center_of("Reply");
+    assert_eq!(panel.click(at), Some(Action::Prefill(format!("> {YOU_STEP}\n\n"))));
+    assert_eq!(panel.opened.len(), 1, "Reply does not open the link");
+}
+
+#[test]
+fn a_you_step_with_nothing_attached_says_the_agent_waits_and_offers_to_ask_what_it_needs() {
+    let step = "Owner approves, auto-merge";
+    let mut panel = board_panel(step, true, 440.0, Vec::new());
+    for text in ["The agent is waiting on you", "Ask what it needs", "Reply"] {
+        assert!(panel.drawn(text), "{text:?} in {:?}", panel.texts);
+    }
+    assert!(!panel.texts.iter().any(|(text, _)| text.starts_with("Open ")), "{:?}", panel.texts);
+    let at = panel.center_of("Ask what it needs");
+    assert_eq!(
+        panel.click(at),
+        Some(Action::Prefill(format!("What do you need from me for \"{step}\"?")))
+    );
+    let at = panel.center_of("Reply");
+    assert_eq!(panel.click(at), Some(Action::Prefill(format!("> {step}\n\n"))));
+}
+
+#[test]
+fn a_you_step_naming_a_number_that_is_not_linked_is_the_plain_wait() {
+    let panel = board_panel("Review and approve PR #9999", true, 440.0, Vec::new());
+    assert!(panel.drawn("The agent is waiting on you") && !panel.drawn("Open PR #9999"));
+}
+
+#[test]
+fn an_open_question_has_one_answer_button_that_brings_the_question_card() {
+    let mut panel = Panel::new(ASKING, 440.0);
+    assert!(panel.drawn("Post the Slack follow-up") && panel.drawn("Answer"));
+    for option in ["Post it", "Skip it", "Draft only", "Reply", "Ask what it needs"] {
+        assert!(!panel.drawn(option), "{option:?} in {:?}", panel.texts);
+    }
+    let at = panel.center_of("Answer");
+    assert_eq!(panel.click(at), Some(Action::Answer));
+}
+
+#[test]
+fn with_nothing_waiting_on_the_owner_the_card_is_gone() {
+    let mut ledger = board_report(YOU_STEP, true);
+    for item in ledger.checklist.iter_mut().flat_map(|phase| phase.items.iter_mut()) {
+        if item.when == Some(tidewatch_core::progress::When::You) {
+            item.when = None;
+        }
+    }
+    let mut panel = board_panel(YOU_STEP, true, 440.0, Vec::new());
+    panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
+    panel.frame(Vec::new());
+    assert!(!panel.drawn("WAITING ON YOU") && !panel.drawn("Reply"), "{:?}", panel.texts);
+    assert!(panel.drawn(LIT_STEP), "the lit step stays in the rail");
+}
+
+#[test]
+fn a_finished_stage_is_one_node_with_its_last_step_and_the_open_stages_list_every_step() {
+    let panel = board_panel(YOU_STEP, true, 440.0, Vec::new());
+    for stage in ["Full delete", "VIP stats rebuild", "Older episode cleanup", "Watch-only-once"] {
+        assert!(panel.drawn(stage), "{stage:?} in {:?}", panel.texts);
+    }
+    assert!(panel.drawn(LAST_DONE) && !panel.drawn(FIRST_DONE), "{:?}", panel.texts);
+    for step in [
+        "Dry run: episode plays before 2026-08-16",
+        LIT_STEP,
+        "Draft PR #3516 and Codex review",
+        "CI on ready PR",
+    ] {
+        assert!(panel.drawn(step), "{step:?} in {:?}", panel.texts);
+    }
+    let order =
+        ["Full delete", "VIP stats rebuild", "Older episode cleanup", LIT_STEP, "Watch-only-once"];
+    let tops: Vec<f32> = order.iter().map(|text| top(&panel, text)).collect();
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{order:?} {tops:?}");
+    assert!(panel.drawn("you"), "a you step keeps its small tag");
+}
+
+#[test]
+fn a_stuck_job_is_an_orange_row_under_the_lit_step_and_two_stuck_jobs_are_two_rows() {
+    let jobs = vec![
+        stuck(1, "Job race measurement (episodes) has sat at 99% for 14 min"),
+        stuck(2, "Job race measurement episodes has sat at 94% for 15 min"),
+    ];
+    let mut panel = board_panel(YOU_STEP, true, 440.0, jobs);
+    let (one, two) = (
+        "Job race measurement (episodes) has sat at 99% for 14 min",
+        "Job race measurement episodes has sat at 94% for 15 min",
+    );
+    let order = [LIT_STEP, one, two, "Watch-only-once"];
+    let tops: Vec<f32> = order.iter().map(|text| top(&panel, text)).collect();
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{order:?} {tops:?}");
+    let buttons = panel.texts.iter().filter(|(text, _)| text == "Ask agent to check").count();
+    assert_eq!(buttons, 2, "{:?}", panel.texts);
+    assert!(!panel.drawn("Ask agent"), "the old card button is gone");
+    assert!(top(&panel, "WAITING ON YOU") < top(&panel, "Full delete"), "not in the top card");
+    let second = panel
+        .texts
+        .iter()
+        .filter(|(text, _)| text == "Ask agent to check")
+        .map(|(_, rect)| rect.center())
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap();
+    assert_eq!(
+        panel.click(second),
+        Some(Action::Ask { job: 2, message: "job 2 has not moved. Check on it.".to_owned() })
+    );
+}
+
+#[test]
+fn with_no_lit_step_the_stuck_jobs_sit_at_the_top_of_the_timeline() {
+    let jobs = vec![stuck(1, "Job race measurement has sat at 99% for 14 min")];
+    let panel = board_panel(YOU_STEP, false, 440.0, jobs);
+    let row = "Job race measurement has sat at 99% for 14 min";
+    assert!(top(&panel, "WAITING ON YOU") < top(&panel, row), "under the top card");
+    assert!(top(&panel, row) < top(&panel, "Full delete"), "above the first node");
+}
+
+#[test]
+fn the_wait_line_and_a_running_job_sit_under_the_lit_step_and_the_now_card_is_gone() {
+    let mut panel = board_panel(YOU_STEP, true, 440.0, vec![backfill_job()]);
+    let mut ledger = board_report(YOU_STEP, true);
+    ledger.waiting_on = Some(tidewatch_core::progress_report::WaitingOn::Pr(3516));
+    panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
+    panel.frame(Vec::new());
+    assert!(!panel.drawn("Now"), "{:?}", panel.texts);
+    let order = [LIT_STEP, "Waiting for", "recap-people-backfill", "Watch-only-once"];
+    let tops: Vec<f32> = order.iter().map(|text| top(&panel, text)).collect();
+    assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{order:?} {tops:?}");
+}
+
+#[test]
+fn the_board_panel_never_overlaps_or_leaves_the_card_at_200_320_and_440() {
+    for width in [200.0, 320.0, 440.0] {
+        let jobs = vec![
+            stuck(1, "Job race measurement (episodes) has sat at 99% for 14 min"),
+            stuck(2, "Job race measurement episodes has sat at 94% for 15 min"),
+            backfill_job(),
+        ];
+        let mut panel = board_panel(YOU_STEP, true, width, jobs);
+        panel.blocks = Blocks {
+            out_of_date: Some(Why::OlderThanTurn),
+            since: Some("8 things happened since".to_owned()),
+            jobs: Some("1m ago".to_owned()),
+            ..aged("4m ago")
+        };
+        panel.frame(Vec::new());
+        panel.frame(Vec::new());
+        assert_clean(&panel, width);
+        for text in [LIT_STEP, LAST_DONE, "Open PR #3516", "Reply"] {
+            assert!(panel.drawn(text), "{text:?} at {width}: {:?}", panel.texts);
+        }
+        let mut plain = board_panel("Owner approves, auto-merge", true, width, Vec::new());
+        plain.frame(Vec::new());
+        assert_clean(&plain, width);
+    }
+}
+
+#[test]
+fn the_board_header_is_one_goal_row_the_title_and_one_short_status_line() {
+    let mut panel = board_panel(YOU_STEP, true, 440.0, Vec::new());
+    panel.blocks = Blocks {
+        out_of_date: Some(Why::OlderThanTurn),
+        since: Some("8 things happened since".to_owned()),
+        ..aged("4m ago")
+    };
+    panel.frame(Vec::new());
+    assert!(panel.drawn("5 of 8 steps done \u{b7} 4m ago"), "{:?}", panel.texts);
+    assert!(panel.drawn("Working") && panel.drawn("\u{b7} 8 since") && panel.drawn("out of date"));
+    assert!(!panel.texts.iter().any(|(t, _)| t.contains("stage ") && t.contains(" of ")));
+    assert!(!panel.drawn("From the last turn"));
+}
+
+#[test]
+fn six_links_are_plain_lines_with_no_chips_and_seven_get_the_chips() {
+    let mut board = five_links();
+    board.absorb(&archived(
+        "https://github.com/o/r/pull/9",
+        "#9 fix: round totals",
+        700,
+        LinkState::Merged,
+    ));
+    assert_eq!(board.len(), 6);
+    let plain = with_links(ASKING, 440.0, board.clone());
+    for chip in ["All", "PRs", "Issues", "Artifacts", "Open", "Done"] {
+        assert!(!plain.drawn(chip), "{chip:?} in {:?}", plain.texts);
+    }
+    assert!(!plain.texts.iter().any(|(text, _)| text.starts_with("Show all")), "{:?}", plain.texts);
+    for title in
+        ["Split options compared", "Notes on bonus pools in other teams", "#9 fix: round totals"]
+    {
+        assert!(plain.drawn(title), "{title:?}");
+    }
+    assert!(plain.drawn("merged"), "the state sits at the right: {:?}", plain.texts);
+    board.absorb(&archived(
+        "https://github.com/o/r/issues/7",
+        "#7 Export fails",
+        900,
+        LinkState::Closed,
+    ));
+    let chipped = with_links(ASKING, 440.0, board);
+    for chip in ["All", "PRs", "Open", "Done"] {
+        assert!(chipped.drawn(chip), "{chip:?} in {:?}", chipped.texts);
+    }
+}
+
+#[test]
+fn a_plain_link_row_is_one_line_with_its_state_at_the_right_of_its_title() {
+    let panel = with_links(ASKING, 440.0, board_links());
+    let title = rect_of(&panel, PR_TITLE);
+    let kind = panel.texts.iter().filter(|(t, _)| t == "PR").map(|(_, r)| *r).next().unwrap();
+    let state = panel.texts.iter().find(|(t, _)| t == "open").unwrap().1;
+    assert!((title.center().y - kind.center().y).abs() < 4.0 && kind.right() < title.left());
+    assert!(state.left() > title.right() && (state.center().y - title.center().y).abs() < 4.0);
 }

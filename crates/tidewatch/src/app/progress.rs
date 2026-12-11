@@ -372,6 +372,18 @@ impl Tidewatch {
         }
     }
 
+    /// Reply and Ask what it needs: the Reader in front with `text` in its reply box, the cursor
+    /// behind it. Nothing is sent; the owner presses send.
+    pub(super) fn prefill_reply_box_of(&mut self, tab: u64, text: &str, ctx: &egui::Context) {
+        if let Some(agent) = self.tabs.agent_mut(tab) {
+            agent.reader.set_wants_reader(true);
+            agent.reader.view.prefill(ctx, text);
+        }
+        if let Some(view) = self.views.get_mut(&tab) {
+            view.back_to_terminal();
+        }
+    }
+
     /// The questions the tab's agent has open with its question tool, read from the Reader's rows.
     pub(super) fn open_tool_questions(&self, tab: u64) -> Vec<Question> {
         self.tabs.agent(tab).map_or_else(Vec::new, |agent| {

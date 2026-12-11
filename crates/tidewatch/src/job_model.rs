@@ -214,8 +214,8 @@ fn left_text(secs: u64) -> String {
 fn stalled_line(job: &Job, now_ms: i64) -> String {
     let quiet = ms_text(job.quiet_ms(now_ms));
     match job.percent().and_then(percent_text) {
-        Some(percent) => format!("{} stuck at {percent} for {quiet}", job.name),
-        None => format!("{} stuck for {quiet}", job.name),
+        Some(percent) => format!("Job {} has sat at {percent} for {quiet}", job.name),
+        None => format!("Job {} has sat for {quiet}", job.name),
     }
 }
 

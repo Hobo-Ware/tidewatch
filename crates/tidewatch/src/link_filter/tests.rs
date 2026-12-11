@@ -263,15 +263,16 @@ fn merged_prs(count: u64) -> LinkBoard {
 fn a_chip_shows_only_when_it_keeps_some_links_and_not_all_of_them() {
     let none = Visible::default();
     assert_eq!(visible(&merged_prs(3), &Filter::default()), none);
+    assert_eq!(visible(&merged_prs(6), &Filter::default()), none, "six links stay plain lines");
     assert_eq!(visible(&merged_prs(15), &Filter::default()), none);
     let mixed = visible(&board(), &Filter::default());
     assert_eq!(mixed.kinds, [true; 5]);
     assert_eq!(mixed.buckets, [true, true, true]);
     assert!(!mixed.search, "8 links are under the search limit");
-    let mut open_prs = merged_prs(4);
+    let mut open_prs = merged_prs(6);
     open_prs.absorb(&link("https://github.com/o/r/pull/9", "open", LinkState::Open, failing(), 5));
     let got = visible(&open_prs, &Filter::default());
-    assert_eq!(got.kinds, [true, false, false, false, false], "PRs 5 equals All 5");
+    assert_eq!(got.kinds, [true, false, false, false, false], "PRs 7 equals All 7");
     assert_eq!(got.buckets, [true, true, true]);
     assert!(got.any_chip());
 }
@@ -280,7 +281,7 @@ fn a_chip_shows_only_when_it_keeps_some_links_and_not_all_of_them() {
 fn the_chip_in_use_and_a_typed_search_always_show() {
     let filter =
         Filter { kind: Type::Issues, bucket: Some(Bucket::NeedsAction), search: "x".to_owned() };
-    let got = visible(&merged_prs(5), &filter);
+    let got = visible(&merged_prs(7), &filter);
     assert_eq!(got.kinds, [true, false, true, false, false]);
     assert_eq!(got.buckets, [false, true, false]);
     assert!(got.search);

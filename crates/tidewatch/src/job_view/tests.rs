@@ -1,4 +1,4 @@
-use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, pos2, vec2};
+use egui::{RawInput, Rect, Shape, pos2, vec2};
 use jiff::tz::TimeZone;
 use tidewatch_core::job::{Agent, JobState, Report};
 
@@ -36,25 +36,23 @@ impl Frame {
             texts: Vec::new(),
             height: 0.0,
         };
-        frame.run(Vec::new());
-        frame.run(Vec::new());
+        frame.run();
+        frame.run();
         frame
     }
 
-    fn run(&mut self, events: Vec<Event>) -> Option<(u64, String)> {
+    fn run(&mut self) {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(self.width + 40.0, 900.0))),
-            events,
             focused: true,
             ..RawInput::default()
         };
         let (cards, width) = (&self.cards, self.width);
-        let mut asked = None;
         let mut height = 0.0;
         let output = self.ctx.run_ui(raw, |ui| {
             ui.set_max_width(width);
             let top = ui.cursor().top();
-            asked = show(ui, width, false, cards);
+            show(ui, width, false, cards);
             height = ui.cursor().top() - top;
         });
         self.height = height;
@@ -62,28 +60,6 @@ impl Frame {
         for clipped in &output.shapes {
             collect(&clipped.shape, &mut self.texts);
         }
-        asked
-    }
-
-    fn center_of(&self, text: &str) -> Pos2 {
-        self.texts
-            .iter()
-            .find(|(shown, _)| shown == text)
-            .unwrap_or_else(|| panic!("{text}: {:?}", self.texts))
-            .1
-            .center()
-    }
-
-    fn click(&mut self, at: Pos2) -> Option<(u64, String)> {
-        let button = |pressed| Event::PointerButton {
-            pos: at,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        self.run(vec![Event::PointerMoved(at)]);
-        self.run(vec![button(true)]);
-        self.run(vec![button(false)])
     }
 }
 
@@ -97,8 +73,6 @@ fn the_mockup_cards_say_what_the_mockup_says() {
         "7.76 rows/s \u{b7} 1h 39m left \u{b7} 30m 00s elapsed",
         "PR checks",
         "3 of 5 checks",
-        "Import users stuck at 97% for 6m",
-        "Ask agent",
         "Worktree setup",
         "Deploy staging",
         "14m 00s left",
@@ -118,26 +92,6 @@ fn no_card_ever_says_estimating_or_a_bare_zero() {
             assert!(!matches!(text.as_str(), "0" | "0%" | "0.0%" | "0s"), "{text:?}");
         }
     }
-}
-
-#[test]
-fn ask_agent_hands_back_the_job_and_its_message() {
-    let mut frame = Frame::new(cards(&fake_board(NOW), NOW, Agent::Working, &TimeZone::UTC), 400.0);
-    let at = frame.center_of("Ask agent");
-    let (job, message) = frame.click(at).expect("a click on the button asks");
-    assert_eq!(message, "Import users has not moved for 6m. Check on it.");
-    let stalled = frame.cards.iter().find_map(|card| match card {
-        Card::Stalled(card) => Some(card.id),
-        _ => None,
-    });
-    assert_eq!(Some(job), stalled);
-}
-
-#[test]
-fn a_click_anywhere_else_asks_nothing() {
-    let mut frame = Frame::new(cards(&fake_board(NOW), NOW, Agent::Working, &TimeZone::UTC), 400.0);
-    let at = frame.center_of("Backfill orders");
-    assert_eq!(frame.click(at), None);
 }
 
 #[test]
@@ -185,15 +139,6 @@ fn a_job_with_no_total_is_one_short_line_with_its_name_and_time() {
     let names: Vec<_> = frame.texts.iter().map(|(text, _)| text.as_str()).collect();
     assert_eq!(names, ["Worktree setup", "1m"]);
     assert!(frame.height < 30.0, "{}", frame.height);
-}
-
-#[test]
-fn the_card_after_the_stalled_one_starts_below_it() {
-    let mut frame = Frame::new(cards(&fake_board(NOW), NOW, Agent::Working, &TimeZone::UTC), 400.0);
-    frame.run(Vec::new());
-    let ask = frame.texts.iter().find(|(text, _)| text == "Ask agent").unwrap().1;
-    let finished = frame.texts.iter().find(|(text, _)| text == "cargo test").unwrap().1;
-    assert!(finished.top() > ask.bottom() + 8.0, "{finished:?} under {ask:?}");
 }
 
 #[test]

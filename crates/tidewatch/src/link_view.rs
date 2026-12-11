@@ -1,6 +1,8 @@
 //! The Links card of the Progress panel, and the Read first lines of a question: what the agent
 //! shared with the user, newest first, each row a kind tag, a title that opens the link and a copy
-//! button. The rows are pure (`link_model`); this only draws them.
+//! button. Six links or fewer are one plain line each (kind tag, title, state at the right, a copy
+//! button while the row is hovered) with no chips; more get the chips and the taller rows. The rows
+//! are pure (`link_model`); this only draws them.
 
 use std::collections::HashSet;
 
@@ -40,6 +42,9 @@ const FILTER_PAD: f32 = 8.0;
 const SEARCH_HINT: &str = "Search links";
 const SEARCH_TEXT_H: f32 = 18.0;
 const MIN_TITLE_BESIDE_TAG: f32 = 80.0;
+const PLAIN_ROW_H: f32 = 32.0;
+const MIN_PLAIN_TITLE_W: f32 = 60.0;
+const NARROW_PLAIN: f32 = 260.0;
 pub(crate) const READ_FIRST_H: f32 = 22.0;
 pub(crate) const READ_FIRST_MAX: usize = 2;
 
@@ -195,16 +200,21 @@ pub(crate) fn show(
     if !filtering {
         view.filter = Filter::default();
     }
+    let plain = links.board.len() <= link_filter::PLAIN_UP_TO;
     let kept = link_filter::shown(links.board, &view.filter);
-    let rows = listed(&kept, view.all);
-    let fold = link_model::fold_label(kept.len(), view.all);
+    let rows = if plain { &kept[..] } else { listed(&kept, view.all) };
+    let fold = link_model::fold_label(kept.len(), view.all).filter(|_| !plain);
     let painter = ui.painter().clone();
     let chips = chips_of(links, &view.filter, &visible);
     let layout =
         filtering.then(|| filter_layout(&painter, &chips, visible.search, width - 2.0 * PAD_X));
     let summary = (!filtering).then(|| link_filter::summary(links.board)).flatten();
     let stacked = stacks(&painter, width, links.stack);
-    let row_h = if stacked { ROW_H_STACKED } else { ROW_H };
+    let row_h = match (plain, stacked) {
+        (true, _) => PLAIN_ROW_H,
+        (false, true) => ROW_H_STACKED,
+        (false, false) => ROW_H,
+    };
     let (head_h, age_below) = head_height(&painter, width, links.board.len(), links.age);
     let height = head_h
         + layout.as_ref().map_or(0.0, |layout| layout.height)
@@ -227,7 +237,12 @@ pub(crate) fn show(
         let row = Rect::from_min_size(pos2(rect.left(), top), vec2(width, row_h));
         painter.hline(row.x_range(), row.top(), Stroke::new(1.0, brand::item_line()));
         let live = links.is_live(link);
-        if row_of(ui, row, (link, live), (at, tag_col), (links.now_ms, stacked)) {
+        let wanted = if plain {
+            plain_row(ui, row, (link, live), (at, tag_col), links.now_ms)
+        } else {
+            row_of(ui, row, (link, live), (at, tag_col), (links.now_ms, stacked))
+        };
+        if wanted {
             copied = Some(link.url.clone());
         }
         top += row_h;
@@ -550,6 +565,75 @@ fn row_of(
         Rect::from_min_size(pos2(button_left, button_mid - button / 2.0), vec2(button, button));
     let mut child = ui.new_child(UiBuilder::new().id_salt(("link-copy", index)).max_rect(at));
     icon_button(&mut child, icons::COPY, "Copy link", Size::Compact).clicked()
+}
+
+/// The state a plain row says at its right: the first pill that is not `live`.
+fn state_pill(link: &Link, live: bool) -> Option<link_model::Pill> {
+    link_model::pills(link, live).into_iter().find(|pill| pill.tone != Tone::Live)
+}
+
+/// One line: the kind tag, the title that opens the link, the state at the right, and while the
+/// row is hovered the copy button in the state's place. Returns whether the copy button was
+/// pressed.
+fn plain_row(
+    ui: &mut Ui,
+    row: Rect,
+    (link, live): (&Link, bool),
+    (index, tag_col): (usize, f32),
+    now_ms: i64,
+) -> bool {
+    let painter = ui.painter().clone();
+    let kind = link.kind();
+    let button = Size::Compact.height();
+    let mid = row.center().y;
+    let tag_w = if row.width() < NARROW_PLAIN { tag_width(&painter, kind.word()) } else { tag_col };
+    paint_tag(
+        &painter,
+        (row.left() + PAD_X, mid),
+        kind.word(),
+        ink(kind),
+        TagFill::Line(ink(kind)),
+    );
+    let right = row.right() - PAD_X;
+    let text_left = row.left() + PAD_X + tag_w + GAP;
+    let state = state_pill(link, live).map(|pill| {
+        let galley =
+            painter.layout_no_wrap(pill.text.to_owned(), body(TEXT_TAG), tone_ink(pill.tone));
+        (galley, tone_ink(pill.tone))
+    });
+    let state_w = state.as_ref().map_or(0.0, |(galley, _)| galley.size().x);
+    let reserved = state_w.max(button);
+    let with_state = right - text_left - reserved - GAP >= MIN_PLAIN_TITLE_W;
+    let text_right = if with_state { right - reserved - GAP } else { right };
+    let text_w = (text_right - text_left).max(MIN_TEXT_W);
+    let probe = ellipsized(&painter, &link.title, body(TEXT_BODY), brand::text(), text_w);
+    let hit = Rect::from_min_size(pos2(text_left, mid - probe.size().y / 2.0), probe.size());
+    let hovered_row = ui.rect_contains_pointer(row);
+    let response = ui.interact(hit, ui.id().with(("link-open", index, &link.url)), Sense::click());
+    let ink_of_title = if response.hovered() { brand::teal_text() } else { brand::text() };
+    let title = if response.hovered() {
+        ellipsized(&painter, &link.title, body(TEXT_BODY), ink_of_title, text_w)
+    } else {
+        probe
+    };
+    painter.galley(hit.min, title, ink_of_title);
+    let tip = format!("{}\n{}", link.url, link_model::meta(link, now_ms, live));
+    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+        ui.ctx().open_url(OpenUrl::new_tab(&link.url));
+    }
+    if !with_state {
+        return false;
+    }
+    if hovered_row {
+        let at =
+            Rect::from_min_size(pos2(right - button, mid - button / 2.0), vec2(button, button));
+        let mut child = ui.new_child(UiBuilder::new().id_salt(("link-copy", index)).max_rect(at));
+        return icon_button(&mut child, icons::COPY, "Copy link", Size::Compact).clicked();
+    }
+    if let Some((galley, ink)) = state {
+        painter.galley(pos2(right - galley.size().x, mid - galley.size().y / 2.0), galley, ink);
+    }
+    false
 }
 
 pub(crate) fn read_first_height(count: usize) -> f32 {
