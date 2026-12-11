@@ -23,7 +23,7 @@ CLIs keep their login. `TIDEWATCH_DEV_AGENT=<agent id>` opens that agent in a ne
 message (level from `TIDEWATCH_DEV_LEVEL`; a level the group refuses, such as YOLO in Other, is reported on stderr and
 nothing starts). `TIDEWATCH_DEV_TASK=<text>` types into that tab's composer and
 `TIDEWATCH_DEV_START=1` also sends it. `TIDEWATCH_DEV_DIALOG=choose|agent|resume|<agent id>|1`
-opens the new-tab form (a draft tab) as an agent form or on that pick (`TIDEWATCH_DEV_FORM_MESSAGE=<text>` types a first message into it so the worktree name follows it, and `TIDEWATCH_DEV_START=1` also presses Start), and
+opens the new-tab form (a draft tab) as an agent form or on that pick (`TIDEWATCH_DEV_FORM_MESSAGE=<text>` types a first message into it so the worktree name follows it, `TIDEWATCH_DEV_FORM_OPEN=model|effort` opens that dropdown, and `TIDEWATCH_DEV_START=1` also presses Start), and
 `TIDEWATCH_DEV_SCROLL_KEEP_AWAKE=1` scrolls the General page to the Keep awake card, `TIDEWATCH_DEV_SCROLL_CHECKLIST=1` to the Checklist card, `TIDEWATCH_DEV_SCROLL_CHAT=1` to the Chat card, `TIDEWATCH_FAKE_OVERVIEW=<n>` fills the Overview with twelve stand-in agents (n working; `TIDEWATCH_FAKE_OVERVIEW=triage` is three agents of two repos with a shared ask, two open questions and steps ticked today) and `TIDEWATCH_FAKE_OVERVIEW_REPO=<name>` picks a repo chip, `TIDEWATCH_DEV_SETTINGS=1` the profile editor, for captures (use `TIDEWATCH_SCREENSHOT_WAIT=6`: profiles load and
 versions are probed in the background). Check an agent tab with `ps -o args= -p $(pgrep -n claude)`.
 `TIDEWATCH_DEV_GH_DIR=<dir>` puts `<dir>` first on the PATH `git` and `gh` run with, for a fake `gh` script (the real GitHub API must

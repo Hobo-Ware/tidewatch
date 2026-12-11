@@ -127,6 +127,7 @@ mod new_tab_fields;
 mod new_tab_form;
 mod new_tab_lane;
 mod new_tab_layout;
+mod new_tab_pickers;
 mod new_tab_prefs_view;
 mod note_actions;
 mod note_send;

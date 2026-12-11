@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use tidewatch_core::accounts::{self, Account};
 use tidewatch_core::agents::{ArgList, Level};
-use tidewatch_core::providers::{ProviderDefaults, Providers, default_effort};
+use tidewatch_core::providers::{CustomModel, ProviderDefaults, Providers, default_effort};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
@@ -21,6 +21,8 @@ pub(crate) struct Draft {
     pub(crate) extra_args: String,
     /// The account id, empty for the CLI's own folder.
     pub(crate) account: String,
+    /// The rows of the Custom models list, blank names and all until the save drops them.
+    pub(crate) custom_models: Vec<CustomModel>,
 }
 
 impl Draft {
@@ -33,6 +35,7 @@ impl Draft {
             level: defaults.level,
             extra_args: shell_words::join(defaults.extra_args.iter()),
             account: defaults.account.clone().unwrap_or_default(),
+            custom_models: defaults.custom_models.clone(),
         }
     }
 
@@ -41,6 +44,19 @@ impl Draft {
         if self.effort.trim() == followed {
             self.effort = default_effort(&self.model).unwrap_or_default().to_owned();
         }
+    }
+
+    /// The custom models to save: names trimmed, rows with no name dropped, an empty effort left out.
+    fn listed_models(&self) -> Vec<CustomModel> {
+        self.custom_models
+            .iter()
+            .filter(|model| !model.name.trim().is_empty())
+            .map(|model| CustomModel {
+                name: model.name.trim().to_owned(),
+                beta: model.beta,
+                effort: model.effort.clone().filter(|effort| !effort.trim().is_empty()),
+            })
+            .collect()
     }
 
     fn to_defaults(&self) -> Result<ProviderDefaults, String> {
@@ -53,6 +69,7 @@ impl Draft {
             level: self.level,
             account: optional(&self.account),
             extra_args: ArgList(extra),
+            custom_models: self.listed_models(),
         })
     }
 }
@@ -339,5 +356,39 @@ mod tests {
         editor.select(9);
         assert_eq!(editor.selected, 2);
         assert!(!editor.dirty, "choosing an agent is not an edit");
+    }
+
+    #[test]
+    fn custom_models_round_trip_and_blank_rows_are_dropped() {
+        let providers = Providers::parse(
+            "[provider.claude]\nmodel = \"opus\"\n\
+             custom_models = [{ name = \"next-beta\", beta = true, effort = \"high\" }]\n",
+        )
+        .unwrap();
+        let mut editor = Editor::new(&providers, &agents());
+        assert_eq!(editor.drafts[0].custom_models.len(), 1);
+        editor.drafts[0]
+            .custom_models
+            .push(CustomModel { name: "  ".into(), ..Default::default() });
+        editor.drafts[0].custom_models.push(CustomModel {
+            name: " plain ".into(),
+            beta: false,
+            effort: Some(" ".into()),
+        });
+        let built = editor.build().unwrap();
+        assert_eq!(
+            built.provider["claude"].custom_models,
+            [
+                CustomModel { name: "next-beta".into(), beta: true, effort: Some("high".into()) },
+                CustomModel { name: "plain".into(), beta: false, effort: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_provider_with_only_custom_models_is_kept_in_the_file() {
+        let mut editor = editor();
+        editor.drafts[2].custom_models.push(CustomModel { name: "x".into(), ..Default::default() });
+        assert_eq!(editor.build().unwrap().provider["gemini"].custom_models.len(), 1);
     }
 }
