@@ -26,6 +26,7 @@ pub(crate) const FIELD_H: f32 = Size::Regular.height();
 pub(crate) const PROBLEM_H: f32 = 24.0;
 pub(crate) const FIELDS_GAP: f32 = 12.0;
 const STACK_BELOW: f32 = 380.0;
+const PAIR_STACK_BELOW: f32 = 300.0;
 pub(crate) const MESSAGE_MIN_H: f32 = 72.0;
 pub(crate) const FOOTER_H: f32 = Size::Regular.height();
 const FOOTER_GAP: f32 = 12.0;
@@ -107,6 +108,36 @@ pub(crate) fn field_rects(area: Rect, problem: bool) -> (Rect, Rect) {
             vec2(each, field_block_h()),
         );
         (name, base)
+    }
+}
+
+/// Model and Effort: side by side, down to a narrower pane than the name and branch fields, so the
+/// form keeps its height; one over the other below that.
+pub(crate) fn pair_stacked(width: f32) -> bool {
+    width < PAIR_STACK_BELOW
+}
+
+pub(crate) fn pair_height(width: f32) -> f32 {
+    if pair_stacked(width) { 2.0 * field_block_h() + FIELDS_GAP } else { field_block_h() }
+}
+
+pub(crate) fn pair_rects(area: Rect) -> (Rect, Rect) {
+    let block = field_block_h();
+    if pair_stacked(area.width()) {
+        let first = Rect::from_min_size(area.min, vec2(area.width(), block));
+        let second = Rect::from_min_size(
+            pos2(area.left(), first.bottom() + FIELDS_GAP),
+            vec2(area.width(), block),
+        );
+        (first, second)
+    } else {
+        let each = (area.width() - FIELDS_GAP) / 2.0;
+        let first = Rect::from_min_size(area.min, vec2(each, block));
+        let second = Rect::from_min_size(
+            pos2(area.left() + each + FIELDS_GAP, area.top()),
+            vec2(each, block),
+        );
+        (first, second)
     }
 }
 

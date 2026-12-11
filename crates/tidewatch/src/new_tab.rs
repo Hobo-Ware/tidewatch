@@ -8,7 +8,7 @@ use tidewatch_core::agents::{Agent, Level};
 use tidewatch_core::branch_name::{self, Problem};
 use tidewatch_core::names;
 use tidewatch_core::prefs::NewTabPrefs;
-use tidewatch_core::providers::LaunchSpec;
+use tidewatch_core::providers::{CustomModel, LaunchSpec, known_models};
 use tidewatch_core::start_base;
 
 use crate::catalog::Catalog;
@@ -39,6 +39,30 @@ impl Kind {
             Self::Resume => "Resume a session",
         }
     }
+}
+
+/// The dropdown of the form a key or a click opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Picker {
+    Model,
+    Effort,
+}
+
+/// What the Model dropdown has picked: the provider's default model, or a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ModelPick {
+    Default,
+    Named(String),
+}
+
+/// The rows of the Model dropdown, in the order they are drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModelMenu {
+    pub(crate) pick: ModelPick,
+    /// The provider's default model, shown beside the Default row; empty when the CLI picks its own.
+    pub(crate) default_name: String,
+    pub(crate) known: Vec<String>,
+    pub(crate) custom: Vec<CustomModel>,
 }
 
 /// Where a new tab's worktree is cut. The default is the plain way: a name from `names`, off the
@@ -171,6 +195,11 @@ pub(crate) struct NewTab {
     /// The model typed for this tab and the agent it was typed on; another agent follows its own
     /// default model again.
     model: Option<(String, String)>,
+    /// The effort picked for this tab and the agent it was picked on; an empty value is the model's
+    /// default. Another agent, and a tab that picked nothing, follow the model.
+    effort: Option<(String, String)>,
+    /// Set by M or E to open that dropdown on the next draw.
+    pub(crate) open_picker: Option<Picker>,
 }
 
 impl NewTab {
@@ -207,6 +236,8 @@ impl NewTab {
             level_note: None,
             account: None,
             model: None,
+            effort: None,
+            open_picker: None,
         }
     }
 
@@ -427,6 +458,68 @@ impl NewTab {
         self.error = None;
     }
 
+    /// Back to the provider's default model, which follows what Settings says.
+    pub(crate) fn reset_model(&mut self) {
+        self.model = None;
+        self.error = None;
+    }
+
+    pub(crate) fn model_menu(&self, catalog: &Catalog) -> ModelMenu {
+        let id = self.selected_id(catalog).unwrap_or_default();
+        let defaults = catalog.defaults().map(|providers| providers.defaults(&id));
+        let pick = match &self.model {
+            Some((agent, model)) if *agent == id && !model.is_empty() => {
+                ModelPick::Named(model.clone())
+            }
+            _ => ModelPick::Default,
+        };
+        ModelMenu {
+            pick,
+            default_name: self
+                .selected_defaults(catalog)
+                .and_then(|spec| spec.model)
+                .unwrap_or_default(),
+            known: known_models(&id).iter().map(|name| (*name).to_owned()).collect(),
+            custom: defaults.map_or_default(|defaults| defaults.custom_models),
+        }
+    }
+
+    /// Whether the selected agent's CLI takes an effort flag.
+    pub(crate) fn supports_effort(&self, catalog: &Catalog) -> bool {
+        self.selected_agent(catalog).is_some_and(|agent| agent.effort.is_some())
+    }
+
+    /// The effort the dropdown picked for this agent, empty for the model's default.
+    fn picked_effort(&self, catalog: &Catalog) -> Option<&str> {
+        let id = self.selected_id(catalog)?;
+        self.effort.as_ref().filter(|(agent, _)| *agent == id).map(|(_, effort)| effort.as_str())
+    }
+
+    pub(crate) fn set_effort(&mut self, effort: &str, catalog: &Catalog) {
+        self.effort = self.selected_id(catalog).map(|agent| (agent, effort.to_owned()));
+        self.error = None;
+    }
+
+    /// The effort the dropdown shows: what was picked, empty while the model's own default stands.
+    pub(crate) fn effort(&self, catalog: &Catalog) -> String {
+        let launched = self.launch(catalog).and_then(|spec| spec.effort).unwrap_or_default();
+        let picked = self.picked_effort(catalog).is_some_and(|effort| !effort.is_empty());
+        let default = self.effort_default(catalog);
+        if !picked && default.as_deref() == Some(launched.as_str()) {
+            String::new()
+        } else {
+            launched
+        }
+    }
+
+    /// What the Default effort means for the model the tab starts on.
+    pub(crate) fn effort_default(&self, catalog: &Catalog) -> Option<String> {
+        let id = self.selected_id(catalog)?;
+        let model = self.model(catalog);
+        let defaults = catalog.defaults()?.defaults(&id);
+        defaults.model_effort(&id, model.trim()).map(str::to_owned)
+    }
+
     /// What the selected agent's provider defaults say, before this tab's picks.
     pub(crate) fn selected_defaults(&self, catalog: &Catalog) -> Option<LaunchSpec> {
         if self.kind != Kind::Agent {
@@ -435,12 +528,24 @@ impl NewTab {
         catalog.spec(&self.selected_id(catalog)?)
     }
 
-    /// The launch the form would start: the defaults with this tab's model, level and account.
+    /// The launch the form would start: the defaults with this tab's model, effort, level and account.
+    /// An effort nobody picked follows the model: a custom model's own, else the CLI's default for it.
     pub(crate) fn launch(&self, catalog: &Catalog) -> Option<LaunchSpec> {
         let defaults = self.selected_defaults(catalog)?;
         let model = Some(self.model(catalog).trim().to_owned()).filter(|model| !model.is_empty());
         let account = Some(self.account(catalog)).filter(|account| !account.is_empty());
-        Some(LaunchSpec { level: self.level, account, ..defaults.with_model(model) })
+        let mut spec = defaults.with_model(model.clone());
+        if self.supports_effort(catalog) {
+            let listed = catalog.defaults().zip(model.as_deref()).and_then(|(providers, model)| {
+                providers.defaults(&spec.agent).custom_effort(model).map(str::to_owned)
+            });
+            spec.effort = match self.picked_effort(catalog) {
+                Some(picked) if !picked.is_empty() => Some(picked.to_owned()),
+                Some(_) => listed,
+                None => spec.effort.or(listed),
+            };
+        }
+        Some(LaunchSpec { level: self.level, account, ..spec })
     }
 
     /// The agent CLI the form would start.

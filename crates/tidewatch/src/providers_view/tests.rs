@@ -1,7 +1,7 @@
 //! Providers page: rendering, selecting, editing, the save bar and the helpers.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Vec2, pos2};
-use tidewatch_core::providers::Providers;
+use tidewatch_core::providers::{CustomModel, Providers};
 
 use super::*;
 
@@ -463,4 +463,99 @@ fn the_editor_keeps_every_text_apart_and_inside_the_card_at_900x640_and_the_defa
             }
         }
     }
+}
+
+fn two_custom_models() -> Editor {
+    let mut editor = claude_draft();
+    editor.drafts[0].custom_models = vec![
+        CustomModel { name: "claude-next-beta".into(), beta: true, effort: Some("high".into()) },
+        CustomModel { name: "claude-plain".into(), beta: false, effort: None },
+    ];
+    editor
+}
+
+#[test]
+fn the_custom_models_list_sits_under_model_with_a_row_per_model_and_an_add_button() {
+    let mut harness = Harness::new(two_custom_models());
+    harness.frame(vec![]);
+    let top = |text: &str| harness.on_card(text).unwrap_or_else(|| panic!("{text}")).rect.top();
+    assert!(top("Model") < top("Custom models") && top("Custom models") < top("Effort"));
+    assert!(
+        top("claude-next-beta") < top("claude-plain") && top("claude-plain") < top("+ Add model")
+    );
+    assert!(top("+ Add model") < top("Effort"));
+}
+
+#[test]
+fn a_draft_without_custom_models_shows_only_the_add_button() {
+    let mut harness = Harness::new(claude_draft());
+    harness.frame(vec![]);
+    assert!(harness.on_card("+ Add model").is_some());
+    assert!(harness.on_card("Beta").is_none());
+}
+
+#[test]
+fn add_appends_a_blank_row_and_marks_the_page_unsaved() {
+    let mut harness = Harness::new(two_custom_models());
+    harness.click_text("+ Add model");
+    assert_eq!(harness.editor.drafts[0].custom_models.len(), 3);
+    assert_eq!(harness.editor.drafts[0].custom_models[2], CustomModel::default());
+    assert!(harness.editor.dirty);
+    assert_eq!(harness.editor.build().unwrap().provider["claude"].custom_models.len(), 2);
+}
+
+#[test]
+fn the_beta_flag_toggles_per_row_and_ink_follows_it() {
+    let mut harness = Harness::new(two_custom_models());
+    harness.frame(vec![]);
+    let tags: Vec<Color32> = harness
+        .seen
+        .iter()
+        .filter(|painted| painted.text == "Beta")
+        .map(|painted| painted.color)
+        .collect();
+    assert_eq!(tags, [brand::amber(), brand::muted()]);
+    let second = harness.seen.iter().filter(|painted| painted.text == "Beta").nth(1).unwrap().rect;
+    harness.click(second.center());
+    let flags: Vec<bool> = harness.editor.drafts[0].custom_models.iter().map(|m| m.beta).collect();
+    assert_eq!(flags, [true, true]);
+    assert!(harness.editor.dirty);
+}
+
+#[test]
+fn the_remove_button_drops_only_its_row() {
+    let mut harness = Harness::new(two_custom_models());
+    harness.frame(vec![]);
+    let crosses: Vec<Rect> = harness
+        .seen
+        .iter()
+        .filter(|painted| painted.text == "\u{d7}")
+        .map(|painted| painted.rect)
+        .collect();
+    assert_eq!(crosses.len(), 2);
+    harness.click(crosses[0].center());
+    let names: Vec<&str> =
+        harness.editor.drafts[0].custom_models.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["claude-plain"]);
+    assert!(harness.editor.dirty);
+}
+
+#[test]
+fn a_rows_effort_button_shows_its_effort_and_picks_from_the_six() {
+    let mut harness = Harness::new(two_custom_models());
+    harness.frame(vec![]);
+    let plain = harness
+        .seen
+        .iter()
+        .find(|painted| painted.text == "Default")
+        .expect("the second row's effort button says Default")
+        .rect;
+    harness.click(plain.center());
+    harness.frame(vec![]);
+    let row = harness.seen.iter().rev().find(|painted| painted.text == "Extra high").unwrap().rect;
+    harness.click(row.center());
+    let efforts: Vec<Option<&str>> =
+        harness.editor.drafts[0].custom_models.iter().map(|m| m.effort.as_deref()).collect();
+    assert_eq!(efforts, [Some("high"), Some("xhigh")]);
+    assert!(harness.editor.dirty);
 }

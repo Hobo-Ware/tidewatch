@@ -55,6 +55,7 @@ impl Tidewatch {
         if !dev.message.is_empty() {
             state.set_text(&dev.message);
         }
+        state.open_picker = dev.open;
         match dev.mode {
             DevMode::Settings | DevMode::Palette => {}
             DevMode::Dialog => {

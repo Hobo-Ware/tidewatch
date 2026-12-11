@@ -3,6 +3,7 @@
 //! - `TIDEWATCH_DEV_AGENT=<agent id>`: start that agent in a new tab, as Enter in the dialog would.
 //! - `TIDEWATCH_DEV_DIALOG=choose|agent|<agent id>` (or `1`): open the new-tab form on that kind or agent (with `TIDEWATCH_DEV_START=1`, then press Start).
 //! - `TIDEWATCH_DEV_FORM_MESSAGE=<text>`: typed into the form's first message box.
+//! - `TIDEWATCH_DEV_FORM_OPEN=model|effort`: open that dropdown of the form.
 //! - `TIDEWATCH_DEV_SETTINGS=1`: open the settings; `general`, `trust`, `shortcuts`, `house` or `worktree` open that page, `dirty` the providers with an unsaved edit.
 //! - `TIDEWATCH_DEV_PALETTE=<query>` (or `1`): open the command palette, filled with that query.
 //! - `TIDEWATCH_DEV_TRUST=yes|no|undo`: answer the folder trust question once the CLIs are known (see `trust_glue`).
@@ -14,6 +15,8 @@
 //! `~/.tidewatch` or `~/.config/tidewatch`.
 
 use tidewatch_core::agents::Level;
+
+use crate::new_tab::Picker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -33,6 +36,7 @@ pub(crate) struct DevAgent {
     pub(crate) message: String,
     pub(crate) level: Option<Level>,
     pub(crate) start: bool,
+    pub(crate) open: Option<Picker>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,12 +56,14 @@ struct Vars<'a> {
     form_message: Option<&'a str>,
     level: Option<&'a str>,
     start: Option<&'a str>,
+    form_open: Option<&'a str>,
 }
 
 impl DevAgent {
     pub(crate) fn from_env() -> Option<Self> {
         let var = |name: &str| std::env::var(name).ok();
         let agent = var("TIDEWATCH_DEV_AGENT");
+        let form_open = var("TIDEWATCH_DEV_FORM_OPEN");
         let (dialog, settings, palette, task, form_message, level, start) = (
             var("TIDEWATCH_DEV_DIALOG"),
             var("TIDEWATCH_DEV_SETTINGS"),
@@ -76,6 +82,7 @@ impl DevAgent {
             form_message: form_message.as_deref(),
             level: level.as_deref(),
             start: start.as_deref(),
+            form_open: form_open.as_deref(),
         })
     }
 
@@ -101,6 +108,11 @@ impl DevAgent {
             message: vars.form_message.unwrap_or_default().to_owned(),
             level: vars.level.and_then(parse_level),
             start: vars.start == Some("1"),
+            open: match vars.form_open {
+                Some("model") => Some(Picker::Model),
+                Some("effort") => Some(Picker::Effort),
+                _ => None,
+            },
         })
     }
 }
@@ -136,7 +148,8 @@ mod tests {
                 task: "hi".into(),
                 message: String::new(),
                 level: Some(Level::Auto),
-                start: true
+                start: true,
+                open: None,
             }
         );
     }
@@ -218,5 +231,17 @@ mod tests {
         for (name, want) in cases {
             assert_eq!(parse_level(name), want, "{name}");
         }
+    }
+
+    #[test]
+    fn the_form_open_switch_names_the_dropdown() {
+        let open = |name| {
+            DevAgent::parse(Vars { dialog: Some("1"), form_open: Some(name), ..vars() })
+                .unwrap()
+                .open
+        };
+        assert_eq!(open("model"), Some(Picker::Model));
+        assert_eq!(open("effort"), Some(Picker::Effort));
+        assert_eq!(open("permission"), None);
     }
 }

@@ -63,6 +63,17 @@ impl LaunchSpec {
     }
 }
 
+/// A model name the new-agent form offers beside the CLI's own, for a beta model no list knows yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomModel {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beta: bool,
+    /// The effort a tab on this model starts with unless one is picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 /// `[provider.<id>]`: what a new agent of that CLI opens with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderDefaults {
@@ -76,6 +87,23 @@ pub struct ProviderDefaults {
     pub account: Option<String>,
     #[serde(default, skip_serializing_if = "no_args")]
     pub extra_args: ArgList,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_models: Vec<CustomModel>,
+}
+
+impl ProviderDefaults {
+    /// The effort a custom model of this provider is listed with, if it is listed with one.
+    #[must_use]
+    pub fn custom_effort(&self, model: &str) -> Option<&str> {
+        let custom = self.custom_models.iter().find(|custom| custom.name == model)?;
+        custom.effort.as_deref().filter(|effort| !effort.is_empty())
+    }
+
+    /// The effort a model starts with when nobody picked one: its custom entry's, else the CLI's own default.
+    #[must_use]
+    pub fn model_effort(&self, agent: &str, model: &str) -> Option<&str> {
+        self.custom_effort(model).or_else(|| default_effort_for(agent, model))
+    }
 }
 
 impl Default for ProviderDefaults {
@@ -86,6 +114,7 @@ impl Default for ProviderDefaults {
             level: Level::Edits,
             account: None,
             extra_args: ArgList::default(),
+            custom_models: Vec::new(),
         }
     }
 }
@@ -117,6 +146,7 @@ impl LegacyProfile {
             level: self.level,
             account: self.account.clone(),
             extra_args: self.extra_args.clone(),
+            custom_models: Vec::new(),
         }
     }
 }
@@ -291,6 +321,12 @@ pub fn default_effort(model: &str) -> Option<&'static str> {
         .find_map(|(family, effort)| model.contains(family).then_some(effort))
 }
 
+/// The model names an agent's CLI is known to take, what the new-agent form lists before the custom ones.
+#[must_use]
+pub fn known_models(agent: &str) -> &'static [&'static str] {
+    if agent == "claude" { &["opus", "sonnet", "haiku"] } else { &[] }
+}
+
 /// `default_effort` for what an agent runs: only Claude's own models have one.
 #[must_use]
 pub fn default_effort_for(agent: &str, model: &str) -> Option<&'static str> {
@@ -362,6 +398,71 @@ mod tests {
     fn nothing_is_seeded_at_yolo() {
         let seeded = Providers::seeded(&found(&["claude", "codex", "gemini", "copilot"]));
         assert!(seeded.provider.values().all(|p| p.level != Level::Yolo));
+    }
+
+    const WITH_CUSTOM: &str = "[provider.claude]\nmodel = \"opus\"\n\
+        custom_models = [{ name = \"claude-next-beta\", beta = true, effort = \"high\" }, \
+        { name = \"claude-plain\" }]\n";
+
+    #[test]
+    fn custom_models_load_with_their_beta_flag_and_effort() {
+        let providers = Providers::parse(WITH_CUSTOM).unwrap();
+        let models = &providers.provider["claude"].custom_models;
+        assert_eq!(
+            models,
+            &[
+                CustomModel {
+                    name: "claude-next-beta".into(),
+                    beta: true,
+                    effort: Some("high".into())
+                },
+                CustomModel { name: "claude-plain".into(), beta: false, effort: None },
+            ]
+        );
+    }
+
+    #[test]
+    fn custom_models_survive_a_save_and_load() {
+        let providers = Providers::parse(WITH_CUSTOM).unwrap();
+        let (_home, paths) = saved("");
+        providers.save(&paths.profiles_file()).unwrap();
+        let text = std::fs::read_to_string(paths.profiles_file()).unwrap();
+        assert!(!text.contains("beta = false"), "{text}");
+        assert_eq!(Providers::load(&paths.profiles_file()), providers);
+    }
+
+    #[test]
+    fn a_file_without_custom_models_loads_unchanged_and_writes_no_key() {
+        let old = "[provider.claude]\nmodel = \"opus\"\neffort = \"medium\"\n";
+        let providers = Providers::parse(old).unwrap();
+        assert_eq!(providers.provider["claude"].custom_models, Vec::<CustomModel>::new());
+        let (_home, paths) = saved("");
+        providers.save(&paths.profiles_file()).unwrap();
+        let text = std::fs::read_to_string(paths.profiles_file()).unwrap();
+        assert!(!text.contains("custom_models"), "{text}");
+        assert_eq!(Providers::load(&paths.profiles_file()), providers);
+    }
+
+    #[test]
+    fn a_custom_models_effort_is_the_default_of_that_model() {
+        let defaults = &Providers::parse(WITH_CUSTOM).unwrap().provider["claude"];
+        let cases = [
+            ("claude-next-beta", Some("high")),
+            ("claude-plain", None),
+            ("opus", Some("medium")),
+            ("unlisted", None),
+        ];
+        for (model, want) in cases {
+            assert_eq!(defaults.model_effort("claude", model), want, "model {model:?}");
+        }
+    }
+
+    #[test]
+    fn only_claude_has_known_model_names() {
+        assert_eq!(known_models("claude"), ["opus", "sonnet", "haiku"]);
+        for agent in ["codex", "gemini", "copilot", "custom"] {
+            assert_eq!(known_models(agent), Vec::<&str>::new(), "{agent}");
+        }
     }
 
     #[test]

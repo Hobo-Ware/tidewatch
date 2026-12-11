@@ -106,6 +106,21 @@ fn name_and_branch_sit_side_by_side_until_the_pane_is_narrow() {
 }
 
 #[test]
+fn model_and_effort_share_a_row_until_the_pane_is_very_narrow() {
+    for (width, stacked) in
+        [(500.0, false), (326.0, false), (300.0, false), (299.0, true), (200.0, true)]
+    {
+        assert_eq!(pair_stacked(width), stacked, "{width}");
+        let area = Rect::from_min_size(pos2(5.0, 7.0), vec2(width, pair_height(width)));
+        let (model, effort) = pair_rects(area);
+        disjoint(&[("model", model), ("effort", effort)]);
+        assert!(area.contains_rect(model) && area.contains_rect(effort), "{width}");
+        assert_eq!(effort.top() > model.top(), stacked, "{width}");
+        assert_eq!(model.bottom().max(effort.bottom()), area.bottom(), "{width}");
+    }
+}
+
+#[test]
 fn a_taken_name_makes_its_block_taller_by_the_problem_line() {
     for width in [300.0, 500.0] {
         assert_eq!(fields_height(width, true) - fields_height(width, false), 2.0 + PROBLEM_H);

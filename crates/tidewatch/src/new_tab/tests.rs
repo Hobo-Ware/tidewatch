@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 
 use tidewatch_core::agents::{AgentOverride, ArgList, LevelOverrides};
-use tidewatch_core::providers::{ProviderDefaults, Providers};
+use tidewatch_core::providers::{CustomModel, ProviderDefaults, Providers};
 
 use tidewatch_core::prefs::{NewTabPrefs, StartFrom};
 
@@ -757,4 +757,128 @@ fn a_draft_names_its_staging_folder_by_its_own_seed() {
     let one = NewTab::open(Group::Repo, "web".into(), PathBuf::from("/w"), Vec::new(), None, 7);
     let two = NewTab::open(Group::Repo, "web".into(), PathBuf::from("/w"), Vec::new(), None, 8);
     assert_eq!((one.draft_key(), two.draft_key()), (7, 8));
+}
+
+fn with_custom_models() -> Catalog {
+    with_defaults_for(|providers| {
+        providers.provider.get_mut("claude").unwrap().custom_models = vec![
+            CustomModel {
+                name: "claude-next-beta".into(),
+                beta: true,
+                effort: Some("high".into()),
+            },
+            CustomModel { name: "claude-plain".into(), beta: false, effort: None },
+        ];
+    })
+}
+
+#[test]
+fn the_model_menu_lists_default_first_then_the_known_names_then_the_custom_ones() {
+    let catalog = with_custom_models();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    let menu = state.model_menu(&catalog);
+    assert_eq!(menu.pick, ModelPick::Default);
+    assert_eq!(menu.default_name, "opus");
+    assert_eq!(menu.known, ["opus", "sonnet", "haiku"]);
+    let custom: Vec<(&str, bool)> =
+        menu.custom.iter().map(|model| (model.name.as_str(), model.beta)).collect();
+    assert_eq!(custom, [("claude-next-beta", true), ("claude-plain", false)]);
+
+    state.set_model("sonnet", &catalog);
+    assert_eq!(state.model_menu(&catalog).pick, ModelPick::Named("sonnet".into()));
+    state.reset_model();
+    assert_eq!(state.model_menu(&catalog).pick, ModelPick::Default);
+    assert_eq!(state.model(&catalog), "opus", "Default is the provider's model again");
+}
+
+#[test]
+fn an_agent_with_no_known_names_and_no_custom_ones_has_only_default() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    state.select_id("codex", &catalog);
+    let menu = state.model_menu(&catalog);
+    assert_eq!((menu.known, menu.custom), (Vec::<String>::new(), Vec::new()));
+    assert_eq!(menu.default_name, "");
+}
+
+#[test]
+fn a_typed_model_name_still_launches_as_typed() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    state.set_model("  my-private-model ", &catalog);
+    assert_eq!(state.model_menu(&catalog).pick, ModelPick::Named("  my-private-model ".into()));
+    let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
+    assert_eq!(request.spec.model.as_deref(), Some("my-private-model"));
+}
+
+#[test]
+fn an_effort_nobody_picked_follows_the_model_and_a_picked_one_stays() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    assert_eq!(state.effort(&catalog), "", "the model's own default is not a pick");
+    assert_eq!(state.effort_default(&catalog).as_deref(), Some("medium"));
+    state.set_model("sonnet", &catalog);
+    assert_eq!(state.effort(&catalog), "");
+    assert_eq!(state.effort_default(&catalog).as_deref(), Some("high"));
+    assert_eq!(state.launch(&catalog).unwrap().effective_effort(), Some("high"));
+
+    state.set_effort("max", &catalog);
+    state.set_model("haiku", &catalog);
+    assert_eq!(state.effort(&catalog), "max", "picked on purpose, so the model change keeps it");
+    let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
+    assert_eq!(request.spec.effort.as_deref(), Some("max"));
+
+    state.set_effort("", &catalog);
+    assert_eq!(state.effort(&catalog), "");
+    assert_eq!(state.launch(&catalog).unwrap().effective_effort(), Some("xhigh"));
+}
+
+#[test]
+fn the_effort_picked_for_one_agent_does_not_follow_to_another() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    state.set_effort("low", &catalog);
+    state.select_id("copilot", &catalog);
+    assert_eq!(state.effort(&catalog), "");
+    state.select_id("claude", &catalog);
+    assert_eq!(state.effort(&catalog), "low", "the pick was for this agent");
+}
+
+#[test]
+fn a_custom_models_effort_is_its_default_until_one_is_picked() {
+    let catalog = with_custom_models();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    state.set_model("claude-next-beta", &catalog);
+    assert_eq!(state.effort(&catalog), "", "the listed effort is the model's default, not a pick");
+    assert_eq!(state.effort_default(&catalog).as_deref(), Some("high"));
+    let Ok(Request::Agent(request)) = state.start_request(&catalog, None) else { panic!() };
+    assert_eq!(request.spec.effort.as_deref(), Some("high"));
+
+    state.set_effort("low", &catalog);
+    assert_eq!(state.effort(&catalog), "low");
+    state.set_effort("", &catalog);
+    assert_eq!(state.effort(&catalog), "");
+    let launch = state.launch(&catalog).unwrap();
+    assert_eq!(
+        launch.effort.as_deref(),
+        Some("high"),
+        "Default on a custom model is its listed effort"
+    );
+
+    state.set_model("claude-plain", &catalog);
+    assert_eq!(state.effort(&catalog), "");
+    assert_eq!(state.effort_default(&catalog), None);
+}
+
+#[test]
+fn an_agent_whose_cli_takes_no_effort_never_launches_one() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, None);
+    assert!(state.supports_effort(&catalog));
+    state.select_id("gemini", &catalog);
+    assert!(!state.supports_effort(&catalog));
+    state.set_effort("max", &catalog);
+    assert_eq!(state.launch(&catalog).unwrap().effort, None);
+    state.select_id("codex", &catalog);
+    assert!(state.supports_effort(&catalog));
 }

@@ -60,8 +60,8 @@ pub(crate) fn markdown() -> String {
          macOS uses Cmd. Every command except the dialog keys and the bare keys of the file view is also in the \
          command palette. Esc, Up, Down, [ and ] only work while a file's diff is open in the right \
          pane's History tab, and never while a note is being typed; in the terminal they go to \
-         the shell. In the form of a new tab, A and S pick Agent or Shell, 1 to 9 pick a \
-         card, Left and Right change the permission level and Esc closes the tab, all while no \
+         the shell. In the form of a new tab, A and S pick Agent or Shell, M and E open the Model and \
+         Effort dropdowns, 1 to 9 pick a card, Left and Right change the permission level and Esc closes the tab, all while no \
          text field has the keyboard; Enter or / then moves into the message box, and Esc leaves \
          a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed. \
          Cmd+T (Ctrl+Shift+T on Linux) always starts a new agent, also while a repo's terminal is \

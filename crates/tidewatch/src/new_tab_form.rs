@@ -13,10 +13,11 @@ use crate::brand;
 use crate::catalog::Catalog;
 use crate::closed_state::Row as ClosedRow;
 use crate::closed_view::{self, Picked};
-use crate::new_tab::{Kind, NameCheck, NewTab, Request, level_hint, level_refusal};
+use crate::new_tab::{Kind, NameCheck, NewTab, Picker, Request, level_hint, level_refusal};
 use crate::new_tab_fields::{self, NameEdit, text_box};
 use crate::new_tab_lane;
 use crate::new_tab_layout::{self as layout, Above, LABEL_GAP, LABEL_H, SECTION_GAP};
+use crate::new_tab_pickers::{self, ModelEdit};
 use crate::repo_base::RepoFacts;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{
@@ -44,6 +45,8 @@ pub(crate) enum Out {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Placed {
     pub(crate) lane: Option<Rect>,
+    pub(crate) model: Option<Rect>,
+    pub(crate) effort: Option<Rect>,
     pub(crate) permission: Option<Rect>,
     pub(crate) level_note: Option<Rect>,
     pub(crate) name: Option<Rect>,
@@ -84,7 +87,7 @@ fn start(state: &mut NewTab, catalog: &Catalog, facts: Option<&RepoFacts>) -> Op
     }
 }
 
-/// The keys of the form. Cmd+Enter starts from anywhere in it; the bare keys (A, M, S, 1-9, Up, Down,
+/// The keys of the form. Cmd+Enter starts from anywhere in it; the bare keys (A, S, R, M, E, 1-9, Up, Down,
 /// Left, Right, Esc) are only read while no text field has the keyboard. Enter and `/` then hand
 /// the keyboard to the message box. Esc that closes a dropdown or takes the keyboard from a widget does
 /// only that, and an Esc with neither to do closes the draft.
@@ -116,6 +119,14 @@ fn keys(
         }
     }
     let popup_open = egui::Popup::is_any_open(ctx);
+    if state.kind() == Kind::Agent && !popup_open {
+        if pressed(ctx, Key::M) {
+            state.open_picker = Some(Picker::Model);
+        }
+        if pressed(ctx, Key::E) {
+            state.open_picker = Some(Picker::Effort);
+        }
+    }
     if !popup_open {
         if pressed(ctx, Key::ArrowUp) {
             state.select(state.selected().saturating_sub(1), catalog);
@@ -297,7 +308,7 @@ impl<'a> Content<'a> {
     fn above(&self, ui: &Ui, width: f32) -> Above {
         let mut above = Above::default();
         if self.has_permission {
-            above.model = layout::field_block_h();
+            above.model = layout::pair_height(width);
             let control =
                 segmented::inline_or_chips_height(ui, &Level::ALL.map(Level::label), width);
             let description =
@@ -468,7 +479,9 @@ fn pane(
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
             let width = plan.content_w;
             if has_permission {
-                model(ui, state, catalog);
+                let (model, effort) = pickers(ui, state, catalog);
+                placed.model = Some(model);
+                placed.effort = Some(effort);
                 ui.add_space(SECTION_GAP);
                 let (control, note) =
                     permission(ui, state, catalog, level_note.as_deref(), level_reserved);
@@ -524,11 +537,36 @@ fn message(ui: &mut Ui, state: &mut NewTab, height: f32) -> Rect {
     rect
 }
 
-fn model(ui: &mut Ui, state: &mut NewTab, catalog: &Catalog) {
-    let default = state.selected_defaults(catalog).and_then(|spec| spec.model).unwrap_or_default();
-    if let Some(text) = new_tab_fields::model_field(ui, &state.model(catalog), &default) {
-        state.set_model(&text, catalog);
+/// The Model and Effort dropdowns side by side, or one over the other in a narrow pane.
+fn pickers(ui: &mut Ui, state: &mut NewTab, catalog: &Catalog) -> (Rect, Rect) {
+    let width = ui.available_width();
+    let area = Rect::from_min_size(ui.cursor().min, vec2(width, layout::pair_height(width)));
+    let (model_rect, effort_rect) = layout::pair_rects(area);
+    let mut left = ui.new_child(UiBuilder::new().max_rect(model_rect));
+    let mut right = ui.new_child(UiBuilder::new().max_rect(effort_rect));
+    left.spacing_mut().item_spacing = vec2(8.0, 0.0);
+    right.spacing_mut().item_spacing = vec2(8.0, 0.0);
+    let open = state.open_picker.take();
+    let menu = state.model_menu(catalog);
+    let (model_at, model) =
+        new_tab_pickers::model_field(&mut left, &menu, open == Some(Picker::Model));
+    let (effort_at, effort) = new_tab_pickers::effort_field(
+        &mut right,
+        state.supports_effort(catalog),
+        &state.effort(catalog),
+        state.effort_default(catalog).as_deref(),
+        open == Some(Picker::Effort),
+    );
+    match model {
+        Some(ModelEdit::Default) => state.reset_model(),
+        Some(ModelEdit::Named(name)) => state.set_model(&name, catalog),
+        None => {}
     }
+    if let Some(effort) = effort {
+        state.set_effort(&effort, catalog);
+    }
+    ui.allocate_rect(area, Sense::hover());
+    (model_at, effort_at)
 }
 
 /// The Account row, shown only when the agent has an account to pick. Whether it drew.

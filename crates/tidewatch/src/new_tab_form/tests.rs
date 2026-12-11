@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
 use tidewatch_core::prefs::NewTabPrefs;
-use tidewatch_core::providers::{ProviderDefaults, Providers};
+use tidewatch_core::providers::{CustomModel, ProviderDefaults, Providers};
+
+use crate::new_tab_pickers::{effort_menu_id, model_menu_id};
 
 use super::*;
 use crate::new_tab::Group;
@@ -458,6 +460,8 @@ fn the_form_draws_with_no_providers_loaded() {
 fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
     [
         ("lane", placed.lane),
+        ("model", placed.model),
+        ("effort", placed.effort),
         ("permission", placed.permission),
         ("level note", placed.level_note),
         ("name", placed.name),
@@ -861,4 +865,183 @@ fn text_dragged_over_in_the_message_box_stays_selected_while_no_file_arrives() {
     harness.state.insert_files(&harness.ctx, Vec::new());
     harness.frame(Vec::new());
     assert!(selected(&harness), "an empty insert keeps the selection");
+}
+
+fn text_center(harness: &Harness, text: &str) -> egui::Pos2 {
+    harness
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(shape.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("nothing painted {text:?}"))
+}
+
+fn open_model(harness: &mut Harness) {
+    let at = harness.placed().model.expect("the model field").center();
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(egui::Popup::is_id_open(&harness.ctx, model_menu_id()));
+}
+
+fn open_effort(harness: &mut Harness) {
+    let at = harness.placed().effort.expect("the effort field").center();
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(egui::Popup::is_id_open(&harness.ctx, effort_menu_id()));
+}
+
+fn with_custom_models(harness: &mut Harness) {
+    let mut providers = harness.catalog.defaults().unwrap().clone();
+    providers.provider.get_mut("claude").unwrap().custom_models = vec![
+        CustomModel { name: "claude-next-beta".into(), beta: true, effort: Some("high".into()) },
+        CustomModel { name: "claude-plain".into(), beta: false, effort: None },
+    ];
+    harness.catalog.set_providers(providers);
+    harness.frame(Vec::new());
+}
+
+#[test]
+fn model_and_effort_sit_side_by_side_above_permission_and_stack_in_a_narrow_pane() {
+    let wide = Harness::new(Group::Repo).placed();
+    let (model, effort, permission) =
+        (wide.model.unwrap(), wide.effort.unwrap(), wide.permission.unwrap());
+    assert!(model.right() < effort.left() && model.top() == effort.top());
+    assert!(model.bottom() < permission.top());
+    let narrow = Harness::sized(Group::Repo, 500.0, 900.0).placed();
+    let (model, effort) = (narrow.model.unwrap(), narrow.effort.unwrap());
+    assert!(model.bottom() < effort.top() && model.left() == effort.left());
+}
+
+#[test]
+fn m_opens_the_model_dropdown_and_e_the_effort_one_while_no_text_field_has_the_keyboard() {
+    let mut harness = Harness::unfocused(Group::Repo);
+    harness.press(Key::M);
+    assert!(egui::Popup::is_id_open(&harness.ctx, model_menu_id()));
+    assert_eq!(harness.press(Key::Escape), None);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    harness.press(Key::E);
+    assert!(egui::Popup::is_id_open(&harness.ctx, effort_menu_id()));
+}
+
+#[test]
+fn m_and_e_are_left_to_a_focused_text_field() {
+    let mut harness = Harness::in_the_box(Group::Repo);
+    harness.frame(vec![Event::Text("me".into()), key(Key::M), key(Key::E)]);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(harness.state.text().contains("me"));
+}
+
+#[test]
+fn e_does_nothing_for_a_cli_with_no_effort_flag() {
+    let mut harness = Harness::unfocused(Group::Repo);
+    harness.state.select_id("gemini", &harness.catalog);
+    harness.frame(Vec::new());
+    harness.press(Key::E);
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert!(painted(&harness).iter().any(|text| text == "not supported by this CLI"));
+    let at = harness.placed().effort.unwrap().center();
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+}
+
+#[test]
+fn picking_a_model_row_changes_the_launch_and_default_goes_back() {
+    let mut harness = Harness::new(Group::Repo);
+    open_model(&mut harness);
+    let rows = painted(&harness);
+    assert!(
+        ["Default", "opus", "sonnet", "haiku"]
+            .iter()
+            .all(|name| rows.contains(&(*name).to_owned()))
+    );
+    let at = text_center(&harness, "sonnet");
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    assert_eq!(harness.state.model(&harness.catalog), "sonnet");
+    let Request::Agent(request) =
+        started(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]))
+    else {
+        panic!("agent request")
+    };
+    assert_eq!(request.spec.model.as_deref(), Some("sonnet"));
+    assert_eq!(request.spec.effective_effort(), Some("high"), "untouched effort follows the model");
+
+    open_model(&mut harness);
+    let at = text_center(&harness, "Default");
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert_eq!(harness.state.model(&harness.catalog), "opus");
+}
+
+#[test]
+fn a_name_typed_in_the_model_dropdown_is_used_as_typed_and_the_menu_closes() {
+    let mut harness = Harness::new(Group::Repo);
+    open_model(&mut harness);
+    assert!(harness.typing(), "the typing line takes the keyboard when the menu opens");
+    harness.type_text("my-beta-model");
+    harness.press(Key::Enter);
+    harness.frame(Vec::new());
+    assert_eq!(harness.state.model(&harness.catalog), "my-beta-model");
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+}
+
+#[test]
+fn an_empty_typed_name_picks_nothing() {
+    let mut harness = Harness::new(Group::Repo);
+    open_model(&mut harness);
+    harness.press(Key::Enter);
+    assert_eq!(harness.state.model(&harness.catalog), "opus");
+}
+
+#[test]
+fn custom_models_are_listed_under_custom_with_a_beta_chip_and_bring_their_effort() {
+    let mut harness = Harness::new(Group::Repo);
+    with_custom_models(&mut harness);
+    open_model(&mut harness);
+    let rows = painted(&harness);
+    for want in ["CUSTOM", "claude-next-beta", "claude-plain", "Beta"] {
+        assert!(rows.contains(&want.to_owned()), "{want} in {rows:?}");
+    }
+    assert_eq!(
+        rows.iter().filter(|text| *text == "Beta").count(),
+        1,
+        "only the beta one is tagged"
+    );
+    let at = text_center(&harness, "claude-next-beta");
+    harness.click(at);
+    harness.frame(Vec::new());
+    let Request::Agent(request) =
+        started(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]))
+    else {
+        panic!("agent request")
+    };
+    assert_eq!(request.spec.model.as_deref(), Some("claude-next-beta"));
+    assert_eq!(request.spec.effort.as_deref(), Some("high"));
+    assert!(painted(&harness).iter().any(|text| text == "Default (high)"));
+}
+
+#[test]
+fn the_effort_dropdown_lists_the_six_with_the_real_default_and_a_pick_goes_into_the_launch() {
+    let mut harness = Harness::new(Group::Repo);
+    open_effort(&mut harness);
+    let rows = painted(&harness);
+    for want in ["Default (medium)", "Low", "Medium", "High", "Extra high", "Max"] {
+        assert!(rows.contains(&want.to_owned()), "{want} in {rows:?}");
+    }
+    let at = text_center(&harness, "Max");
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(!egui::Popup::is_any_open(&harness.ctx));
+    let Request::Agent(request) =
+        started(harness.frame(vec![key_with(Key::Enter, Modifiers::COMMAND)]))
+    else {
+        panic!("agent request")
+    };
+    assert_eq!(request.spec.effort.as_deref(), Some("max"));
 }
