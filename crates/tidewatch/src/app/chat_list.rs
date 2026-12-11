@@ -1,6 +1,6 @@
-//! The chat list, the window's left column: Today, then a folding section per repo with its
-//! pinned main row and its tabs as chat rows (a head's `···` menu acts on its repo), the Open
-//! repo... row after the last section, and the New agent button.
+//! The chat list, the window's left column: Today, then a folding section per repo with its tabs
+//! as chat rows (a head's `···` menu acts on its repo, an agent that needs you is marked in its
+//! own place), and a footer that holds every way to add: New agent and the `+` menu.
 
 use std::sync::Arc;
 
@@ -20,26 +20,29 @@ use crate::brand;
 use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::pane::{Body, FirstPrompt, Pane};
-use crate::progress_model::{TabRing, position, tab_ring};
+use crate::progress_model::{TabRing, short_position, tab_ring};
+use crate::reader_view::ellipsized;
 use crate::repo_terminal;
-use crate::screen_kit::{Size, body, heading, primary_button_keyed};
+use crate::screen_kit::{
+    Size, body, heading, icon_button, keyed_button_width, paint_caps, primary_button_keyed,
+};
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
 use crate::{agent_status_line, overview_view, status_view};
+use stdusk_egui::ui::icons;
 
 mod repo_menu;
 mod terminal_button;
 
 pub(crate) const LIST_W: f32 = 248.0;
 pub(crate) const ROW_H: f32 = 46.0;
-/// A row that also shows where the agent's plan stands.
-const ROW_H_PLAN: f32 = 62.0;
 const HEAD_H: f32 = 28.0;
+const HEAD_GAP: f32 = 12.0;
 const PAD_X: i8 = 8;
 const PAD_Y: i8 = 8;
 const ROW_RADIUS: u8 = 9;
 const ROW_INSET: f32 = 8.0;
-const FACE: f32 = 28.0;
+const FACE: f32 = 24.0;
 const FACE_GAP: f32 = 10.0;
 const TITLE_PX: f32 = 14.0;
 const LINE_PX: f32 = 12.0;
@@ -51,9 +54,14 @@ const CARET: f32 = 4.0;
 const HEAD_PX: f32 = 12.0;
 const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
-const FOOTER_H: f32 = 64.0;
-const DOCK_GAP: f32 = 4.0;
+const FOOTER_H: f32 = 56.0;
+const DOCK_GAP: f32 = 12.0;
+const NEEDS_EDGE: f32 = 3.0;
+const NEEDS_TINT: f32 = 0.1;
+const SHORT_ROW_H: f32 = 32.0;
+const FOLD_DONE_FROM: usize = 3;
 const NEW_AGENT: &str = "New agent";
+const EMPTY_LINE: &str = "No agents yet";
 const DRAFT_LINE: &str = "New tab, nothing starts until Start";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
@@ -73,10 +81,7 @@ pub(crate) struct TabExtras<'a> {
     pub(crate) tip: Option<Box<dyn Fn() -> TabTip + 'a>>,
     pub(crate) avatar: Option<Arc<Avatar>>,
     pub(crate) can_draw: bool,
-    /// The line under the title: the lead job's `21% · 1h 52m`, else the status in words.
     pub(crate) line: String,
-    /// Where the agent's report puts it in its plan: `Build \u{b7} stage 2 of 4`.
-    pub(crate) plan: Option<String>,
     /// The lead job's share done and whether it stalled, drawn as a ring at the row's end.
     pub(crate) ring: Option<(f32, bool)>,
 }
@@ -88,6 +93,7 @@ pub(crate) struct Section {
     pub(crate) folded: bool,
     /// The repo's `>_` button: whether its terminal is on show and what its shells did.
     pub(crate) terminal: terminal_button::State,
+    pub(crate) done_shown: bool,
 }
 
 /// The Today row at the top.
@@ -101,16 +107,16 @@ pub(crate) struct Today<'a> {
 pub(crate) struct ListOut {
     /// Each drawn tab row with its index in the whole list.
     pub(crate) rows: Vec<(usize, Rect)>,
-    /// The group whose section head was clicked.
     pub(crate) fold: Option<usize>,
     pub(crate) today: bool,
+    pub(crate) next_needs: bool,
     pub(crate) new_tab: bool,
-    /// The group whose `>_` button was clicked.
     pub(crate) terminal: Option<usize>,
     /// What a section head's menu asked for, and for which repo.
     pub(crate) repo: Option<(usize, repo_menu::Pick)>,
-    /// Which add row at the end of the list was clicked.
     pub(crate) add: Option<Add>,
+    pub(crate) empty: Option<usize>,
+    pub(crate) done_fold: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +176,12 @@ impl Tidewatch {
         if out.new_tab {
             frame.actions.push(Action::New);
         }
+        if out.next_needs {
+            self.next_needs(ui.ctx());
+        }
+        if let Some(group) = out.empty {
+            frame.actions.extend([Action::ShowGroup(group), Action::New]);
+        }
         if out.terminal.is_some() {
             frame.terminal = out.terminal;
         }
@@ -189,6 +201,18 @@ impl Tidewatch {
             let dir = self.workspaces[group].dir().to_path_buf();
             self.today_folds.flip(&dir, Fold::ChatsFolded);
         }
+        if let Some(group) = out.done_fold {
+            let dir = self.workspaces[group].dir().to_path_buf();
+            self.today_folds.flip(&dir, Fold::DoneShown);
+        }
+    }
+
+    pub(super) fn next_needs(&mut self, ctx: &egui::Context) {
+        let Some(index) = next_needing(&self.tabs) else { return };
+        self.overview = false;
+        self.settings = None;
+        reveal(ctx, self.tabs.items()[index].id);
+        self.dispatch(Action::Select(index), ctx);
     }
 
     fn sections(&self) -> Vec<Section> {
@@ -206,6 +230,7 @@ impl Tidewatch {
                         mark: self.terminals.mark(ids),
                     },
                     folded: self.today_folds.has(workspace.dir(), Fold::ChatsFolded),
+                    done_shown: self.today_folds.has(workspace.dir(), Fold::DoneShown),
                     label: workspace.chip_label(),
                 }
             })
@@ -242,8 +267,12 @@ impl Tidewatch {
         let status = agent.map_or_else(String::new, |agent| {
             status_words(agent.first_prompt, agent.run.status(), agent.run.shown_tone())
         });
-        let line = row_line(board.and_then(|board| lane_line(board, now_ms, job_agent)), status);
-        let plan = self.progress.ledger(id).and_then(|known| position(&known.ledger));
+        let telling = agent.is_some_and(|agent| {
+            says_more_than_its_dot(agent.first_prompt, agent.run.shown_tone())
+        });
+        let plan = self.progress.ledger(id).and_then(|known| short_position(&known.ledger));
+        let job_line = board.and_then(|board| lane_line(board, now_ms, job_agent));
+        let line = row_line([telling.then(|| status.clone()), plan, job_line], status);
         TabExtras {
             tip: Some(Box::new(move || TabTip {
                 ring: self
@@ -260,7 +289,6 @@ impl Tidewatch {
             avatar: self.avatar_live.get(id).cloned(),
             can_draw,
             line,
-            plan,
             ring: job.map(|job| (job.fraction, job.stalled)),
         }
     }
@@ -310,9 +338,42 @@ pub(crate) fn status_words(first_prompt: FirstPrompt, status: &AgentStatus, show
     }
 }
 
-/// A chat row's second line: the lead job's line when a job runs, else the status in words.
-pub(crate) fn row_line(job: Option<String>, status: String) -> String {
-    job.unwrap_or(status)
+/// A chat row's one line under its title: the status only when the dot does not say it already,
+/// then where the plan stands, then the lead job; the status in words when none of them is there.
+pub(crate) fn row_line(parts: [Option<String>; 3], status: String) -> String {
+    let shown: Vec<String> = parts.into_iter().flatten().filter(|part| !part.is_empty()).collect();
+    if shown.is_empty() { status } else { shown.join(" \u{b7} ") }
+}
+
+pub(crate) fn says_more_than_its_dot(first_prompt: FirstPrompt, shown: Tone) -> bool {
+    agent_status_line::is_ready(first_prompt, shown)
+        || !matches!(shown, Tone::Working | Tone::Done | Tone::Shell)
+}
+
+fn finished<T>(pane: &Pane<T>) -> bool {
+    pane.agent.as_ref().is_some_and(|agent| {
+        let tone = agent.run.shown_tone();
+        tone == Tone::Done && !agent_status_line::is_ready(agent.first_prompt, tone)
+    })
+}
+
+pub(crate) fn next_needing<T>(tabs: &Tabs<Pane<T>>) -> Option<usize> {
+    let count = tabs.items().len();
+    (1..=count)
+        .map(|step| (tabs.active() + step) % count)
+        .find(|&index| needs_you(&tabs.items()[index].pane))
+}
+
+fn reveal_id() -> Id {
+    Id::new("chat-list-reveal")
+}
+
+pub(crate) fn reveal(ctx: &egui::Context, id: u64) {
+    ctx.data_mut(|data| data.insert_temp(reveal_id(), id));
+}
+
+fn take_reveal(ctx: &egui::Context) -> Option<u64> {
+    ctx.data_mut(|data| data.remove_temp::<u64>(reveal_id()))
 }
 
 /// A drawn row: its place in the whole list and where it sits on screen.
@@ -331,32 +392,26 @@ where
 {
     let mut out = ListOut::default();
     let full = ui.available_rect_before_wrap();
-    if today_row(ui, &inputs.today).clicked() {
-        out.today = true;
-    }
+    let today = today_row(ui, &inputs.today);
+    out.today = today.row;
+    out.next_needs = today.count;
     ui.add_space(4.0);
     repo_menu::forget_placed(ui.ctx());
     let dock_top = full.bottom() - FOOTER_H;
     let rows_h = (dock_top - DOCK_GAP - ui.next_widget_position().y).max(ROW_H);
+    let revealed = take_reveal(ui.ctx());
     let mut drag = None;
-    egui::ScrollArea::vertical()
+    let mut waiting = Vec::new();
+    let scroll = egui::ScrollArea::vertical()
         .id_salt("chat-list-scroll")
         .auto_shrink([false, false])
         .max_height(rows_h)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            let floated = floated(inputs.tabs);
-            if !floated.is_empty() {
-                needs_head(ui, floated.len());
-                for &index in &floated {
-                    let selected = index == inputs.tabs.active() && !inputs.today.on;
-                    let shown = chat_row(ui, inputs, index, selected, actions);
-                    out.rows.push((index, shown.rect));
-                }
-            }
+            let several = inputs.sections.len() > 1;
             for section in inputs.sections {
-                let several = inputs.sections.len() > 1;
-                let head = section_head(ui, section, inputs.tabs, (&floated, several));
+                let rows = section_rows(inputs.tabs, section);
+                let head = section_head(ui, section, &rows, several);
                 if head.fold {
                     out.fold = Some(section.group);
                 }
@@ -366,19 +421,17 @@ where
                 if let Some(pick) = head.pick {
                     out.repo = Some((section.group, pick));
                 }
-                if section.folded {
-                    continue;
-                }
                 let mut slots = Vec::new();
-                for (index, tab) in inputs.tabs.in_group(section.group) {
+                for &index in &rows.shown {
                     let selected = index == inputs.tabs.active() && !inputs.today.on;
-                    if floated.contains(&index) {
-                        continue;
-                    }
-                    if repo_terminal::is_shell(&tab.pane) {
-                        continue;
-                    }
+                    let tab = &inputs.tabs.items()[index];
                     let shown = chat_row(ui, inputs, index, selected, actions);
+                    if revealed == Some(tab.id) {
+                        ui.scroll_to_rect(shown.rect, Some(egui::Align::Center));
+                    }
+                    if needs_you(&tab.pane) {
+                        waiting.push((tab.id, shown.rect));
+                    }
                     if shown.dragging
                         && let Some(pointer) = shown.pointer
                     {
@@ -393,40 +446,93 @@ where
                     drag_feedback(ui, &slots, from, y, actions);
                     drag = None;
                 }
-            }
-            ui.add_space(6.0);
-            if repo_menu::open_row(ui).clicked() {
-                out.add = Some(Add::Repo);
-            }
-            if repo_menu::task_row(ui).clicked() {
-                out.add = Some(Add::Task);
+                if section.folded {
+                    continue;
+                }
+                if rows.agents == 0 && empty_row(ui).clicked() {
+                    out.empty = Some(section.group);
+                }
+                let foldable =
+                    rows.done_folded > 0 || (section.done_shown && rows.done >= FOLD_DONE_FROM);
+                if foldable && done_row(ui, rows.done, rows.done_folded == 0).clicked() {
+                    out.done_fold = Some(section.group);
+                }
             }
         });
-    out.new_tab = footer(ui, full);
+    if let Some(id) = needs_pill(ui, scroll.inner_rect, &waiting) {
+        reveal(ui.ctx(), id);
+    }
+    let footer = footer(ui, full);
+    out.new_tab = footer.new_tab;
+    out.add = footer.add;
     out
 }
 
-/// The agent tabs that need the owner, in tab order: they sit in one section at the top of the
-/// list whatever their repo, and go back to their own section once they stop asking.
-fn floated<T>(tabs: &Tabs<Pane<T>>) -> Vec<usize> {
-    tabs.items()
-        .iter()
-        .enumerate()
-        .filter(|(_, tab)| !tab.pinned && needs_you(&tab.pane))
-        .map(|(index, _)| index)
-        .collect()
+struct SectionRows {
+    shown: Vec<usize>,
+    agents: usize,
+    waiting: usize,
+    done: usize,
+    done_folded: usize,
 }
 
-fn needs_head(ui: &mut egui::Ui, count: usize) {
-    ui.add_space(6.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
-    let galley = ui.painter().layout_no_wrap(
-        format!("NEEDS YOU \u{b7} {count}"),
-        heading(HEAD_PX),
-        brand::needs(),
-    );
-    let at = pos2(rect.left() + ROW_INSET + CARET, rect.center().y - galley.size().y / 2.0);
-    ui.painter().galley(at, galley, brand::needs());
+fn section_rows<T>(tabs: &Tabs<Pane<T>>, section: &Section) -> SectionRows {
+    let all = repo_terminal::others(tabs, section.group);
+    let waiting = all.iter().filter(|&&index| needs_you(&tabs.items()[index].pane)).count();
+    let done = all.iter().filter(|&&index| finished(&tabs.items()[index].pane)).count();
+    let fold_done = !section.done_shown && done >= FOLD_DONE_FROM;
+    let keeps = |index: usize| {
+        let pane = &tabs.items()[index].pane;
+        if section.folded {
+            needs_you(pane)
+        } else {
+            !(fold_done && finished(pane) && index != tabs.active())
+        }
+    };
+    let shown: Vec<usize> = all.iter().copied().filter(|&index| keeps(index)).collect();
+    let done_folded = if section.folded || !fold_done { 0 } else { all.len() - shown.len() };
+    SectionRows { shown, agents: all.len(), waiting, done, done_folded }
+}
+
+/// A pill at the list's bottom or top edge while a row that needs the owner is scrolled out of
+/// sight; a click asks for that row to be scrolled into view.
+fn needs_pill(ui: &mut egui::Ui, clip: Rect, waiting: &[(u64, Rect)]) -> Option<u64> {
+    let below: Vec<u64> = waiting
+        .iter()
+        .filter(|(_, rect)| rect.center().y > clip.bottom())
+        .map(|(id, _)| *id)
+        .collect();
+    let above: Vec<u64> = waiting
+        .iter()
+        .filter(|(_, rect)| rect.center().y < clip.top())
+        .map(|(id, _)| *id)
+        .collect();
+    let mut picked = None;
+    for (ids, at_bottom) in [(below, true), (above, false)] {
+        let Some(&first) = (if at_bottom { ids.first() } else { ids.last() }) else { continue };
+        let word = if at_bottom { "below" } else { "above" };
+        let text = format!("{} {word}", ids.len());
+        let galley = ui.painter().layout_no_wrap(text, heading(LINE_PX), brand::sidebar());
+        let size = galley.size() + vec2(20.0, 8.0);
+        let y = if at_bottom { clip.bottom() - size.y - 6.0 } else { clip.top() + 6.0 };
+        let rect = Rect::from_min_size(pos2(clip.center().x - size.x / 2.0, y), size);
+        let resp = ui.interact(rect, Id::new(("needs-pill", at_bottom)), Sense::click());
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            Id::new(("needs-pill-layer", at_bottom)),
+        ));
+        painter.rect_filled(rect, CornerRadius::same(u8::MAX), brand::needs());
+        painter.galley(rect.center() - galley.size() / 2.0, galley, brand::sidebar());
+        let label = if ids.len() == 1 { "agent needs" } else { "agents need" };
+        if resp
+            .on_hover_text(format!("{} {label} you {word}", ids.len()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            picked = Some(first);
+        }
+    }
+    picked
 }
 
 fn drag_feedback(ui: &egui::Ui, slots: &[Slot], from: usize, y: f32, actions: &mut Vec<Action>) {
@@ -464,14 +570,16 @@ where
     let tab = &inputs.tabs.items()[index];
     let agent = tab.pane.agent.as_ref();
     let draft = matches!(tab.pane.body, Body::Draft(_));
-    let TabExtras { tip, avatar, can_draw, line, plan, ring } =
+    let TabExtras { tip, avatar, can_draw, line, ring } =
         agent.map_or_default(|_| (inputs.extras)(tab.id));
-    let height = if plan.is_some() { ROW_H_PLAN } else { ROW_H };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let resp = ui.interact(rect, Id::new(("chat-row", tab.id)), Sense::click_and_drag());
     let hovered = resp.contains_pointer();
     let painter = ui.painter().clone();
     row_look(&painter, rect, selected, hovered);
+    if needs_you(&tab.pane) {
+        paint_needs(&painter, rect, selected || hovered);
+    }
     let face = agent.map(|agent| Face::of(&agent.agent_name, &agent.run.agent_id, avatar));
     let face_rect = face_rect(rect);
     match &face {
@@ -487,7 +595,16 @@ where
     let label = crate::tab_title::label(agent, &tab.title);
     let second = if agent.is_some() { line } else { DRAFT_LINE.to_owned() };
     let text_right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
-    paint_lines(&painter, rect, (&label, &second, plan.as_deref()), text_right, (selected, draft));
+    let look = if selected {
+        Title::Selected
+    } else if draft {
+        Title::Draft
+    } else if finished(&tab.pane) {
+        Title::Quiet
+    } else {
+        Title::Plain
+    };
+    paint_lines(&painter, rect, (&label, &second), text_right, look);
     let side = Rect::from_center_size(
         pos2(rect.right() - ROW_INSET - SIDE_SLOT / 2.0, rect.center().y),
         vec2(SIDE_SLOT, SIDE_SLOT),
@@ -559,40 +676,53 @@ fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) 
     }
 }
 
+fn paint_needs(painter: &egui::Painter, rect: Rect, filled: bool) {
+    if !filled {
+        let tint = brand::needs().gamma_multiply(NEEDS_TINT);
+        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), tint);
+    }
+    let edge = Rect::from_min_max(
+        pos2(rect.left(), rect.top() + 8.0),
+        pos2(rect.left() + NEEDS_EDGE, rect.bottom() - 8.0),
+    );
+    painter.rect_filled(edge, CornerRadius::same(2), brand::needs());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Title {
+    Plain,
+    Selected,
+    Draft,
+    Quiet,
+}
+
 fn paint_lines(
     painter: &egui::Painter,
     row: Rect,
-    (title, line, plan): (&str, &str, Option<&str>),
+    (title, line): (&str, &str),
     right: f32,
-    (selected, draft): (bool, bool),
+    look: Title,
 ) {
     let x = row.left() + ROW_INSET + FACE + FACE_GAP;
     let width = (right - x).max(1.0);
-    let title_font = if selected { heading(TITLE_PX) } else { body(TITLE_PX) };
-    let title_ink = if selected { brand::teal_text() } else { brand::text() };
+    let title_font = if look == Title::Selected { heading(TITLE_PX) } else { body(TITLE_PX) };
+    let title_ink = match look {
+        Title::Selected => brand::teal_text(),
+        Title::Quiet => brand::soft(),
+        Title::Plain | Title::Draft => brand::text(),
+    };
     let mut job = egui::text::LayoutJob::simple_singleline(title.to_owned(), title_font, title_ink);
-    job.sections[0].format.italics = draft;
+    job.sections[0].format.italics = look == Title::Draft;
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let title = painter.layout_job(job);
     let mut job =
         egui::text::LayoutJob::simple_singleline(line.to_owned(), body(LINE_PX), brand::muted());
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let line = painter.layout_job(job);
-    let plan = plan.map(|text| {
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(text.to_owned(), body(LINE_PX), brand::soft());
-        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-        painter.layout_job(job)
-    });
-    let plan_h = plan.as_ref().map_or(0.0, |plan| LINES_GAP + plan.size().y);
-    let total = title.size().y + LINES_GAP + line.size().y + plan_h;
+    let total = title.size().y + LINES_GAP + line.size().y;
     let top = row.center().y - total / 2.0;
-    let line_top = top + title.size().y + LINES_GAP;
     painter.galley(pos2(x, top), title, title_ink);
-    painter.galley(pos2(x, line_top), line.clone(), brand::muted());
-    if let Some(plan) = plan {
-        painter.galley(pos2(x, line_top + line.size().y + LINES_GAP), plan, brand::soft());
-    }
+    painter.galley(pos2(x, top + total - line.size().y), line, brand::muted());
 }
 
 fn paint_ring(painter: &egui::Painter, center: egui::Pos2, fraction: f32, stalled: bool) {
@@ -614,24 +744,39 @@ fn paint_ring(painter: &egui::Painter, center: egui::Pos2, fraction: f32, stalle
     painter.add(Shape::line(points, Stroke::new(RING_W, ink)));
 }
 
-fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> egui::Response {
+struct TodayClicks {
+    row: bool,
+    count: bool,
+}
+
+fn today_row(ui: &mut egui::Ui, today: &Today<'_>) -> TodayClicks {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let painter = ui.painter().clone();
     row_look(&painter, rect, today.on, resp.hovered());
     let face = face_rect(rect);
     overview_view::paint_today_face(&painter, face);
     let right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
-    paint_lines(&painter, rect, ("Overview", &today.line, None), right, (today.on, false));
+    let look = if today.on { Title::Selected } else { Title::Plain };
+    paint_lines(&painter, rect, ("Overview", &today.line), right, look);
     let total: usize = today.needs.iter().map(|(_, count)| count).sum();
+    let mut count = false;
     if total > 0 {
         let side = Rect::from_center_size(
             pos2(rect.right() - ROW_INSET - SIDE_SLOT / 2.0, rect.center().y),
             vec2(SIDE_SLOT, SIDE_SLOT),
         );
         overview_view::paint_count(&painter, side.center(), total);
+        count = ui
+            .interact(side, Id::new("today-needs-count"), Sense::click())
+            .on_hover_text(format!("Next agent that needs you ({})", Command::NextNeeds.keys()))
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked();
     }
-    resp.on_hover_text(overview_view::button_tip(&Command::Overview.keys(), today.needs))
+    let row = resp
+        .on_hover_text(overview_view::button_tip(&Command::Overview.keys(), today.needs))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked();
+    TodayClicks { row: row && !count, count }
 }
 
 struct Head {
@@ -640,51 +785,72 @@ struct Head {
     terminal: bool,
 }
 
-fn section_head<T>(
-    ui: &mut egui::Ui,
-    section: &Section,
-    tabs: &Tabs<Pane<T>>,
-    (floated, several): (&[usize], bool),
-) -> Head {
-    ui.add_space(6.0);
+fn section_head(ui: &mut egui::Ui, section: &Section, rows: &SectionRows, several: bool) -> Head {
+    ui.add_space(HEAD_GAP);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::click());
     let dev_open = repo_menu::dev_open(&section.label);
     let open = dev_open || egui::Popup::is_id_open(ui.ctx(), repo_menu::menu_id(section.group));
     let pointed = resp.contains_pointer();
+    let on = section.terminal.on;
     let painter = ui.painter().clone();
-    let ink = if pointed { brand::soft() } else { brand::faint() };
+    if on {
+        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), brand::teal_nav());
+    } else if pointed {
+        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), brand::item());
+    }
+    let ink = match (on, pointed) {
+        (true, _) => brand::teal_text(),
+        (false, true) => brand::soft(),
+        (false, false) => brand::faint(),
+    };
+    let caret_zone = caret_rect(rect);
+    let caret_resp =
+        ui.interact(caret_zone, Id::new(("repo-head-caret", section.group)), Sense::click());
+    let caret_ink = if caret_resp.hovered() { brand::text() } else { ink };
     let caret = pos2(rect.left() + ROW_INSET + CARET, rect.center().y);
-    paint_caret(&painter, caret, section.folded, ink);
-    let tab_count = repo_terminal::others(tabs, section.group).len();
-    let count = repo_terminal::others(tabs, section.group)
-        .into_iter()
-        .filter(|index| !floated.contains(index))
-        .count();
-    let count_galley = painter.layout_no_wrap(count.to_string(), body(HEAD_PX), brand::faint());
-    let count_x = rect.right() - ROW_INSET - count_galley.size().x;
+    paint_caret(&painter, caret, section.folded, caret_ink);
+    let tail = if section.folded && rows.waiting > 0 {
+        Some((format!("{} waiting", rows.waiting), brand::needs()))
+    } else if section.folded {
+        Some((rows.agents.to_string(), brand::faint()))
+    } else {
+        None
+    };
+    let tail =
+        tail.map(|(text, color)| (painter.layout_no_wrap(text, heading(HEAD_PX), color), color));
+    let tail_x = tail.as_ref().map(|(galley, _)| rect.right() - ROW_INSET - galley.size().x);
     let more = repo_menu::more_rect(rect);
+    let shows_terminal =
+        pointed || open || on || section.terminal.mark != repo_terminal::Mark::Quiet;
     let x = caret.x + CARET + 8.0;
-    let label_end = count_x.min(terminal_button::rect(rect).left());
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(section.label.clone(), body(HEAD_PX), ink);
+    let mut label_end = tail_x.unwrap_or(more.left());
+    if pointed || open {
+        label_end = label_end.min(more.left());
+    }
+    if shows_terminal {
+        label_end = label_end.min(terminal_button::rect(rect).left());
+    }
+    let font = if on { heading(HEAD_PX) } else { body(HEAD_PX) };
+    let mut job = egui::text::LayoutJob::simple_singleline(section.label.clone(), font, ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((label_end - x - 8.0).max(1.0));
     let label = painter.layout_job(job);
     painter.galley(pos2(x, rect.center().y - label.size().y / 2.0), label, ink);
-    let terminal =
-        terminal_button::button(ui, section.group, terminal_button::rect(rect), section.terminal)
-            .on_hover_text(terminal_button::tip(section.terminal.mark))
-            .clicked();
+    let terminal = shows_terminal
+        && terminal_button::button(
+            ui,
+            section.group,
+            terminal_button::rect(rect),
+            section.terminal,
+        )
+        .on_hover_text(terminal_button::tip(section.terminal.mark))
+        .clicked();
     let mut toggled = false;
     if pointed || open {
         toggled = repo_menu::more_button(ui, section.group, more, open)
             .on_hover_text(format!("{} actions", section.label))
             .clicked();
-    } else {
-        painter.galley(
-            pos2(count_x, rect.center().y - count_galley.size().y / 2.0),
-            count_galley,
-            brand::faint(),
-        );
+    } else if let (Some((galley, color)), Some(at)) = (tail, tail_x) {
+        painter.galley(pos2(at, rect.center().y - galley.size().y / 2.0), galley, color);
     }
     let command = if dev_open || resp.secondary_clicked() {
         Some(egui::SetOpenCommand::Bool(true))
@@ -693,14 +859,19 @@ fn section_head<T>(
     } else {
         None
     };
-    let repo = repo_menu::Repo { label: &section.label, tabs: tab_count, can_close: several };
+    let repo = repo_menu::Repo { label: &section.label, tabs: rows.agents, can_close: several };
     let pick = repo_menu::menu(ui, section.group, rect, command, &repo);
     let verb = if section.folded { "Unfold" } else { "Fold" };
-    let fold = resp
-        .on_hover_text(format!("{verb} {}", section.label))
+    let fold = caret_resp.on_hover_text(format!("{verb} {}", section.label)).clicked();
+    let shown = resp
+        .on_hover_text(format!("Show {}", section.label))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked();
-    Head { fold, pick, terminal }
+    Head { fold, pick, terminal: terminal || (shown && !fold && !on) }
+}
+
+fn caret_rect(head: Rect) -> Rect {
+    Rect::from_min_max(head.min, pos2(head.left() + ROW_INSET + CARET * 2.0 + 8.0, head.bottom()))
 }
 
 fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: egui::Color32) {
@@ -712,19 +883,74 @@ fn paint_caret(painter: &egui::Painter, center: egui::Pos2, folded: bool, ink: e
     painter.add(Shape::convex_polygon(points, ink, Stroke::NONE));
 }
 
-/// The New agent button; true when it was pressed.
-fn footer(ui: &mut egui::Ui, full: Rect) -> bool {
-    let area = Rect::from_min_max(pos2(full.left(), full.bottom() - FOOTER_H + 8.0), full.max);
-    let mut pressed = false;
+struct FooterOut {
+    new_tab: bool,
+    add: Option<Add>,
+}
+
+fn footer(ui: &mut egui::Ui, full: Rect) -> FooterOut {
+    let top = full.bottom() - FOOTER_H;
+    ui.painter().hline(full.x_range(), top, Stroke::new(1.0, brand::sidebar_line()));
+    let area = Rect::from_min_max(pos2(full.left(), top + 12.0), full.max);
+    let mut out = FooterOut { new_tab: false, add: None };
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
-        ui.vertical_centered(|ui| {
-            pressed =
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let plus_w = Size::Compact.height();
+            let width = keyed_button_width(ui, NEW_AGENT, &Command::NewTab.keys(), Size::Compact);
+            ui.add_space(((ui.available_width() - width - plus_w - 6.0) / 2.0).max(0.0));
+            out.new_tab =
                 primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
-                    .on_hover_text("A new tab: agent, shell or resume")
+                    .on_hover_text("A new agent in the repo on show")
                     .clicked();
+            let plus = icon_button(ui, icons::PLUS, "Open a repo or start a task", Size::Compact);
+            out.add = repo_menu::add_menu(ui, &plus);
         });
     });
-    pressed
+    out
+}
+
+fn empty_row(ui: &mut egui::Ui) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), SHORT_ROW_H), Sense::click());
+    let painter = ui.painter();
+    let line = if resp.hovered() { brand::faint() } else { brand::item_line() };
+    let inner = rect.shrink2(vec2(ROW_INSET, 2.0));
+    paint_dashed(painter, inner, line);
+    let mid = inner.center().y;
+    let caps_left = paint_caps(painter, inner.right() - 8.0, mid, &Command::NewTab.keys());
+    let ink = if resp.hovered() { brand::teal_text() } else { brand::muted() };
+    let text = ellipsized(painter, EMPTY_LINE, body(LINE_PX), ink, caps_left - inner.left() - 18.0);
+    painter.galley(pos2(inner.left() + 10.0, mid - text.size().y / 2.0), text, ink);
+    resp.on_hover_text("Start an agent in this repo")
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn paint_dashed(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
+    let stroke = Stroke::new(1.0, color);
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        painter.extend(Shape::dashed_line(&[*from, *to], stroke, 4.0, 3.0));
+    }
+}
+
+/// The row that folds a repo's finished agents: `3 done` while folded, `Hide 3 done` while shown.
+fn done_row(ui: &mut egui::Ui, count: usize, shown: bool) -> egui::Response {
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), SHORT_ROW_H), Sense::click());
+    let painter = ui.painter();
+    if resp.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), brand::item());
+    }
+    let ink = if resp.hovered() { brand::text() } else { brand::muted() };
+    let text = if shown { format!("Hide {count} done") } else { format!("{count} done") };
+    let x = rect.left() + ROW_INSET + FACE + FACE_GAP;
+    let galley = painter.layout_no_wrap(text, body(LINE_PX), ink);
+    let mid = rect.center().y;
+    painter.galley(pos2(x, mid - galley.size().y / 2.0), galley.clone(), ink);
+    paint_caret(painter, pos2(x + galley.size().x + 10.0, mid), !shown, ink);
+    let tip = if shown { "Fold the finished agents" } else { "Show the finished agents" };
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

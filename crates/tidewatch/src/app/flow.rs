@@ -55,6 +55,7 @@ impl Tidewatch {
         for MainSplit { tab, shape, dir } in report.splits {
             self.restore_main_splits(tab, &shape, &dir, ctx);
         }
+        self.draft_if_still_empty(ctx);
     }
 
     /// Starts what the flow needs for each agent tab, applies what its jobs finished and presses the

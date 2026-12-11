@@ -145,7 +145,7 @@ impl Tidewatch {
             }
             match command {
                 Command::Overview => toggle_overview = true,
-                Command::NewTab if gate.shells => new_shell = true,
+                Command::NewShell => new_shell = true,
                 Command::Terminal => terminal = Some(self.tabs.active_group()),
                 Command::NewTab
                 | Command::CloseTab
@@ -253,6 +253,8 @@ impl Tidewatch {
                 }
             }
             Command::Terminal => self.toggle_terminal(self.tabs.active_group(), ctx),
+            Command::NewShell => self.new_shell_tab(ctx),
+            Command::NextNeeds => self.next_needs(ctx),
             Command::NextShell => self.step_shell(Step::Right),
             Command::PrevShell => self.step_shell(Step::Left),
             Command::SplitRight => self.split_main(SplitDir::Row, ctx),

@@ -69,6 +69,11 @@ impl Step {
     pub(crate) fn text(&self) -> String {
         format!("{} \u{b7} stage {} of {}", self.name, self.number, self.of)
     }
+
+    /// `Build \u{b7} 2/4`, for a chat row that has one line to spare.
+    pub(crate) fn short(&self) -> String {
+        format!("{} \u{b7} {}/{}", self.name, self.number, self.of)
+    }
 }
 
 /// The bars of a ledger and which one the work is in: the stages of `kind`, with the phases of an
@@ -106,6 +111,10 @@ pub(crate) fn step(ledger: &Ledger, kind: Kind) -> Option<Step> {
 pub(crate) fn position(ledger: &Ledger) -> Option<String> {
     let step = step(ledger, ledger.status.kind.unwrap_or_default())?;
     Some(step.text())
+}
+
+pub(crate) fn short_position(ledger: &Ledger) -> Option<String> {
+    Some(step(ledger, ledger.status.kind.unwrap_or_default())?.short())
 }
 
 pub(crate) fn ring(ledger: &Ledger) -> Ring {

@@ -110,7 +110,7 @@ impl Tidewatch {
         let shells = repo_terminal::shells(&self.tabs, self.tabs.active_group());
         let tabs: Vec<StripTab> = shells.iter().map(|&index| self.strip_tab(index)).collect();
         let active = shells.iter().position(|&index| index == self.tabs.active()).unwrap_or(0);
-        let tip = format!("New shell tab ({})", Command::NewTab.keys());
+        let tip = format!("New shell tab ({})", Command::NewShell.keys());
         let out = terminal_strip::show(ui, band, &tabs, active, &tip);
         if let Some(position) = out.select {
             frame.actions.push(Action::Select(shells[position]));

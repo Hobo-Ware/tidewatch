@@ -64,9 +64,10 @@ pub(crate) fn markdown() -> String {
          card, Left and Right change the permission level and Esc closes the tab, all while no \
          text field has the keyboard; Enter or / then moves into the message box, and Esc leaves \
          a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed. \
-         While a repo's terminal is on show, Cmd+T (Ctrl+Shift+T on Linux) opens a shell tab in it \
-         instead of a new agent, Cmd+W closes the shell tab, and 1 to 9 switch between its shell \
-         tabs; Esc and every other key reach the shell.\n",
+         Cmd+T (Ctrl+Shift+T on Linux) always starts a new agent, also while a repo's terminal is \
+         on show. There Cmd+Alt+T (Alt+Shift+T on Linux) opens a shell tab, Cmd+W closes the \
+         shell tab, and 1 to 9 switch between its shell tabs; Esc and every other key reach the \
+         shell.\n",
     );
     let mac = rows(Platform::Mac);
     let linux = rows(Platform::Linux);

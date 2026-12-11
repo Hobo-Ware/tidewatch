@@ -69,8 +69,10 @@ pub(crate) enum Command {
     NextRepo,
     PrevRepo,
     Terminal,
+    NewShell,
     NextShell,
     PrevShell,
+    NextNeeds,
     Overview,
     Focus,
     ZoomIn,
@@ -107,8 +109,10 @@ impl Command {
             | Self::SplitDown
             | Self::FocusPane(_)
             | Self::Terminal
+            | Self::NewShell
             | Self::NextShell
             | Self::PrevShell
+            | Self::NextNeeds
             | Self::Overview
             | Self::Focus
             | Self::ZoomIn
@@ -166,7 +170,7 @@ impl Command {
 
     /// A command that does nothing outside a repo's terminal view, so the palette leaves it out.
     pub(crate) fn needs_terminal_view(self) -> bool {
-        matches!(self, Self::NextShell | Self::PrevShell)
+        matches!(self, Self::NewShell | Self::NextShell | Self::PrevShell)
     }
 
     pub(crate) fn in_palette(self) -> bool {
@@ -367,7 +371,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 45] = [
+pub(crate) const TABLE: [Entry; 47] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -461,6 +465,20 @@ pub(crate) const TABLE: [Entry; 45] = [
         Group::Tabs,
         Command::Terminal,
         (cmd(Key::Backtick), alt(Key::Backtick)),
+    ),
+    entry(
+        "new-shell",
+        "New shell tab",
+        Group::Tabs,
+        Command::NewShell,
+        (cmd_alt(Key::T), alt(Key::T).shift()),
+    ),
+    entry(
+        "next-needs",
+        "Next agent that needs you",
+        Group::Tabs,
+        Command::NextNeeds,
+        (cmd(Key::N).shift(), ctrl(Key::N).shift()),
     ),
     entry(
         "next-shell",
@@ -760,6 +778,8 @@ impl Gate {
             | Command::FocusPane(_) => !modal && !self.overview && self.focus != Focus::TextField,
             Command::NextShell | Command::PrevShell => !modal && !self.overview && self.shells,
             Command::NewTab
+            | Command::NewShell
+            | Command::NextNeeds
             | Command::SelectTab(_)
             | Command::NextRepo
             | Command::PrevRepo

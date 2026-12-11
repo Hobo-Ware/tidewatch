@@ -2,7 +2,7 @@
 
 Generated from the command table in `crates/tidewatch/src/commands.rs`. A test fails when this file differs from the table. Rewrite it with `TIDEWATCH_BLESS=1 cargo test -p tidewatch shortcuts_doc`.
 
-On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or Alt where macOS uses Cmd. Every command except the dialog keys and the bare keys of the file view is also in the command palette. Esc, Up, Down, [ and ] only work while a file's diff is open in the right pane's History tab, and never while a note is being typed; in the terminal they go to the shell. In the form of a new tab, A and S pick Agent or Shell, 1 to 9 pick a card, Left and Right change the permission level and Esc closes the tab, all while no text field has the keyboard; Enter or / then moves into the message box, and Esc leaves a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed. While a repo's terminal is on show, Cmd+T (Ctrl+Shift+T on Linux) opens a shell tab in it instead of a new agent, Cmd+W closes the shell tab, and 1 to 9 switch between its shell tabs; Esc and every other key reach the shell.
+On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or Alt where macOS uses Cmd. Every command except the dialog keys and the bare keys of the file view is also in the command palette. Esc, Up, Down, [ and ] only work while a file's diff is open in the right pane's History tab, and never while a note is being typed; in the terminal they go to the shell. In the form of a new tab, A and S pick Agent or Shell, 1 to 9 pick a card, Left and Right change the permission level and Esc closes the tab, all while no text field has the keyboard; Enter or / then moves into the message box, and Esc leaves a text field; Cmd+Enter (Ctrl+Enter on Linux) starts it. Enter, Esc and the arrow keys inside dialogs and the palette are fixed. Cmd+T (Ctrl+Shift+T on Linux) always starts a new agent, also while a repo's terminal is on show. There Cmd+Alt+T (Alt+Shift+T on Linux) opens a shell tab, Cmd+W closes the shell tab, and 1 to 9 switch between its shell tabs; Esc and every other key reach the shell.
 
 ## Tabs
 
@@ -22,6 +22,8 @@ On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or A
 | Next repo | `Cmd+Ctrl+]` | `Alt+]` |
 | Previous repo | `Cmd+Ctrl+[` | `Alt+[` |
 | Terminal | `Cmd+`` | `Alt+`` |
+| New shell tab | `Cmd+Alt+T` | `Alt+Shift+T` |
+| Next agent that needs you | `Cmd+Shift+N` | `Ctrl+Shift+N` |
 | Next shell tab | `Cmd+Shift+]` | `Ctrl+Shift+]` |
 | Previous shell tab | `Cmd+Shift+[` | `Ctrl+Shift+[` |
 

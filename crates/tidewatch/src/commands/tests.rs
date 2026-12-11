@@ -187,6 +187,8 @@ fn the_palette_lists_what_a_person_would_look_for() {
             "next-repo",
             "prev-repo",
             "terminal",
+            "new-shell",
+            "next-needs",
             "next-shell",
             "prev-shell",
             "overview",

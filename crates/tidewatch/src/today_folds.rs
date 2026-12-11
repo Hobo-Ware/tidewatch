@@ -15,10 +15,13 @@ pub(crate) enum Fold {
     Finished,
     /// The repo's section of the chat list, kept while folded.
     ChatsFolded,
+    /// The repo's finished agents in the chat list, kept while listed one by one.
+    DoneShown,
 }
 
 impl Fold {
-    const ALL: [Self; 4] = [Self::Working, Self::Idle, Self::Finished, Self::ChatsFolded];
+    const ALL: [Self; 5] =
+        [Self::Working, Self::Idle, Self::Finished, Self::ChatsFolded, Self::DoneShown];
 
     /// The name the session file keeps.
     pub(crate) const fn name(self) -> &'static str {
@@ -27,6 +30,7 @@ impl Fold {
             Self::Idle => "idle",
             Self::Finished => "finished",
             Self::ChatsFolded => "chats_folded",
+            Self::DoneShown => "done_shown",
         }
     }
 
