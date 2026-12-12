@@ -143,7 +143,7 @@ fn compose(ui: &mut Ui, sheet: &mut Sheet) -> Option<String> {
                 ghost: None,
                 mode: Mode::Answer,
                 stop: false,
-                held: 0,
+                up: None,
                 account: None,
                 files: None,
             };

@@ -201,7 +201,7 @@ fn edit_row(
             ghost: None,
             mode: Mode::Answer,
             stop: false,
-            held: 0,
+            up: None,
             account: None,
             files: None,
         };

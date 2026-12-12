@@ -201,7 +201,7 @@ pub(crate) fn text_box(
         ghost: None,
         mode: Mode::Field { height: height - OUTLINE },
         stop: false,
-        held: 0,
+        up: None,
         account: None,
         files: (!repo.as_os_str().is_empty())
             .then_some(at_files::Source { root: &repo, paths: &listed }),

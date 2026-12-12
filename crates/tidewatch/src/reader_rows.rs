@@ -154,6 +154,7 @@ pub(crate) struct Rows {
     revision: u64,
     sent: Sent,
     auto_paused: bool,
+    to_send_again: Vec<Record>,
 }
 
 fn is_shell_command(row: &Row) -> bool {
@@ -207,6 +208,10 @@ impl Rows {
             }
             Role::Compacted => {
                 self.add(Kind::Compacted, entry.text);
+            }
+            Role::TakenBack => {
+                self.to_send_again.extend(self.sent.taken_back(&entry.text, entry.ts));
+                self.revision += 1;
             }
             Role::Tool => self.tool(entry),
         }
@@ -309,6 +314,19 @@ impl Rows {
 
     pub(crate) fn queued_len(&self) -> usize {
         self.sent.waiting_len()
+    }
+
+    pub(crate) fn can_take_back(&self) -> bool {
+        self.sent.can_take_back()
+    }
+
+    pub(crate) fn ask_back(&mut self) -> Vec<String> {
+        self.sent.ask_back()
+    }
+
+    /// Tidewatch's own messages that came out of the agent's queue together with the owner's.
+    pub(crate) fn take_to_send_again(&mut self) -> Vec<Record> {
+        std::mem::take(&mut self.to_send_again)
     }
 
     /// Stops showing queued message `id`: the owner sent it again or dismissed it.

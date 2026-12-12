@@ -44,6 +44,17 @@ impl Answer {
 
 const CLAUDE: &[(Answer, &[u8])] = &[(Answer::Allow, b"1"), (Answer::Deny, b"\x1b")];
 
+/// Takes every queued message back into Claude Code's input box.
+pub(crate) const TAKE_BACK: &[u8] = b"\x1b[A";
+/// One of the `CLEARS` writes that empty Claude Code's input box, `CLEAR_GAP_S` apart. Claude Code
+/// 2.1.346, checked 2026-12-12 in a pty: one Up puts all queued messages in the box, joined by line
+/// breaks, and notes each as `popAll` in the transcript; Ctrl+U clears to the start of the line, then
+/// joins it to the one above, and does nothing in an empty box. 200 presses in one write were taken
+/// as pasted text and cleared nothing; 8 writes of 40 emptied a box of 121 lines.
+pub(crate) const CLEAR_BOX: &[u8] = &[0x15; 40];
+pub(crate) const CLEARS: usize = 8;
+pub(crate) const CLEAR_GAP_S: f64 = 0.05;
+
 /// The answers a CLI's permission prompt takes and the bytes that give each, or none when they are
 /// not verified.
 pub(crate) fn answers(source: Option<Source>) -> &'static [(Answer, &'static [u8])] {

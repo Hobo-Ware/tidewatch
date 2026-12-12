@@ -84,6 +84,9 @@ pub(crate) fn screen_of(
 ) -> Screen {
     let claude =
         tab.pane.agent.as_ref().and_then(|agent| agent.reader.source()) == Some(Source::Claude);
+    if tab.pane.agent.as_ref().is_some_and(|agent| agent.reader.next_step_due().is_some()) {
+        return Screen::Typed;
+    }
     let read = match status {
         Some(AgentStatus::Done) => true,
         Some(AgentStatus::Working) => mid_turn,

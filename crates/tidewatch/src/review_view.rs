@@ -284,7 +284,7 @@ fn field_row(
         ghost: None,
         mode: Mode::Field { height: composer::BOX_H },
         stop: false,
-        held: 0,
+        up: None,
         account: None,
         files: None,
     };
