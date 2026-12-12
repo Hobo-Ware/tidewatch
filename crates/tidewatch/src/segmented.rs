@@ -5,6 +5,7 @@ use egui::{
 };
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::screen_kit::{Size, TEXT_TAG, body, mono};
 
 pub(crate) const HEIGHT: f32 = Size::Compact.height();
@@ -22,6 +23,7 @@ const BADGE_GAP: f32 = 6.0;
 const BADGE_FONT: f32 = TEXT_TAG;
 const BADGE_MOST: usize = 99;
 const NOTE_GAP: f32 = 4.0;
+const PILL_RADIUS: u8 = 5;
 
 /// The container and then each segment, for text widths `text` and the control's right edge.
 fn rects(right: f32, center_y: f32, text: &[f32]) -> (Rect, Vec<Rect>) {
@@ -90,13 +92,24 @@ fn paint_segments(
         Stroke::new(1.0, brand::segment_line()),
         StrokeKind::Inside,
     );
+    if let Some(to) = segments.get(active) {
+        let from_left = |x: f32| x - container.left();
+        let left = light::slide(ui.ctx(), id.with("pill-left"), from_left(to.left()));
+        let right = light::slide(ui.ctx(), id.with("pill-right"), from_left(to.right()));
+        let pill =
+            Rect::from_x_y_ranges(container.left() + left..=container.left() + right, to.y_range());
+        light::raised(
+            &painter,
+            pill,
+            PILL_RADIUS,
+            (brand::segment_on(), brand::segment_on_line()),
+            Lift::Card,
+        );
+    }
     let mut clicked = None;
     for (index, (rect, label)) in segments.into_iter().zip(labels).enumerate() {
         let response = ui.interact(rect, id.with(index), Sense::click());
         let on = index == active;
-        if on {
-            painter.rect_filled(rect, 5.0, brand::segment_on());
-        }
         let reason = refusal(refused, index);
         let tone = tones.get(index).copied().flatten();
         let ink = match (on, reason.is_some(), response.hovered()) {

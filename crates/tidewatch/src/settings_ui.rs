@@ -8,6 +8,7 @@ use egui::{
 };
 use kelp_ui::theme::semibold;
 
+use crate::light::{self, Lift};
 use crate::screen_kit::TEXT_BODY;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{self, Size, danger_button, primary_button, quiet_button};
@@ -140,16 +141,17 @@ pub(crate) fn section<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> 
 }
 
 pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    Frame::new()
+    let frame = Frame::new()
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::card_line()))
         .corner_radius(12)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            add(ui)
-        })
-        .inner
+        .shadow(light::shadow(Lift::Card));
+    light::lit_frame(ui, frame, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        add(ui)
+    })
+    .inner
 }
 
 pub(crate) fn divider(ui: &Ui) {
@@ -276,6 +278,12 @@ pub(crate) fn switch(ui: &mut Ui, on: &mut bool) -> Response {
     painter.rect_filled(rect, CornerRadius::same(11), track);
     let travel = rect.width() - 6.0 - 16.0;
     let center = egui::pos2(rect.left() + 3.0 + 8.0 + travel * t, rect.center().y);
+    if t > 0.0 {
+        light::glow(painter, rect, 11, brand::teal(), 0.45 * t);
+        painter.rect_filled(rect, CornerRadius::same(11), track);
+    }
+    let shade = light::shadow(Lift::Card);
+    painter.add(shade.as_shape(Rect::from_center_size(center, vec2(16.0, 16.0)), 8));
     painter.circle_filled(center, 8.0, knob);
     kelp_ui::widgets::focus_ring(ui, &response, 11.0);
     response.on_hover_cursor(CursorIcon::PointingHand)

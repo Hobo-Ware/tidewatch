@@ -16,6 +16,7 @@ use tidewatch_core::avatar::Avatar;
 use tidewatch_core::avatar_check::{FACE_FILL, rasterize_fitted};
 
 use crate::brand;
+use crate::light;
 use crate::screen_kit::{badge_colors, badge_letter, heading};
 
 const CHOICE: &str = "agent-avatar-choice";
@@ -57,7 +58,9 @@ pub(crate) fn texture(ctx: &Context, avatar: &Avatar, px: u32) -> Option<Texture
 }
 
 pub(crate) fn plate(painter: &egui::Painter, rect: Rect, fill: Color32) {
-    painter.circle_filled(rect.center(), rect.width().min(rect.height()) / 2.0, fill);
+    let radius = rect.width().min(rect.height()) / 2.0;
+    painter.circle_filled(rect.center(), radius, fill);
+    painter.add(light::tint(rect.shrink(0.5), radius, brand::hover_wash(), 1.0));
 }
 
 pub(crate) fn ring(painter: &egui::Painter, rect: Rect) {

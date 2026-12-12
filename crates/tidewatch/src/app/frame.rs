@@ -78,6 +78,7 @@ impl Tidewatch {
 
     pub(super) fn drive_background_work(&mut self, ctx: &egui::Context, now: f64) {
         let reduce = self.reduce_motion.asked(now, crate::macos::reduce_motion);
+        crate::light::set_motion(ctx, !reduce);
         crate::emoji_motion::set_allowed(ctx, self.chat_prefs.animate_emoji && !reduce);
         self.dev_reader.press_toggle(ctx, now);
         self.dev_reader.press_digit(ctx, now);

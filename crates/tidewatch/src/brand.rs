@@ -82,6 +82,7 @@ inks! {
     segment = 0x0f1219 / 0xe8ecf0;
     segment_line = 0x262d39 / 0xd3dae2;
     segment_on = 0x1f2a31 / 0xffffff;
+    segment_on_line = 0x2c3d45 / 0xd3dae2;
     button = 0x1d2230 / 0xe8ecf1;
     key_edge = 0x0b0e13 / 0xbcc5cf;
     text = 0xe6e8ec / 0x1b2430;

@@ -3,12 +3,11 @@
 //! plan's steps and where it is in the plan; a card that needs the owner adds its main button and
 //! Open chat. A click on a card opens the agent's tab. Only the cards in the clip are painted.
 
-use egui::{
-    Align2, CornerRadius, FontId, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
-};
+use egui::{Align2, CornerRadius, FontId, Painter, Rect, Sense, Ui, pos2, vec2};
 
 use crate::agent_avatar::{self, Face};
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::overview::Row;
 use crate::overview_agents::segments;
 use crate::overview_cards::{CARD_GAP, Card, Group, card_width, columns};
@@ -49,7 +48,7 @@ pub(crate) fn section(
     out: &mut Out,
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, HEAD_H), Sense::hover());
-    head(&ui.painter_at(rect), rect, group, total);
+    head(ui.painter(), rect, group, total);
     grid(ui, width, group, cards, out);
 }
 
@@ -77,7 +76,7 @@ pub(crate) fn grid(ui: &mut Ui, width: f32, group: Group, cards: &[(&Row, Card)]
 fn head(painter: &Painter, rect: Rect, group: Group, total: usize) {
     let ink = group.ink();
     let mid = rect.center().y - 3.0;
-    painter.circle_filled(pos2(rect.left() + 4.0, mid), 4.0, ink);
+    light::dot(painter, pos2(rect.left() + 4.0, mid), 4.0, ink);
     painter.text(
         pos2(rect.left() + 16.0, mid),
         Align2::LEFT_CENTER,
@@ -104,18 +103,17 @@ fn card_view(
 ) {
     let needs = card.group == Group::Needs;
     let resp = ui.interact(rect, ui.id().with(("overview-card", card.tab_id)), Sense::click());
-    let (fill, line) = match (needs, resp.hovered()) {
-        (true, _) => (brand::needs_fill(), brand::struggle_line()),
-        (false, true) => (brand::card(), brand::field_line()),
-        (false, false) => (brand::card(), brand::card_line()),
+    let warm = light::ease(ui.ctx(), resp.id.with("warm"), resp.hovered());
+    let (fill, line, lit_line) = if needs {
+        (brand::needs_fill(), brand::struggle_line(), brand::needs().gamma_multiply(0.6))
+    } else {
+        (brand::card(), brand::card_line(), brand::faint())
     };
-    painter.rect(
-        rect,
-        CornerRadius::same(RADIUS),
-        fill,
-        Stroke::new(1.0, line),
-        StrokeKind::Inside,
-    );
+    let lift = if resp.hovered() { Lift::Hover } else { Lift::Card };
+    light::raised(painter, rect, RADIUS, (fill, line.lerp_to_gamma(lit_line, warm)), lift);
+    if needs {
+        painter.add(light::tint(rect.shrink(1.0), f32::from(RADIUS) - 1.0, brand::needs(), 0.07));
+    }
     let (left, right) = (rect.left() + PAD, rect.right() - PAD);
     let width = right - left;
     let mut y = rect.top() + PAD;
@@ -144,9 +142,9 @@ fn card_view(
     );
     painter.galley(pos2(name_x, mid - name.size().y / 2.0), name, brand::text());
     y += FACE + 8.0;
-    let dot = if card.group == Group::Working { 12.0 } else { 0.0 };
+    let dot = if card.group == Group::Working { 16.0 } else { 0.0 };
     if dot > 0.0 {
-        painter.circle_filled(pos2(left + 4.0, y + 9.0), 3.0, brand::working());
+        light::dot(painter, pos2(left + 4.0, y + 9.0), 3.0, brand::working());
     }
     let state =
         ellipsized(painter, &card.state, heading(TEXT_SECONDARY), card.state_ink, width - dot);
@@ -190,8 +188,12 @@ fn bar(painter: &Painter, (x, y): (f32, f32), width: f32, card: &Card) {
             pos2(x + index as f32 * (each + SEGMENT_GAP), y),
             vec2(each, BAR_H),
         );
-        let ink = if index < filled { brand::teal() } else { brand::item_line() };
-        painter.rect_filled(seg, CornerRadius::same(2), ink);
+        if index + 1 == filled {
+            light::bar(painter, seg, brand::teal());
+        } else {
+            let ink = if index < filled { brand::teal() } else { brand::item_line() };
+            painter.rect_filled(seg, CornerRadius::same(2), ink);
+        }
     }
 }
 

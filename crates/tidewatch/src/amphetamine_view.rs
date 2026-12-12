@@ -459,12 +459,7 @@ fn menu_frame() -> egui::Frame {
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::card_line()))
         .corner_radius(12)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(128),
-        })
+        .shadow(crate::light::shadow(crate::light::Lift::Sheet))
         .inner_margin(Margin::same(MENU_MARGIN))
 }
 
@@ -585,12 +580,7 @@ pub(crate) fn notice(
                 .stroke(Stroke::new(1.0, brand::item_line()))
                 .corner_radius(12)
                 .inner_margin(Margin::same(16))
-                .shadow(egui::epaint::Shadow {
-                    offset: [0, 6],
-                    blur: 18,
-                    spread: 0,
-                    color: Color32::from_black_alpha(110),
-                });
+                .shadow(crate::light::shadow(crate::light::Lift::Sheet));
             frame.show(ui, |ui| {
                 ui.set_width(NOTICE_W - 32.0);
                 ui.horizontal_top(|ui| {

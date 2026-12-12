@@ -10,6 +10,7 @@ use egui::{
 use crate::brand;
 use crate::general_view::{self, General};
 use crate::house_style_view;
+use crate::light;
 use crate::login_item;
 use crate::macos::LoginItem;
 use crate::providers_view::{self, Probes};
@@ -114,7 +115,6 @@ pub(crate) fn show(
 ) -> Option<Action> {
     let typing_id = egui::Id::new("settings_typing");
     let typing = ui.ctx().data(|data| data.get_temp::<bool>(typing_id)).unwrap_or(false);
-    ui.painter().rect_filled(area, CornerRadius::ZERO, brand::ground());
     let sidebar_rect = Rect::from_min_size(area.min, vec2(SIDEBAR_WIDTH, area.height()));
     sidebar(ui, sidebar_rect, settings, updates);
     let main = Rect::from_min_max(pos2(sidebar_rect.right(), area.top()), area.max);
@@ -225,7 +225,8 @@ pub(crate) fn content_column(main: Rect) -> Rect {
 
 fn sidebar(ui: &mut Ui, rect: Rect, settings: &mut Settings, updates: &Updates) {
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::ZERO, brand::sidebar());
+    let corner = CornerRadius { nw: light::PAGE_RADIUS, ..CornerRadius::ZERO };
+    painter.rect_filled(rect.shrink(1.0), corner, brand::sidebar());
     painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, brand::sidebar_line()));
     painter.hline(rect.x_range(), rect.top() + HEADER_H, Stroke::new(1.0, brand::sidebar_line()));
     painter.text(

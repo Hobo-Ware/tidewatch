@@ -415,7 +415,13 @@ fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), layout::HEADER_H), Sense::hover());
     let painter = ui.painter();
-    painter.text(rect.left_top(), Align2::LEFT_TOP, "New tab", heading(20.0), brand::text());
+    painter.text(
+        rect.left_top(),
+        Align2::LEFT_TOP,
+        "New tab",
+        heading(crate::screen_kit::TEXT_PAGE),
+        brand::text(),
+    );
     let mut job = LayoutJob::default();
     let faint = |color: Color32| TextFormat::simple(body(13.0), color);
     job.append("in ", 0.0, faint(brand::muted()));

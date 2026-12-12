@@ -104,6 +104,7 @@ mod leftover_glue;
 mod leftover_jobs;
 mod leftover_view;
 mod leftovers;
+mod light;
 mod link_chip;
 mod link_filter;
 mod link_glue;

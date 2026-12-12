@@ -19,6 +19,7 @@ use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::commands::Command;
 use crate::job_model::{TabJob, lane_line, tab_job};
+use crate::light;
 use crate::pane::{Body, FirstPrompt, Pane};
 use crate::progress_model::{TabRing, short_position, tab_ring};
 use crate::reader_view::ellipsized;
@@ -56,7 +57,7 @@ const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
 const FOOTER_H: f32 = 56.0;
 const DOCK_GAP: f32 = 12.0;
-const NEEDS_EDGE: f32 = 3.0;
+const NEEDS_LINE: f32 = 0.28;
 const NEEDS_TINT: f32 = 0.1;
 const SHORT_ROW_H: f32 = 32.0;
 const FOLD_DONE_FROM: usize = 3;
@@ -150,13 +151,15 @@ impl Tidewatch {
         egui::Panel::left("chat-list")
             .exact_size(LIST_W)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(brand::sidebar())
-                    .inner_margin(Margin::symmetric(PAD_X, PAD_Y))
-                    .stroke(Stroke::new(1.0, brand::sidebar_line())),
+                    .inner_margin(Margin::symmetric(PAD_X, PAD_Y)),
             )
             .show(ui, |ui| {
+                let area = ui.max_rect() + Margin::symmetric(PAD_X, PAD_Y);
+                light::sky(ui.painter(), ui.ctx().content_rect(), area);
                 let inputs = Inputs {
                     tabs: &self.tabs,
                     sections: &sections,
@@ -674,6 +677,9 @@ fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) 
     if let Some(fill) = fill {
         painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), fill);
     }
+    if selected {
+        crate::screen_kit::paint_picked_light(painter, rect);
+    }
 }
 
 fn paint_needs(painter: &egui::Painter, rect: Rect, filled: bool) {
@@ -681,11 +687,13 @@ fn paint_needs(painter: &egui::Painter, rect: Rect, filled: bool) {
         let tint = brand::needs().gamma_multiply(NEEDS_TINT);
         painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), tint);
     }
-    let edge = Rect::from_min_max(
-        pos2(rect.left(), rect.top() + 8.0),
-        pos2(rect.left() + NEEDS_EDGE, rect.bottom() - 8.0),
+    painter.add(light::tint(rect, f32::from(ROW_RADIUS), brand::needs(), NEEDS_TINT));
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(ROW_RADIUS),
+        Stroke::new(1.0, brand::needs().gamma_multiply(NEEDS_LINE)),
+        egui::StrokeKind::Inside,
     );
-    painter.rect_filled(edge, CornerRadius::same(2), brand::needs());
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

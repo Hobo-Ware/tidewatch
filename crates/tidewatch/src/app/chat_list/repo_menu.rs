@@ -118,12 +118,7 @@ fn menu_frame() -> egui::Frame {
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::card_line()))
         .corner_radius(12)
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 8],
-            blur: 24,
-            spread: 0,
-            color: Color32::from_black_alpha(110),
-        })
+        .shadow(crate::light::shadow(crate::light::Lift::Sheet))
         .inner_margin(Margin::same(MENU_MARGIN))
 }
 

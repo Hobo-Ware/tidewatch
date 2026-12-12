@@ -27,12 +27,7 @@ fn draw(ctx: &egui::Context, text: &str, column: Rect) -> (bool, Rect) {
                 .stroke(Stroke::new(1.0, brand::item_line()))
                 .corner_radius(8)
                 .inner_margin(Margin { left: 16, right: 10, top: 10, bottom: 10 })
-                .shadow(egui::Shadow {
-                    offset: [0, 4],
-                    blur: 16,
-                    spread: 0,
-                    color: egui::Color32::from_black_alpha(100),
-                })
+                .shadow(crate::light::shadow(crate::light::Lift::Hover))
                 .show(ui, |ui| {
                     ui.set_max_width(MAX_WIDTH);
                     ui.horizontal_top(|ui| {
