@@ -525,6 +525,10 @@ impl Host {
                     ended = true;
                 }
             }
+            if let Some(rule) = agent.run.settle_unsaid(now) {
+                eprintln!("tidewatch: status fallback tab={id} rule={rule}");
+                self.push(id, Source::Terminal, Fact::Turn { started: false, ts_ms: None }, now_ms);
+            }
             if (gone || ended) && agent.run.settle_ended_turn(now) {
                 if ended {
                     self.missed(Source::Hook);

@@ -199,6 +199,11 @@ impl Tidewatch {
         self.panel.collect(&mut self.tabs, now, now_ms);
         let polled =
             agent_frame::poll(&mut self.tabs, TermSnapshot::of, &mut self.notifier, away, now);
+        agent_frame::watch_steps(
+            &mut self.tabs,
+            |term: &PtyTerm| crate::long_step::Screen::of(&term.grid_snapshot()),
+            now,
+        );
         let (targets, open) = panel_host::Host::targets(&self.tabs);
         let asks = [
             self.panel.terminal(&polled.seen, now_ms).map(|at| at - now_ms),

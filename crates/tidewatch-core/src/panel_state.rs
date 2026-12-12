@@ -81,6 +81,9 @@ pub struct PanelState {
     clock_ms: i64,
     shown_seq: u64,
     turn: Turn,
+    /// When the transcript wrote the end of the newest turn that has one.
+    #[serde(default)]
+    end_written_ms: Option<i64>,
     said: Option<String>,
     last_message: Option<String>,
     asking: Option<Asking>,
@@ -114,6 +117,7 @@ impl PanelState {
             clock_ms: 0,
             shown_seq: 0,
             turn: Turn::default(),
+            end_written_ms: None,
             said: None,
             last_message: None,
             asking: None,
@@ -236,6 +240,7 @@ impl PanelState {
                 self.tracker.agent_started(s);
                 self.tracker.set_hooked(*hooked);
                 self.turn = Turn::default();
+                self.end_written_ms = None;
                 self.asking = None;
                 self.exited_ms = None;
                 self.said = None;
@@ -335,8 +340,8 @@ impl PanelState {
         let s = secs(t);
         self.tracker.on_transcript(s);
         if started {
-            let ended_already =
-                ts_ms.zip(self.turn.ended_ms).is_some_and(|(written, ended)| written <= ended);
+            let ended_already = !self.follows_the_end(ts_ms)
+                && ts_ms.zip(self.turn.ended_ms).is_some_and(|(written, ended)| written <= ended);
             if !self.turn.running && !ended_already {
                 self.tracker.on_hook(&bare(HookKind::TurnStarted), s);
                 self.begin_turn(t);
@@ -345,11 +350,23 @@ impl PanelState {
             let older = ts_ms
                 .zip(self.turn.started_ms)
                 .is_some_and(|(written, began)| written + CLOCK_SLACK_MS < began);
+            if !older {
+                self.end_written_ms = ts_ms;
+            }
             if self.turn.running && !older {
                 self.tracker.on_hook(&bare(HookKind::TurnDone), s);
                 self.close_turn(t);
             }
         }
+    }
+
+    /// Whether a turn written at `ts_ms` comes after the one that just ended: Claude starts a queued
+    /// message by itself right after its Stop hook and reports no prompt for it, so the hook can
+    /// reach us after the line was written.
+    fn follows_the_end(&self, ts_ms: Option<i64>) -> bool {
+        let written_after = ts_ms.zip(self.end_written_ms).is_some_and(|(start, end)| start >= end);
+        let ended = self.end_written_ms.zip(self.turn.started_ms);
+        written_after && ended.is_some_and(|(end, began)| end >= began)
     }
 
     fn begin_turn(&mut self, t: i64) {
@@ -479,7 +496,11 @@ impl PanelState {
             }
             _ => raw,
         };
-        let status = at_rest(&status, self.tracker.inputs().process.silent_for(at));
+        let status = if self.tracker.by_events() {
+            status
+        } else {
+            at_rest(&status, self.tracker.inputs().process.silent_for(at))
+        };
         (status, hook_asks || self.asking.is_some())
     }
 

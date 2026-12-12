@@ -344,3 +344,26 @@ fn gemini_ends_a_turn_only_on_an_answer_with_text_and_no_tool_calls() {
     let ended: Vec<bool> = parser.take_marks().into_iter().map(|m| m.started).collect();
     assert_eq!(ended, [false]);
 }
+
+#[test]
+fn an_interrupt_line_ends_claudes_turn_and_the_next_prompt_starts_another() {
+    let mut parser = Parser::new(Source::Claude);
+    let block = |text: &str| {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}},"timestamp":"2026-10-13T10:00:00Z"}}"#
+        )
+    };
+    let lines = [
+        ("Fix the bug", Some(true)),
+        ("[Request interrupted by user]", Some(false)),
+        ("Try again", Some(true)),
+        ("[Request interrupted by user for tool use]", Some(false)),
+        ("[Request interrupted by user]", None),
+        ("What does [Request interrupted by user] mean?", Some(true)),
+    ];
+    for (text, want) in lines {
+        parser.feed_line(&block(text));
+        let got: Vec<bool> = parser.take_marks().into_iter().map(|m| m.started).collect();
+        assert_eq!(got, want.into_iter().collect::<Vec<_>>(), "{text}");
+    }
+}

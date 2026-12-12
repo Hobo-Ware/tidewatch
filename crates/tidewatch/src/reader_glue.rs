@@ -64,6 +64,7 @@ const MENU_GONE_AFTER_S: f64 = 2.0;
 const LINE_FULL_TOAST: &str =
     "Too many messages are waiting for the agent. Yours is back in the box";
 const BOX_NOT_FREE: &str = "The agent's input box is not free. The message was not sent again";
+const DEV_LONG_STEP: (f64, f64) = (860.0, 680.0);
 const MENU_GONE: &str =
     "The agent's question is no longer on its screen. Nothing was typed. Check the terminal";
 const ALREADY_ANSWERED: &str = "That question was already answered. Nothing was typed";
@@ -289,6 +290,10 @@ pub(crate) fn draw(
     account: Option<&str>,
 ) -> Vec<Action> {
     let Some(agent) = pane.agent.as_mut() else { return Vec::new() };
+    if let Some(command) = dev.take_long_step() {
+        agent.run.show_long_step(&command, DEV_LONG_STEP, now);
+        ui.ctx().request_repaint();
+    }
     let prompt =
         if dev.permission.is_some() { Some(Prompt::Permission) } else { prompt_waiting(agent) };
     let held = dev
@@ -313,6 +318,7 @@ pub(crate) fn draw(
         .as_deref()
         .and_then(Path::parent)
         .map(|dir| dir.join(crate::pictures::PASTES_DIR));
+    agent.reader.view.long_step = agent.run.long_step(now);
     let facts = Facts {
         tab,
         source: agent.reader.source(),
@@ -604,8 +610,17 @@ pub(crate) fn apply(
                 continue;
             }
             Action::Stop => {
-                stop(tabs, flow, tab);
+                stop(tabs, flow, tab, now);
                 continue;
+            }
+            Action::AskAside(question) => {
+                ask_aside(tabs, tab, &question, ctx);
+                put_long_step_away(tabs, tab, now);
+                continue;
+            }
+            Action::SeeOutput => {
+                put_long_step_away(tabs, tab, now);
+                Action::SwitchToTerminal
             }
             other => other,
         };
@@ -656,6 +671,8 @@ pub(crate) fn apply(
             | Action::SendAgain { .. }
             | Action::Forget(_)
             | Action::SendNow(_)
+            | Action::AskAside(_)
+            | Action::SeeOutput
             | Action::Stop => {}
             Action::Ask(seq, reply) => {
                 if let Some(why) = answer_question(&mut found.pane, seq, reply, now) {
@@ -875,13 +892,29 @@ fn interrupts(status: &AgentStatus) -> bool {
 }
 
 /// Ends the agent's turn, as Esc does in its own screen.
-fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64) {
+fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64, now: f64) {
     let Some(found) = tabs.get_mut(tab) else { return };
     let working = found.pane.agent.as_ref().is_some_and(|a| interrupts(a.run.status()));
+    if let Some(agent) = found.pane.agent.as_mut() {
+        agent.run.interrupted(now);
+    }
     if let (true, Body::Shell(term)) = (working, &mut found.pane.body)
         && !flow.cut_in(tab, reader_keys::INTERRUPT)
     {
         term.send(reader_keys::INTERRUPT);
+    }
+}
+
+/// A question about what the agent does right now. It waits in the reply box: the owner sends it.
+pub(crate) fn ask_aside(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, question: &str, ctx: &Context) {
+    if let Some(agent) = tabs.agent_mut(tab) {
+        agent.reader.view.prefill(ctx, question);
+    }
+}
+
+fn put_long_step_away(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, now: f64) {
+    if let Some(agent) = tabs.agent_mut(tab) {
+        agent.run.put_long_step_away(now);
     }
 }
 
@@ -2383,6 +2416,24 @@ mod tests {
         assert_eq!(held(&mut tabs, id), Vec::<String>::new());
         assert_eq!(queued(&mut tabs, id), 1);
         assert_eq!(tabs.agent_mut(id).unwrap().reader.take_due_step(99.0), None);
+    }
+
+    #[test]
+    fn asking_about_a_long_step_fills_the_reply_box_and_sends_nothing() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        let ctx = Context::default();
+        let run = &mut tabs.agent_mut(id).unwrap().run;
+        run.show_long_step("pytest", (860.0, 680.0), 1000.0);
+        run.set_status(AgentStatus::Working);
+        tabs.agent_mut(id).unwrap().reader.view.reply = "my draft".into();
+        let question = tabs.agent(id).unwrap().run.long_step(1000.0).unwrap().question();
+        apply(vec![Action::AskAside(question)], &mut tabs, id, &mut flow, &ctx, 1000.0);
+        let agent = tabs.agent(id).unwrap();
+        let want = "pytest has run for 14 minutes with no new output for 11. What is it doing?";
+        assert_eq!(agent.reader.view.reply, format!("my draft\n\n{want}"));
+        assert!(!flow.enter_pending(id));
+        assert!(!agent.run.long_step(1001.0).unwrap().row, "the row made way");
+        assert_eq!((queued(&mut tabs, id), held(&mut tabs, id)), (0, Vec::new()));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //!
 //! What marks a turn, per CLI (checked on the redacted fixtures and the installed versions):
 //! - Claude Code 2.1.316: a real user prompt starts it; an assistant record with
-//!   `stop_reason: "end_turn"` or a `system` record of subtype `stop_hook_summary` ends it.
+//!   `stop_reason: "end_turn"` or a `system` record of subtype `stop_hook_summary` ends it, and so
+//!   does the "[Request interrupted by user" line it writes after an Esc, which no hook reports.
 //! - Codex 0.162.1: `event_msg` records `task_started` and `task_complete` (or `turn_aborted`, a
 //!   name the binary carries but no fixture holds).
 //! - Copilot 1.0.103: `assistant.turn_start` opens the first round of an interaction and
@@ -33,6 +34,15 @@ pub(crate) struct Marker {
     last: Option<bool>,
     interaction: Option<String>,
     round_asked_tools: bool,
+}
+
+fn interrupted(line: &Value) -> bool {
+    let content = &line["message"]["content"];
+    let mark = |text: &Value| {
+        text.as_str().is_some_and(|text| text.starts_with("[Request interrupted by user"))
+    };
+    mark(content)
+        || content.as_array().is_some_and(|blocks| blocks.iter().any(|block| mark(&block["text"])))
 }
 
 impl Marker {
@@ -80,6 +90,7 @@ impl Marker {
             return;
         }
         match line["type"].as_str() {
+            Some("user") if interrupted(line) => self.note(false, ts, after),
             Some("user") if user => self.note(true, ts, seen),
             Some("assistant") if line["message"]["stop_reason"].as_str() == Some("end_turn") => {
                 self.note(false, ts, after);

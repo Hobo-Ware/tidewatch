@@ -282,6 +282,25 @@ fn a_transcript_turn_mark_for_another_turn_is_ignored() {
 }
 
 #[test]
+fn a_queued_message_claude_takes_right_after_its_stop_opens_the_next_turn() {
+    let mut tape = Tape::new();
+    tape.started();
+    tape.hook(HookKind::TurnStarted, 10_000);
+    tape.hook(HookKind::TurnDone, 20_100);
+    tape.put(Source::Transcript, Fact::Turn { started: false, ts_ms: Some(20_000) }, 20_300);
+    assert!(!tape.state.view(20_300).turn.running);
+    tape.put(Source::Transcript, Fact::Turn { started: true, ts_ms: Some(20_010) }, 20_300);
+    let next = tape.state.view(900_000);
+    assert_eq!(
+        (next.tone, next.turn.running),
+        (Tone::Working, true),
+        "and silence does not end it"
+    );
+    tape.put(Source::Transcript, Fact::Turn { started: false, ts_ms: Some(901_000) }, 901_100);
+    assert_eq!(tape.state.view(901_100).tone, Tone::Done);
+}
+
+#[test]
 fn a_question_open_in_the_transcript_beats_a_working_tracker_until_it_closes() {
     let mut tape = Tape::new();
     tape.started();

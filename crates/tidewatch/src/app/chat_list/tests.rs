@@ -781,6 +781,25 @@ fn an_agent_row_shows_its_job_ring_in_place_of_the_status_dot() {
     assert!(lines >= 1, "the ring's arc");
 }
 
+#[test]
+fn a_row_with_a_long_step_has_an_orange_mark_and_says_which_command() {
+    let tabs = agent_tabs();
+    let shapes = agent_shapes(&tabs, |_| TabExtras {
+        line: "pytest for 14m".into(),
+        long: true,
+        ring: Some((0.21, false)),
+        ..TabExtras::default()
+    });
+    let mut texts = Vec::new();
+    for clipped in &shapes {
+        painted_text_rects(&clipped.shape, &mut texts);
+    }
+    assert!(texts.iter().any(|(text, _)| text == "pytest for 14m"), "{texts:?}");
+    let is_mark =
+        |shape: &Shape| matches!(shape, Shape::Circle(dot) if dot.fill == brand::orange());
+    assert_eq!(shapes.iter().filter(|clipped| is_mark(&clipped.shape)).count(), 1);
+}
+
 fn count_paths(shape: &Shape, out: &mut usize) {
     match shape {
         Shape::Path(_) => *out += 1,

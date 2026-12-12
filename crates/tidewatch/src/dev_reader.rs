@@ -24,6 +24,8 @@
 //!   typed out), for captures. `TIDEWATCH_DEV_NOT_SEEN=<text>` and `TIDEWATCH_DEV_QUEUED=<text>`
 //!   show a message the agent never got and one that is on its way ("Received" in a Claude tab).
 //! - `TIDEWATCH_DEV_JUST_ASK=<text>|<text>`: ask those side questions once, as Just ask does.
+//! - `TIDEWATCH_DEV_LONG_STEP=<command>`: show that command as running for 14 minutes 20 seconds,
+//!   the last 11 without new output, so the notice of a long step shows.
 //! - `TIDEWATCH_DEV_HELD_EDIT=1`: open the newest held message for editing once.
 //! - `TIDEWATCH_DEV_BLOCKED=stopped|failed|starting|shell`: show the line above the reply box that
 //!   says why it is shut.
@@ -199,6 +201,7 @@ pub(crate) struct DevReader {
     not_seen: Option<String>,
     just_ask: VecDeque<String>,
     queued: Option<String>,
+    long_step: Option<String>,
     rows: bool,
     ask: bool,
     edit_held: bool,
@@ -260,6 +263,7 @@ impl DevReader {
             just_ask: var("TIDEWATCH_DEV_JUST_ASK")
                 .map_or_else(VecDeque::new, |text| text.split('|').map(str::to_owned).collect()),
             queued: var("TIDEWATCH_DEV_QUEUED"),
+            long_step: var("TIDEWATCH_DEV_LONG_STEP"),
             rows: var("TIDEWATCH_DEV_ROWS").is_some_and(|value| value == "1"),
             ask: var("TIDEWATCH_DEV_ASK").is_some_and(|value| value == "1"),
             blocked: match var("TIDEWATCH_DEV_BLOCKED").as_deref() {
@@ -299,6 +303,7 @@ impl DevReader {
             not_seen: None,
             just_ask: VecDeque::new(),
             queued: None,
+            long_step: None,
             rows: false,
             ask: false,
             edit_held: false,
@@ -344,6 +349,7 @@ impl DevReader {
             && self.not_seen.is_none()
             && self.just_ask.is_empty()
             && self.queued.is_none()
+            && self.long_step.is_none()
             && !self.rows
             && !self.ask
             && !self.edit_held
@@ -367,6 +373,10 @@ impl DevReader {
 
     pub(crate) fn take_not_seen(&mut self) -> Option<String> {
         self.not_seen.take()
+    }
+
+    pub(crate) fn take_long_step(&mut self) -> Option<String> {
+        self.long_step.take()
     }
 
     pub(crate) fn take_queued(&mut self) -> Option<String> {

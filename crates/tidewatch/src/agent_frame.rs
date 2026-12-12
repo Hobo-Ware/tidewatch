@@ -218,7 +218,12 @@ pub(crate) fn poll<T>(
             looked.push((tab.id, seen.clone()));
             agent.run.feed(seen, now);
         }
-        if let Some(change) = agent.run.refresh(now) {
+        let change = agent.run.refresh(now);
+        if let Some(rule) = agent.run.fallback_rule(change.is_some(), now) {
+            let status = agent.run.status();
+            eprintln!("tidewatch: status fallback tab={} rule={rule} {status:?}", tab.id);
+        }
+        if let Some(change) = change {
             let label = crate::tab_title::of_agent(agent, &tab.title).1;
             notifier.offer(tab.id, &label, &change, agent.run.detail(), away, now);
             changes.push((tab.id, change));
@@ -231,6 +236,22 @@ pub(crate) fn poll<T>(
         }
     }
     Polled { wake, changes, seen: looked }
+}
+
+/// Reads the screen of each agent with an open call for new output, at most every ten seconds and
+/// only in a frame that runs anyway.
+pub(crate) fn watch_steps<T>(
+    tabs: &mut Tabs<Pane<T>>,
+    screen: impl Fn(&T) -> crate::long_step::Screen,
+    now: f64,
+) {
+    for tab in tabs.items_mut() {
+        if let Pane { body: Body::Shell(term), agent: Some(agent), .. } = &mut tab.pane
+            && agent.run.wants_a_look(now)
+        {
+            agent.run.looked(screen(term), now);
+        }
+    }
 }
 
 pub(crate) fn settle_restarts<T>(
@@ -248,6 +269,7 @@ pub(crate) fn settle_restarts<T>(
         match agent.run.settle_restart(read, now) {
             Settle::Nothing => {}
             Settle::Settled => {
+                eprintln!("tidewatch: status fallback tab={} rule=restart settled", tab.id);
                 agent.run.refresh(now);
             }
             Settle::LookAt(at) => later = Some(later.map_or(at, |soonest| soonest.min(at))),

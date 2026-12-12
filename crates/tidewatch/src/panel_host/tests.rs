@@ -113,6 +113,27 @@ fn a_turn_whose_stop_hook_was_lost_settles_when_the_transcript_shows_it_ended() 
 }
 
 #[test]
+fn an_esc_claude_reports_only_by_its_title_ends_the_turn_for_the_tab_and_its_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut tabs, id) = tabs_with_agent(&dir.path().join("notes.json"));
+    let mut host = memory_host();
+    host.sync(&tabs, &egui::Context::default());
+    host.collect(&mut tabs, 0.0, 0);
+    hear(&mut host, &mut tabs, id, HookKind::TurnStarted, 1.0);
+    let mut look = |tabs: &mut Tabs<Pane<u32>>, title: &str, now: f64| {
+        host.collect(tabs, now, (now * 1000.0) as i64);
+        let seen = |_: &u32| snapshot(true, title);
+        agent_frame::poll(tabs, seen, &mut Notifier::new(|_| {}), false, now);
+        let panel = host.view(id, (now * 1000.0) as i64).map(|view| view.tone);
+        (tone(tabs), panel)
+    };
+    let working = (Tone::Working, Some(Tone::Working));
+    assert_eq!(look(&mut tabs, "\u{25d0} Fix it", 2.0), working);
+    assert_eq!(look(&mut tabs, "\u{2733} Fix it", 3.0), working);
+    assert_eq!(look(&mut tabs, "\u{2733} Fix it", 4.1), (Tone::Done, Some(Tone::Done)));
+}
+
+#[test]
 fn without_the_transcript_the_same_turn_is_still_working() {
     let dir = tempfile::tempdir().unwrap();
     let (mut tabs, id) = tabs_with_agent(&dir.path().join("notes.json"));
