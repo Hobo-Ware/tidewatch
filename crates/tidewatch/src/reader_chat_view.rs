@@ -442,7 +442,9 @@ fn user_bubble(
                     });
                 let shadow = light::shadow(Lift::Card).as_shape(bubble.response.rect, USER_RADIUS);
                 ui.painter().set(shadow_slot, shadow);
-                if let Some(slot) = light_slot {
+                if let Some(slot) = light_slot
+                    && brand::mode() == brand::Mode::Dark
+                {
                     let inside = bubble.response.rect.shrink(1.0);
                     ui.painter().set(slot, light::tint(inside, 15.0, brand::teal(), 0.10));
                 }

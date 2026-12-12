@@ -979,7 +979,7 @@ fn agents_in_two_repos(delta: tidewatch_core::status::AgentStatus) -> List {
 }
 
 fn needs_tints(list: &List) -> usize {
-    let tint = brand::needs().gamma_multiply(NEEDS_TINT);
+    let tint = needs_row_fill();
     let raw = RawInput {
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, HEIGHT))),
         focused: true,
@@ -1017,6 +1017,15 @@ fn an_agent_that_needs_you_stays_in_its_own_place_and_is_marked_there() {
     assert_eq!(needs_tints(&list), 1, "delta alone wears the amber tint");
     let calm = agents_in_two_repos(AgentStatus::Working);
     assert_eq!(needs_tints(&calm), 0, "no tint once it stops asking");
+}
+
+#[test]
+fn a_row_that_needs_you_takes_the_solid_amber_on_the_light_ground() {
+    use tidewatch_core::status::{AgentStatus, Reason};
+    brand::set_mode(brand::Mode::Light);
+    let list = agents_in_two_repos(AgentStatus::NeedsYou(Reason::Permission));
+    assert_eq!(needs_row_fill(), brand::needs_fill());
+    assert_eq!(needs_tints(&list), 1);
 }
 
 #[test]
