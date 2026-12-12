@@ -36,7 +36,17 @@ impl Harness {
         Self::sized(group, 900.0, 800.0)
     }
 
+    /// The form with the keyboard out of the message box and the fields behind Change open.
     fn sized(group: Group, width: f32, height: f32) -> Self {
+        let mut harness = Self::as_it_opens(group, width, height);
+        assert_eq!(harness.press(Key::Escape), None);
+        harness.state.open_details();
+        harness.frame(Vec::new());
+        harness.frame(Vec::new());
+        harness
+    }
+
+    fn as_it_opens(group: Group, width: f32, height: f32) -> Self {
         let mut catalog = Catalog::new(OsString::from("/usr/bin"));
         let mut providers = Providers::seeded(&[
             "claude".to_owned(),
@@ -197,9 +207,132 @@ fn started(out: Option<Out>) -> Request {
 }
 
 #[test]
-fn the_form_opens_with_no_text_field_focused() {
-    let harness = Harness::new(Group::Repo);
-    assert!(!harness.typing());
+fn the_form_opens_in_the_message_box_with_the_other_fields_folded_behind_change() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    assert!(harness.typing());
+    let placed = harness.placed();
+    for folded in [placed.lane, placed.model, placed.effort, placed.name, placed.base] {
+        assert_eq!(folded, None);
+    }
+    let order = [placed.message, placed.tiles[0], placed.summary, placed.start].map(Option::unwrap);
+    assert!(order.windows(2).all(|pair| pair[0].bottom() < pair[1].top()), "{order:?}");
+    let texts = painted(&harness);
+    for want in ["What should it do?", "How much may it do alone?", "Change"] {
+        assert!(texts.iter().any(|text| text == want), "{want} in {texts:?}");
+    }
+    for level in Level::ALL {
+        for want in [level.label(), crate::new_tab::level_hint(level)] {
+            assert!(texts.iter().any(|text| text == want), "{want} in {texts:?}");
+        }
+    }
+    harness.type_text("Make me a message 1");
+    assert_eq!(harness.state.text(), "Make me a message 1");
+    assert_eq!(harness.placed().model, None, "letters in the message are only letters");
+}
+
+#[test]
+fn the_summary_follows_the_message_as_it_is_typed() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    harness.facts = Some(dup_facts());
+    harness.type_text("Add saved searches");
+    harness.frame(Vec::new());
+    let want =
+        "Claude Code \u{b7} opus \u{b7} medium effort \u{b7} agent/add-saved-searches from main";
+    let texts = painted(&harness);
+    assert!(texts.iter().any(|text| text == want), "{texts:?}");
+}
+
+#[test]
+fn a_long_name_gives_way_so_the_start_branch_stays_on_the_line() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 560.0, 800.0);
+    harness.facts = Some(dup_facts());
+    harness.type_text("Add dark mode toggle settings page everywhere");
+    harness.frame(Vec::new());
+    let texts = painted(&harness);
+    let line = texts.iter().find(|text| text.contains("agent/add")).expect("the line");
+    assert!(line.ends_with("\u{2026} from main"), "{line}");
+    let placed = harness.placed();
+    assert!(placed.summary.unwrap().right() < placed.change.unwrap().left());
+}
+
+#[test]
+fn change_opens_every_other_field_in_place_and_less_folds_them() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    let before = harness.placed();
+    harness.click(before.change.unwrap().center());
+    harness.frame(Vec::new());
+    let open = harness.placed();
+    for shown in [open.lane, open.model, open.effort, open.name, open.base] {
+        assert!(shown.unwrap().top() > open.summary.unwrap().bottom());
+    }
+    assert_eq!((before.message, before.tiles), (open.message, open.tiles), "nothing above moves");
+    harness.click(open.change.unwrap().center());
+    harness.frame(Vec::new());
+    assert_eq!(harness.placed().lane, None);
+}
+
+#[test]
+fn a_key_for_a_field_behind_change_opens_it_first() {
+    for (pressed, menu) in
+        [(Key::M, Some(model_menu_id())), (Key::E, Some(effort_menu_id())), (Key::Num4, None)]
+    {
+        let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+        harness.press(Key::Escape);
+        assert_eq!(harness.placed().lane, None);
+        harness.press(pressed);
+        harness.frame(Vec::new());
+        assert!(harness.placed().lane.is_some(), "{pressed:?}");
+        if let Some(menu) = menu {
+            assert!(egui::Popup::is_id_open(&harness.ctx, menu), "{pressed:?}");
+        } else {
+            assert_eq!(harness.state.selected(), 3);
+        }
+    }
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    harness.press(Key::Escape);
+    harness.press(Key::ArrowRight);
+    assert_eq!(harness.state.level(), Level::Auto);
+    assert_eq!(harness.placed().lane, None, "the level shows already");
+}
+
+#[test]
+fn a_field_with_an_error_opens_change_by_itself_and_cannot_be_folded_away() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    harness.facts = Some(dup_facts());
+    harness.type_text("dup");
+    harness.frame(Vec::new());
+    assert!(harness.placed().name.is_some());
+    assert!(harness.typing(), "the keyboard stays in the message");
+    assert!(painted(&harness).iter().any(|text| text == "agent/dup is taken."));
+    harness.click(harness.placed().change.unwrap().center());
+    harness.frame(Vec::new());
+    assert!(harness.placed().name.is_some(), "the problem stays in sight");
+    let at = text_center(&harness, "Use dup-2");
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert!(harness.placed().name.is_some(), "the fixed name stays in sight too");
+    assert!(harness.state.name_check(harness.facts.as_ref()).is_fine());
+}
+
+#[test]
+fn a_click_on_a_tile_picks_its_level() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    let at = level_center(&harness, Level::Ask);
+    harness.click(at);
+    assert_eq!(harness.state.level(), Level::Ask);
+}
+
+#[test]
+fn the_folded_form_fits_a_short_and_a_narrow_window_without_scrolling() {
+    for (width, height) in [(980.0, 560.0), (742.0, 642.0), (638.0, 562.0), (900.0, 800.0)] {
+        for group in [Group::Repo, Group::Other] {
+            let harness = Harness::as_it_opens(group, width, height);
+            let placed = harness.placed();
+            let what = format!("{width}x{height} {group:?}");
+            assert!(placed.summary.unwrap().bottom() < placed.start.unwrap().top(), "{what}");
+            nothing_meets(&harness, &what);
+        }
+    }
 }
 
 fn closed_row(id: &str, title: &str, busy: bool) -> ClosedRow {
@@ -458,7 +591,10 @@ fn the_form_draws_with_no_providers_loaded() {
 }
 
 fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
-    [
+    let body = placed.body.expect("the form has a body");
+    let scrolled = [
+        ("summary", placed.summary),
+        ("change", placed.change),
         ("lane", placed.lane),
         ("model", placed.model),
         ("effort", placed.effort),
@@ -467,12 +603,14 @@ fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
         ("name", placed.name),
         ("base", placed.base),
         ("message", placed.message),
-        ("hints", placed.hints),
-        ("start", placed.start),
-    ]
-    .into_iter()
-    .filter_map(|(name, rect)| rect.map(|rect| (name, rect)))
-    .collect()
+    ];
+    let pinned = [("hints", placed.hints), ("start", placed.start)];
+    scrolled
+        .into_iter()
+        .filter_map(|(name, rect)| Some((name, rect?.intersect(body))))
+        .filter(|(_, rect)| rect.is_positive())
+        .chain(pinned.into_iter().filter_map(|(name, rect)| Some((name, rect?))))
+        .collect()
 }
 
 fn nothing_meets(harness: &Harness, what: &str) {
@@ -516,7 +654,7 @@ fn the_form_labels_are_sentence_case_semibold_soft_text() {
             _ => None,
         })
         .collect();
-    for name in ["Permission", "Worktree name", "Start from", "First message"] {
+    for name in ["How much may it do alone?", "Worktree name", "Start from", "What should it do?"] {
         let found = labels.iter().find(|(text, ..)| text == name);
         assert_eq!(
             found.map(|(_, font, ink)| (font.clone(), *ink)),
@@ -553,16 +691,15 @@ fn nothing_meets_with_a_taken_name_a_warning_and_a_typed_message() {
 }
 
 #[test]
-fn the_lane_is_as_tall_as_the_form_and_the_footer_sits_at_the_bottom_of_the_pane() {
-    let harness = Harness::sized(Group::Repo, 980.0, 560.0);
+fn start_stands_right_under_the_last_block_at_the_right_edge() {
+    let harness = Harness::sized(Group::Repo, 980.0, 800.0);
     let placed = harness.placed();
-    let lane = placed.lane.unwrap();
-    assert_eq!(lane.bottom(), harness.area.bottom());
-    assert!(lane.height() > 400.0, "{lane:?}");
     let start = placed.start.unwrap();
     assert_eq!(start.height(), 32.0);
     assert_eq!(start.right(), harness.area.right() - layout::SIDE_PAD);
-    assert_eq!(start.bottom(), harness.area.bottom() - 14.0);
+    let gap = start.top() - placed.lane.unwrap().bottom();
+    assert!((0.0..24.0).contains(&gap), "{gap}");
+    assert!(start.bottom() <= harness.area.bottom() - 14.0);
 }
 
 #[test]
@@ -573,7 +710,7 @@ fn a_pane_too_short_for_the_message_scrolls_and_the_footer_stays_pinned() {
     assert_eq!(start.bottom(), short.area.bottom() - 14.0);
     assert_eq!(start.size(), tall.size());
     assert!(
-        short.placed().message.unwrap().bottom() > start.top(),
+        short.placed().base.unwrap().bottom() > start.top(),
         "the body scrolls under the footer"
     );
 }
@@ -632,14 +769,8 @@ fn a_picks_the_agent_kind_and_the_control_lists_a_segment_for_each_kind() {
 }
 
 fn level_center(harness: &Harness, level: Level) -> egui::Pos2 {
-    let control = harness.placed().permission.expect("the permission row");
-    let labels = Level::ALL.map(Level::label);
-    let mut centers = Vec::new();
-    let _ = harness.ctx.run_ui(RawInput::default(), |ui| {
-        let right = control.left() + segmented::inline_width(ui, &labels);
-        centers = segmented::centers(ui, &labels, right, control.center().y);
-    });
-    centers[Level::ALL.iter().position(|l| *l == level).unwrap()]
+    let index = Level::ALL.iter().position(|l| *l == level).unwrap();
+    harness.placed().tiles[index].expect("the tile").center()
 }
 
 #[test]
@@ -723,6 +854,9 @@ fn hovering_the_greyed_yolo_segment_shows_its_reason_as_a_tooltip_and_an_open_on
     assert!(tooltip_shows(&mut Harness::new(Group::Other), Level::Yolo));
     assert!(!tooltip_shows(&mut Harness::new(Group::Other), Level::Auto));
     assert!(!tooltip_shows(&mut Harness::new(Group::Repo), Level::Yolo));
+    let mut picked = Harness::new(Group::Repo);
+    picked.state.set_level(Level::Yolo, &picked.catalog);
+    assert!(tooltip_shows(&mut picked, Level::Yolo), "the picked one says the flags it adds");
 }
 
 #[test]
@@ -779,12 +913,12 @@ fn a_dropped_file_goes_with_the_space_after_it_and_a_second_backspace() {
 }
 
 #[test]
-fn the_box_keeps_the_edges_of_the_fields_above_it_and_the_height_the_layout_gives() {
+fn the_box_keeps_the_edges_of_the_fields_under_it_and_the_height_the_layout_gives() {
     let harness = Harness::new(Group::Repo);
     let placed = harness.placed();
-    let (message, name, base) =
-        (placed.message.unwrap(), placed.name.unwrap(), placed.base.unwrap());
-    assert_eq!(message.left(), name.left());
+    let (message, lane, base) =
+        (placed.message.unwrap(), placed.lane.unwrap(), placed.base.unwrap());
+    assert_eq!(message.left(), lane.left());
     assert_eq!(message.right(), base.right());
     let boxed = harness
         .shapes
@@ -905,12 +1039,12 @@ fn with_custom_models(harness: &mut Harness) {
 }
 
 #[test]
-fn model_and_effort_sit_side_by_side_above_permission_and_stack_in_a_narrow_pane() {
+fn model_and_effort_sit_side_by_side_under_permission_and_stack_in_a_narrow_pane() {
     let wide = Harness::new(Group::Repo).placed();
     let (model, effort, permission) =
         (wide.model.unwrap(), wide.effort.unwrap(), wide.permission.unwrap());
     assert!(model.right() < effort.left() && model.top() == effort.top());
-    assert!(model.bottom() < permission.top());
+    assert!(permission.bottom() < model.top());
     let narrow = Harness::sized(Group::Repo, 500.0, 900.0).placed();
     let (model, effort) = (narrow.model.unwrap(), narrow.effort.unwrap());
     assert!(model.bottom() < effort.top() && model.left() == effort.left());

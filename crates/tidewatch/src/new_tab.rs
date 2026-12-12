@@ -106,11 +106,11 @@ pub(crate) fn level_refusal(group: Group, agent: &Agent, level: Level) -> Option
 
 pub(crate) fn level_hint(level: Level) -> &'static str {
     match level {
-        Level::Plan => "Reads and searches only. It cannot change files or run commands.",
-        Level::Ask => "Asks before every edit and every command.",
-        Level::Edits => "Edits files on its own, asks before running commands.",
-        Level::Auto => "Edits files and runs everyday commands without asking.",
-        Level::Yolo => "Skips every permission check. Only in an agent worktree.",
+        Level::Plan => "Looks around and answers. Changes nothing.",
+        Level::Ask => "Asks before every edit and command.",
+        Level::Edits => "Edits files alone. Asks before commands.",
+        Level::Auto => "Edits and runs commands. Stops at risky ones.",
+        Level::Yolo => "Never asks.",
     }
 }
 
@@ -163,6 +163,22 @@ fn is_taken(facts: Option<&RepoFacts>, name: &str) -> bool {
     facts.is_some_and(|facts| facts.taken.contains(name))
 }
 
+/// The fields behind Change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Details {
+    Folded,
+    JustOpened,
+    Open,
+}
+
+/// What the form starts, on one line: `Claude Code · opus · medium effort`, then the branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Summary {
+    pub(crate) agent: String,
+    /// The worktree name and the branch it starts from; none where no worktree is made.
+    pub(crate) branch: Option<(String, String)>,
+}
+
 pub(crate) struct NewTab {
     group: Group,
     label: String,
@@ -180,7 +196,7 @@ pub(crate) struct NewTab {
     base: Base,
     seed: u64,
     settled: bool,
-    /// Set by Enter or / to hand the keyboard to the message box on the next draw.
+    /// Hands the keyboard to the message box on the next draw: set when the form opens, and by Enter or /.
     pub(crate) focus_message: bool,
     /// The repo's files an `@` in the message box offers, listed off the frame by the window.
     pub(crate) files: Arc<Vec<String>>,
@@ -200,6 +216,7 @@ pub(crate) struct NewTab {
     effort: Option<(String, String)>,
     /// Set by M or E to open that dropdown on the next draw.
     pub(crate) open_picker: Option<Picker>,
+    details: Details,
 }
 
 impl NewTab {
@@ -228,7 +245,7 @@ impl NewTab {
             base: Base::Default,
             seed,
             settled: false,
-            focus_message: false,
+            focus_message: true,
             files: Arc::default(),
             commands: Arc::default(),
             scroll_to_selected: true,
@@ -238,7 +255,70 @@ impl NewTab {
             model: None,
             effort: None,
             open_picker: None,
+            details: Details::Folded,
         }
+    }
+
+    /// Opens the fields behind Change, where the agent, model, effort, account and branch are picked.
+    pub(crate) fn open_details(&mut self) {
+        if self.details == Details::Folded {
+            self.details = Details::JustOpened;
+        }
+    }
+
+    /// Whether the fields behind Change opened since the last call, so the view scrolls to them.
+    pub(crate) fn take_just_opened(&mut self) -> bool {
+        let just_opened = self.details == Details::JustOpened;
+        if just_opened {
+            self.details = Details::Open;
+        }
+        just_opened
+    }
+
+    pub(crate) fn close_details(&mut self) {
+        self.details = Details::Folded;
+    }
+
+    /// Whether the fields behind Change show: the person opened them, or one of them has a problem.
+    pub(crate) fn shows_details(&self, catalog: &Catalog, facts: Option<&RepoFacts>) -> bool {
+        self.details != Details::Folded || self.details_problem(catalog, facts).is_some()
+    }
+
+    /// Why the fields behind Change cannot be folded away now.
+    pub(crate) fn details_problem(
+        &self,
+        catalog: &Catalog,
+        facts: Option<&RepoFacts>,
+    ) -> Option<&'static str> {
+        if !self.name_check(facts).is_fine() {
+            return Some("The worktree name needs a change first.");
+        }
+        (catalog.is_loaded() && self.selected_agent(catalog).is_none())
+            .then_some("No agent is picked.")
+    }
+
+    pub(crate) fn summary(&self, catalog: &Catalog, facts: Option<&RepoFacts>) -> Summary {
+        let branch = self
+            .makes_a_worktree()
+            .then(|| (self.name(facts), self.base(facts).unwrap_or_else(|| HEAD.to_owned())));
+        let (Some(agent), Some(spec)) = (self.selected_agent(catalog), self.launch(catalog)) else {
+            let missing =
+                if catalog.is_loaded() { "No agent picked" } else { "The agents are loading" };
+            return Summary { agent: missing.to_owned(), branch };
+        };
+        let model = spec.model.clone().unwrap_or_else(|| "default model".to_owned());
+        let effort = spec.effective_effort().map(|effort| format!("{effort} effort"));
+        let picked = self.account(catalog);
+        let account = self
+            .account_choices(catalog)
+            .into_iter()
+            .find(|(id, _)| !id.is_empty() && *id == picked)
+            .map(|(_, name)| name);
+        let parts: Vec<String> = [Some(agent.name.clone()), Some(model), effort, account]
+            .into_iter()
+            .flatten()
+            .collect();
+        Summary { agent: parts.join(" \u{b7} "), branch }
     }
 
     /// The form opens with what Settings says new tabs start with.
@@ -378,6 +458,7 @@ impl NewTab {
         self.kind = kind;
         self.error = None;
         self.scroll_to_selected = true;
+        self.focus_message &= kind != Kind::Resume;
     }
 
     pub(crate) fn set_filter(&mut self, text: &str, catalog: &Catalog) {
@@ -645,6 +726,7 @@ impl NewTab {
 
     pub(crate) fn type_name(&mut self, name: &str) {
         self.name = Name::Typed(name.to_owned());
+        self.details = Details::Open;
         self.error = None;
     }
 
