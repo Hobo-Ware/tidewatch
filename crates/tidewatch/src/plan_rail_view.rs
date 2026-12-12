@@ -1,15 +1,17 @@
 //! Draws the timeline of the Plan panel (`plan_rail` decides what it holds): a vertical rail with a
 //! node per stage, a compact finished stage, the lit step with the jobs under it, and the rows of
-//! every other step.
+//! every other step. A finished step of the current stage says on one line whether Tidewatch
+//! checked it or the agent claims it, and by what.
 
-use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, CornerRadius, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use tidewatch_core::progress::Mark;
+use tidewatch_core::text::squash;
 
 use crate::brand;
-use crate::link_text::Text;
-use crate::panel_blocks;
+use crate::link_text::{Laid, Text};
+use crate::panel_blocks::{self, Proof};
 use crate::plan_rail::{Compact, Full, Node, Rail, Step};
-use crate::progress_blocks::{Column, Facts, TagLayout, under};
+use crate::progress_blocks::{Column, Facts, TagLayout, Under, under};
 use crate::progress_now_view::{Extras, extras};
 use crate::progress_ring::paint_mark;
 use crate::progress_sections::{Ink, flat_look};
@@ -170,7 +172,8 @@ fn open_node(
     head(ui, column, (stage.title, ink), None);
     let mut action = None;
     for (index, step) in stage.steps.iter().enumerate() {
-        step_row(ui, column, facts, (step, ui.id().with(("rail-step", stage.title, index))));
+        let id = ui.id().with(("rail-step", stage.title, index));
+        step_row(ui, column, facts, (step, stage.current, id));
         if lit == Some(index) && !extras_of.is_empty() {
             let at = ui.cursor().min + vec2(TEXT_X, 0.0);
             let area = Rect::from_min_size(at, vec2(column.width - TEXT_X, f32::INFINITY));
@@ -185,7 +188,29 @@ fn open_node(
     action
 }
 
-fn step_row(ui: &mut Ui, column: Column, facts: Facts<'_>, (step, id): (&Step<'_>, egui::Id)) {
+/// `checked` or `claimed` and what shows it, on one line cut to `width`.
+fn proof_line(painter: &Painter, column: Column, below: &Under, width: f32) -> Option<Laid> {
+    let proof = below.proof?;
+    let word_ink = match proof {
+        Proof::Checked => brand::done(),
+        Proof::Claimed => brand::muted(),
+    };
+    let mut run = Text::new();
+    run.run(proof.word(), &format(body(TEXT_SECONDARY), column.ink(word_ink)));
+    let evidence = squash(&below.text);
+    if !evidence.is_empty() {
+        let ink = column.ink(brand::muted());
+        run.run(&std::format!(" \u{b7} {evidence}"), &format(body(TEXT_SECONDARY), ink));
+    }
+    Some(run.wrapped(width, 1).lay_out(painter))
+}
+
+fn step_row(
+    ui: &mut Ui,
+    column: Column,
+    facts: Facts<'_>,
+    (step, in_current_stage, id): (&Step<'_>, bool, egui::Id),
+) {
     let painter = ui.painter().clone();
     let row = &step.row;
     let shown = if step.lit { Mark::Doing } else { step.mark };
@@ -221,11 +246,16 @@ fn step_row(ui: &mut Ui, column: Column, facts: Facts<'_>, (step, id): (&Step<'_
             run.run(&below.text, &format(body(TEXT_SECONDARY), column.ink(ink)));
             run.wrapped(full, usize::MAX).lay_out(&painter)
         });
+    let proof = below
+        .as_ref()
+        .filter(|_| in_current_stage && step.mark == Mark::Done)
+        .and_then(|below| proof_line(&painter, column, below, full));
     let label_h = label.size().y.max(20.0);
     let tag_below = if beside { 0.0 } else { Size::Tag.height() + 2.0 };
     let line_h = line.as_ref().map_or(0.0, |line| line.size().y);
     let reason_h = reason.as_ref().map_or(0.0, |reason| reason.size().y + 2.0);
-    let height = label_h + tag_below + line_h + reason_h + ROW_GAP;
+    let proof_h = proof.as_ref().map_or(0.0, |proof| proof.size().y);
+    let height = label_h + tag_below + line_h + reason_h + proof_h + ROW_GAP;
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
     if step.lit {
         let lit = Rect::from_min_max(
@@ -267,6 +297,8 @@ fn step_row(ui: &mut Ui, column: Column, facts: Facts<'_>, (step, id): (&Step<'_
     if let Some(reason) = reason {
         reason.paint_selectable(ui, id.with("reason"), pos2(left, y + 2.0), brand::faint());
     }
+    let proof_text = proof
+        .map(|proof| proof.paint_selectable(ui, id.with("proof"), pos2(left, y), brand::muted()));
     let evidence = below.filter(|_| step.mark == Mark::Done).map(|below| {
         match (below.proof, below.text.is_empty()) {
             (Some(proof), false) => format!("{} \u{b7} {}", proof.word(), below.text),
@@ -275,6 +307,9 @@ fn step_row(ui: &mut Ui, column: Column, facts: Facts<'_>, (step, id): (&Step<'_
         }
     });
     if let Some(text) = evidence.filter(|text| !text.is_empty()) {
+        if let Some(line) = proof_text {
+            line.on_hover_text(&text);
+        }
         ui.interact(rect, id.with("row"), Sense::hover()).on_hover_text(text);
     }
 }
