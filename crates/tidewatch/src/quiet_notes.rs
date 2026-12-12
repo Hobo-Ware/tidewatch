@@ -80,6 +80,7 @@ mod tests {
             .map(|entry| match entry {
                 Entry::Place(Place::Row(n)) => format!("row{n}"),
                 Entry::Place(Place::Card(n)) => format!("card{n}"),
+                Entry::Place(Place::Aside(n)) => format!("aside {n}"),
                 Entry::Place(Place::Said(n)) => format!("said{n}"),
                 Entry::Quiet(run) => format!("quiet{}", run.len()),
             })

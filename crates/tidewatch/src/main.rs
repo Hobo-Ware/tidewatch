@@ -20,6 +20,8 @@ mod amphetamine_pill;
 mod amphetamine_view;
 mod app;
 mod appearance;
+mod aside_model;
+mod aside_view;
 mod ask_model;
 mod at_files;
 mod at_files_view;

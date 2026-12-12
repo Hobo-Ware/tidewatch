@@ -12,14 +12,14 @@ use tidewatch_core::job::Report;
 use tidewatch_core::link_board::Link;
 use tidewatch_core::progress::Ledger;
 use tidewatch_core::services_mcp::ServiceCall;
-use tidewatch_core::status::{HookKind, Scheduled};
+use tidewatch_core::status::{HookEvent, HookKind, Scheduled};
 use tidewatch_core::transcript::Source;
 
 use crate::agent_run::{Change, Finding, Settle, TermSnapshot};
 use crate::choice::HeldPermission;
 use crate::notify::Notifier;
 use crate::outbox::Screen;
-use crate::pane::{Body, Pane};
+use crate::pane::{AgentTab, Body, Pane};
 use crate::status_view;
 use crate::tabs::Tabs;
 
@@ -168,9 +168,28 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
     if let TabEvent::Hook(hook) = &message.event {
         agent.reader.permission_hook(&hook.kind);
         agent.reader.hook(hook.transcript_path.clone());
+        follow_session(agent, hook);
     }
     agent.run.on_event(message.event, now);
     follow
+}
+
+/// `/clear` and `/resume` inside Claude move it to another conversation, which its next turn names:
+/// a restart, a saved session and Just ask then use that one.
+fn follow_session(agent: &mut AgentTab, hook: &HookEvent) {
+    if agent.reader.source() != Some(Source::Claude) || hook.kind != HookKind::TurnStarted {
+        return;
+    }
+    let named = hook.session_id.as_deref().filter(|id| {
+        !id.is_empty()
+            && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+            && !id.starts_with('-')
+    });
+    if let (Some(id), Some(launched)) = (named, agent.launched.as_mut())
+        && launched.session_id.as_deref() != Some(id)
+    {
+        launched.session_id = Some(id.to_owned());
+    }
 }
 
 /// Feeds every agent tab's terminal signals into its status, notifies for changes while the window
@@ -250,10 +269,9 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use stdusk_core::progress::Progress;
-    use tidewatch_core::status::{AgentStatus, HookEvent, HookKind, Reason};
+    use tidewatch_core::status::{AgentStatus, HookKind, Reason};
 
     use crate::agent_run::AgentRun;
-    use crate::pane::AgentTab;
 
     fn tabs_with_agent() -> (Tabs<Pane<u32>>, u64) {
         let mut run = AgentRun::setting_up("claude".into(), 0.0);
@@ -285,6 +303,34 @@ mod tests {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&sent);
         (Notifier::new(move |n| sink.lock().unwrap().push(n.body)), sent)
+    }
+
+    #[test]
+    fn a_turn_in_another_claude_conversation_moves_the_tab_to_it() {
+        let (mut tabs, id) = tabs_with_agent();
+        tabs.agent_mut(id).unwrap().launched = Some(crate::pane::Launched {
+            model: None,
+            effort: None,
+            level: tidewatch_core::agents::Level::Ask,
+            session_id: Some("aaaa-1".into()),
+            dir: None,
+            account: None,
+        });
+        let cases = [
+            (HookKind::SessionStart, "bbbb-2", "aaaa-1"),
+            (HookKind::TurnStarted, "bbbb-2", "bbbb-2"),
+            (HookKind::TurnStarted, "--help", "bbbb-2"),
+            (HookKind::TurnStarted, "", "bbbb-2"),
+        ];
+        for (kind, named, want) in cases {
+            let mut message = hook(id, kind, None);
+            if let TabEvent::Hook(event) = &mut message.event {
+                event.session_id = Some(named.into());
+            }
+            route(&mut tabs, message, 1.0);
+            let launched = tabs.agent(id).unwrap().launched.as_ref().unwrap();
+            assert_eq!(launched.session_id.as_deref(), Some(want), "{named}");
+        }
     }
 
     #[test]

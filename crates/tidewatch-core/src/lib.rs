@@ -6,6 +6,7 @@ pub mod amphetamine;
 pub mod amphetamine_helper;
 pub mod amphetamine_lid;
 pub mod amphetamine_system;
+pub mod aside;
 pub mod auto_seen;
 pub mod autonomy;
 pub mod avatar;

@@ -21,6 +21,7 @@
 //!   and `TIDEWATCH_DEV_WORKING=1` shows the tab as working (a Stop button, and the line is not
 //!   typed out), for captures. `TIDEWATCH_DEV_NOT_SEEN=<text>` and `TIDEWATCH_DEV_QUEUED=<text>`
 //!   show a message the agent never showed and one that was just sent.
+//! - `TIDEWATCH_DEV_JUST_ASK=<text>|<text>`: ask those side questions once, as Just ask does.
 //! - `TIDEWATCH_DEV_HELD_EDIT=1`: open the newest held message for editing once.
 //! - `TIDEWATCH_DEV_BLOCKED=stopped|failed|starting|shell`: show the line above the reply box that
 //!   says why it is shut.
@@ -159,6 +160,7 @@ pub(crate) struct DevReader {
     see: Option<String>,
     held: Vec<String>,
     not_seen: Option<String>,
+    just_ask: VecDeque<String>,
     queued: Option<String>,
     rows: bool,
     ask: bool,
@@ -216,6 +218,8 @@ impl DevReader {
             see,
             held,
             not_seen: var("TIDEWATCH_DEV_NOT_SEEN"),
+            just_ask: var("TIDEWATCH_DEV_JUST_ASK")
+                .map_or_else(VecDeque::new, |text| text.split('|').map(str::to_owned).collect()),
             queued: var("TIDEWATCH_DEV_QUEUED"),
             rows: var("TIDEWATCH_DEV_ROWS").is_some_and(|value| value == "1"),
             ask: var("TIDEWATCH_DEV_ASK").is_some_and(|value| value == "1"),
@@ -254,6 +258,7 @@ impl DevReader {
             see: None,
             held: Vec::new(),
             not_seen: None,
+            just_ask: VecDeque::new(),
             queued: None,
             rows: false,
             ask: false,
@@ -296,6 +301,7 @@ impl DevReader {
             && self.digit.is_none()
             && self.held.is_empty()
             && self.not_seen.is_none()
+            && self.just_ask.is_empty()
             && self.queued.is_none()
             && !self.rows
             && !self.ask
@@ -445,7 +451,11 @@ impl DevReader {
 
     /// What a click or a send would do now, for a Reader that is on screen.
     pub(crate) fn actions(&mut self, now: f64, prompt: Option<Prompt>) -> Vec<Action> {
-        let mut actions = Vec::new();
+        let mut actions: Vec<Action> = self
+            .just_ask
+            .drain(..)
+            .map(|text| Action::Aside(crate::reader_view::AsideAction::Ask(text)))
+            .collect();
         if prompt == Some(Prompt::Permission)
             && let Some(answer) = self.answer.take()
         {

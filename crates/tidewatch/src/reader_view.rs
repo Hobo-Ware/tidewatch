@@ -20,6 +20,7 @@ use tidewatch_core::transcript::Source;
 
 use crate::agent_avatar::Face;
 use crate::agent_ready::{self, Ready};
+use crate::aside_view;
 use crate::ask_model::{self, Ask};
 use crate::at_files;
 use crate::brand;
@@ -76,6 +77,9 @@ pub(crate) struct ViewState {
     pub(crate) heights: Heights,
     pr_heights: PrHeights,
     pub(crate) reply: String,
+    pub(crate) asides: crate::aside_model::Asides,
+    /// The message box is set to Just ask. It goes back after each question.
+    aside_on: bool,
     pub(crate) files: Arc<Vec<String>>,
     pub(crate) files_root: PathBuf,
     composing: bool,
@@ -122,6 +126,8 @@ impl Default for ViewState {
             heights: Heights::default(),
             pr_heights: PrHeights::default(),
             reply: String::new(),
+            asides: crate::aside_model::Asides::default(),
+            aside_on: false,
             files: Arc::default(),
             files_root: PathBuf::new(),
             composing: false,
@@ -354,6 +360,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) agents: Option<&'a crate::subagents_model::List>,
     /// The CLI and account the tab runs on, as a chip in the reply box: `Claude Code \u{b7} Work`.
     pub(crate) account: Option<&'a str>,
+    /// A copy of this chat can answer a side question.
+    pub(crate) aside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,6 +415,14 @@ pub(crate) enum Action {
     Forget(u64),
     /// Read the chat of the sub-agent whose id this is.
     SubAgent(String),
+    /// A side question or a click on its card; the app handles them and the agent sees neither.
+    Aside(AsideAction),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AsideAction {
+    Ask(String),
+    Card(crate::aside_model::Click),
 }
 
 /// The look of an inline item: a card on the window ground.
@@ -604,7 +620,9 @@ pub(crate) fn show(
     let input_h = if composing.is_some() {
         agent_ready::height(ui, &state.reply, rect)
     } else {
-        composer::height_beside(ui, reply_id(), &state.reply, rect, (facts.working, facts.account))
+        let mode = reply_mode(facts, state);
+        let beside = (mode, facts.working, facts.account);
+        composer::height_beside(ui, reply_id(), &state.reply, rect, beside)
     };
     let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - input_h), rect.max);
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
@@ -724,6 +742,7 @@ pub(crate) fn show(
     }
     let mut input_ui =
         ui.new_child(UiBuilder::new().max_rect(input.shrink2(vec2(INSET, composer::GAP_Y))));
+    let mode = reply_mode(facts, state);
     let draft = Draft {
         text: &mut state.reply,
         focus: &mut state.focus_reply,
@@ -736,8 +755,17 @@ pub(crate) fn show(
         draft,
         facts.reply_blocked,
         (&state.commands, state.ghost.text(), files),
-        (facts.working, state.line.len(), facts.account),
+        (facts.working, state.line.len(), facts.account, mode),
     );
+    if outcome.switched {
+        state.aside_on = !state.aside_on;
+        state.focus_reply = true;
+    }
+    if let Some(question) = outcome.asked {
+        state.aside_on = false;
+        actions.push(Action::Aside(AsideAction::Ask(question)));
+        state.jump_to_latest();
+    }
     if let Some(text) = outcome.sent {
         let answer =
             state.live.as_ref().and_then(|live| action_for(live, Effect::Chat(text.clone())));
@@ -817,6 +845,11 @@ fn jump_split(body: Rect, following: bool) -> (Rect, Option<Rect>) {
     (rows, Some(slot))
 }
 
+/// Apart from the ids of pull request cards and sent records, which share the height store.
+fn aside_height_key(at_ms: i64) -> u64 {
+    at_ms.unsigned_abs() | 1 << 62
+}
+
 #[allow(clippy::too_many_arguments)]
 fn transcript(
     ui: &mut Ui,
@@ -885,6 +918,7 @@ fn transcript(
         zone,
         pastes,
         fresh_after_ms,
+        asides,
         ..
     } = state;
     let Some((_, _, layout)) = turns.as_ref() else { return };
@@ -944,9 +978,11 @@ fn transcript(
                             && rows.said_for(list[index].seq).is_some_and(Record::dropped))
                 }
                 Place::Said(n) => told[n].dropped(),
-                Place::Card(_) => false,
+                Place::Card(_) | Place::Aside(_) => false,
             };
-            let shown = pr_timeline::places(rows, cards).into_iter().filter(|place| !gone(place));
+            let shown = pr_timeline::places(rows, cards, &asides.times())
+                .into_iter()
+                .filter(|place| !gone(place));
             let quiet_of = |place: Place| match place {
                 Place::Said(n) => Some(told[n]).filter(|record| record.quiet()),
                 Place::Row(index) if matches!(list[index].kind, Kind::Tidewatch(_)) => {
@@ -1008,6 +1044,10 @@ fn transcript(
                         (Some(cards[index].id), pr_heights.height(cards[index].id))
                     }
                     Place::Said(index) => (Some(told[index].id), pr_heights.height(told[index].id)),
+                    Place::Aside(index) => {
+                        let id = aside_height_key(asides.items()[index].at_ms);
+                        (Some(id), pr_heights.height(id))
+                    }
                 };
                 if top + height < clip.top() - OVERSCAN || top > clip.bottom() + OVERSCAN {
                     ui.allocate_space(vec2(width, height));
@@ -1107,6 +1147,20 @@ fn transcript(
                         actions.extend(drawn.inner.inner.map(Action::Pr));
                     }
                     (Place::Card(_), None) => {}
+                    (Place::Aside(index), _) => {
+                        let drawn = ui.horizontal(|ui| {
+                            ui.add_space(INSET);
+                            ui.vertical(|ui| {
+                                ui.set_width(width);
+                                aside_view::card(ui, &asides.items()[index], width)
+                            })
+                        });
+                        if let Some(id) = key {
+                            pr_heights.record(id, drawn.response.rect.height());
+                        }
+                        let click = drawn.inner.inner;
+                        actions.extend(click.map(|c| Action::Aside(AsideAction::Card(c))));
+                    }
                     (Place::Said(index), _) => {
                         let record = told[index];
                         let drawn = ui.horizontal(|ui| {
@@ -1424,21 +1478,28 @@ pub(crate) fn reply_has_focus(ctx: &egui::Context) -> bool {
 pub(crate) const REPLY_BLOCKED: &str = "Answer the prompt above first";
 
 /// The reply box: the shared composer with the Reader's hint.
+fn reply_mode(facts: &Facts<'_>, state: &ViewState) -> composer::Mode {
+    if facts.aside { composer::Mode::ReplyOrAsk(state.aside_on) } else { composer::Mode::Reply }
+}
+
 pub(crate) fn reply_box(
     ui: &mut Ui,
     draft: Draft<'_>,
     blocked: Option<Blocked>,
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
-    (working, held, account): (bool, usize, Option<&str>),
+    (working, held, account, mode): (bool, usize, Option<&str>, composer::Mode),
 ) -> Outcome {
-    let hint = blocked.map_or("Reply to the agent", Blocked::hint);
+    let hint = match mode {
+        composer::Mode::ReplyOrAsk(true) => "Ask a copy of this chat",
+        _ => blocked.map_or("Reply to the agent", Blocked::hint),
+    };
     let spec = Spec {
         id: reply_id(),
         hint,
         enabled: true,
         commands,
         ghost,
-        mode: composer::Mode::Reply,
+        mode,
         stop: working,
         held,
         account,
@@ -1466,7 +1527,14 @@ mod tests {
         ghost: Option<&str>,
     ) -> Option<String> {
         let draft = Draft { text, focus, recall: None };
-        super::reply_box(ui, draft, None, (commands, ghost, None), (false, 0, None)).sent
+        super::reply_box(
+            ui,
+            draft,
+            None,
+            (commands, ghost, None),
+            (false, 0, None, composer::Mode::Reply),
+        )
+        .sent
     }
 
     fn frame(
@@ -1496,6 +1564,48 @@ mod tests {
             sent = reply_box(ui, text, focus, commands, None);
         });
         sent
+    }
+
+    #[test]
+    fn just_ask_reaches_the_copy_once_and_the_next_message_goes_to_the_agent() {
+        let ctx = crate::fonts::test_context();
+        let mut rows = Rows::default();
+        rows.push(said("Hello"));
+        let mut state =
+            ViewState { reply: "why zod?".into(), aside_on: true, ..Default::default() };
+        let run = |state: &mut ViewState, events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut actions = Vec::new();
+            let _ = ctx.run_ui(raw, |ui| {
+                let facts = Facts { aside: true, ..facts(None, Turn::Finished) };
+                actions = show(ui, ui.max_rect(), &rows, state, &facts);
+            });
+            actions
+        };
+        run(&mut state, vec![]);
+        run(&mut state, vec![]);
+        let asked = run(&mut state, vec![enter()]);
+        assert_eq!(asked, [Action::Aside(AsideAction::Ask("why zod?".into()))]);
+        assert!(state.reply.is_empty() && !state.aside_on);
+        state.reply = "use zod 4".into();
+        run(&mut state, vec![]);
+        assert_eq!(run(&mut state, vec![enter()]), [Action::Reply("use zod 4".into())]);
+    }
+
+    fn said(text: &str) -> tidewatch_core::transcript::Entry {
+        tidewatch_core::transcript::Entry {
+            role: tidewatch_core::transcript::Role::Assistant,
+            text: text.into(),
+            tool: None,
+            ts: None,
+            images: Vec::new(),
+            end_turn: true,
+        }
     }
 
     fn enter() -> Event {
@@ -1953,6 +2063,7 @@ mod tests {
                         reply_blocked: None,
                         agents: None,
                         account: None,
+                        aside: false,
                     },
                 );
             });
@@ -2037,6 +2148,7 @@ mod tests {
                     reply_blocked: None,
                     agents: None,
                     account: None,
+                    aside: false,
                 };
                 let actions = show(ui, rect, &rows, &mut state, &facts);
                 assert_eq!(actions, Vec::<Action>::new());
@@ -2125,6 +2237,7 @@ mod tests {
                         reply_blocked: None,
                         agents: None,
                         account: None,
+                        aside: false,
                     };
                     let rect = ui.max_rect();
                     actions = show(ui, rect, rows, &mut state, &facts);
@@ -2310,6 +2423,7 @@ mod tests {
                     reply_blocked: None,
                     agents: None,
                     account: None,
+                    aside: false,
                 };
                 let rect = ui.max_rect();
                 show(ui, rect, &rows, &mut state, &facts);
@@ -2339,6 +2453,7 @@ mod tests {
             reply_blocked: None,
             agents: None,
             account: None,
+            aside: false,
         }
     }
 
