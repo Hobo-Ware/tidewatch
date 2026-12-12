@@ -289,6 +289,12 @@ impl ViewState {
         self.focus_reply = true;
     }
 
+    /// Puts `message` into the box to be edited; the draft it replaces comes back after the send.
+    pub(crate) fn load_message(&mut self, message: &str) {
+        self.recall.load_message(message, &mut self.reply);
+        self.focus_reply = true;
+    }
+
     pub(crate) fn begin_edit_held(&mut self, id: u64) {
         if let Some(text) = self.line.text_of(id) {
             self.held_edit = Some((id, text.to_owned()));
@@ -329,8 +335,7 @@ impl ViewState {
             }
             (BubbleAction::Dismiss, _, Some(id)) => actions.push(Action::Forget(id)),
             (BubbleAction::EditAndSend, text, _) => {
-                self.recall.load_message(&text, &mut self.reply);
-                self.focus_reply = true;
+                self.load_message(&text);
             }
             (BubbleAction::Dismiss, _, None) => {}
         }
@@ -458,6 +463,8 @@ pub(crate) enum Action {
     SwitchToTerminal,
     /// Show the terminal with the output of the call that has run for long.
     SeeOutput,
+    /// Gets the owner's messages back out of the agent's own queue, into the reply box.
+    TakeBack,
     /// Put this question about the running call in the reply box.
     AskAside(String),
     Review(ReviewAction),
@@ -865,13 +872,18 @@ pub(crate) fn show(
     };
     let files = (!state.files_root.as_os_str().is_empty())
         .then_some(at_files::Source { root: &state.files_root, paths: &state.files });
+    let up = if state.line.len() > 0 {
+        Some(composer::Up::EditHeld)
+    } else {
+        (facts.working && rows.can_take_back()).then_some(composer::Up::TakeBack)
+    };
     let outcome = reply_box(
         &mut input_ui,
         facts.seat,
         draft,
         facts.reply_blocked,
         (&state.commands, state.ghost.text(), files),
-        (facts.working, state.line.len(), facts.account, mode),
+        (facts.working, up, facts.account, mode),
     );
     if outcome.switched {
         state.aside_on = !state.aside_on;
@@ -891,10 +903,14 @@ pub(crate) fn show(
     if outcome.stop {
         actions.push(Action::Stop);
     }
-    if outcome.edit_held
-        && let Some(id) = state.line.newest_id()
-    {
-        state.begin_edit_held(id);
+    match outcome.up {
+        Some(composer::Up::EditHeld) => {
+            if let Some(id) = state.line.newest_id() {
+                state.begin_edit_held(id);
+            }
+        }
+        Some(composer::Up::TakeBack) => actions.push(Action::TakeBack),
+        None => {}
     }
     actions
 }
@@ -1745,7 +1761,7 @@ pub(crate) fn reply_box(
     draft: Draft<'_>,
     blocked: Option<Blocked>,
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
-    (working, held, account, mode): (bool, usize, Option<&str>, composer::Mode),
+    (working, up, account, mode): (bool, Option<composer::Up>, Option<&str>, composer::Mode),
 ) -> Outcome {
     let hint = match mode {
         composer::Mode::ReplyOrAsk(true) => "Ask a copy of this chat",
@@ -1759,7 +1775,7 @@ pub(crate) fn reply_box(
         ghost,
         mode,
         stop: working,
-        held,
+        up,
         account,
         files,
     };
@@ -1794,7 +1810,7 @@ mod tests {
             draft,
             None,
             (commands, ghost, None),
-            (false, 0, None, composer::Mode::Reply),
+            (false, None, None, composer::Mode::Reply),
         )
         .sent
     }
@@ -5021,6 +5037,25 @@ mod tests {
         settle(&mut plain, &rows);
         plain.run(&rows, Turn::Running, vec![key_press(egui::Key::ArrowUp)]);
         assert_eq!(plain.state.reply, "sent before");
+    }
+
+    #[test]
+    fn up_asks_for_a_message_back_only_while_it_waits_in_the_queue_of_a_working_agent() {
+        for (working, entered) in [(true, true), (true, false), (false, true)] {
+            let mut rows = turn_rows();
+            rows.track("also the docs", now_ms(), None);
+            if entered {
+                rows.entered(now_ms());
+            }
+            let mut frames = Frames::new();
+            frames.working = working;
+            frames.state.recall = Recall::with_entries(vec!["sent before".into()]);
+            settle(&mut frames, &rows);
+            frames.actions.clear();
+            frames.run(&rows, Turn::Running, vec![key_press(egui::Key::ArrowUp)]);
+            let asked = frames.actions.contains(&Action::TakeBack);
+            assert_eq!(asked, working && entered, "{working} {entered}");
+        }
     }
 
     #[test]

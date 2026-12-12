@@ -63,6 +63,8 @@ pub(crate) struct Queued {
     passed: bool,
     stage: Stage,
     pub(crate) record: Option<Record>,
+    /// Tidewatch pressed Up in the agent's own box to get this message back.
+    asked_back: bool,
 }
 
 impl Queued {
@@ -77,6 +79,15 @@ impl Queued {
             Stage::Typing | Stage::EnteredAt(_) | Stage::SentByAnotherWindow => Standing::Sent,
             Stage::Received => Standing::Received,
         }
+    }
+
+    /// Whether the message waits in the agent's own queue, where Up takes it back.
+    fn in_the_agents_queue(&self) -> bool {
+        let entered = matches!(
+            self.stage,
+            Stage::EnteredAt(_) | Stage::SentByAnotherWindow | Stage::Received
+        );
+        entered && !self.passed
     }
 
     fn is_for(&self, record: Option<&Record>) -> bool {
@@ -233,6 +244,7 @@ impl Sent {
             passed: false,
             stage,
             record,
+            asked_back: false,
         });
     }
 
@@ -304,6 +316,35 @@ impl Sent {
         if let Some(at) = self.queued.iter().position(|queued| same_prompt(&queued.text, seen)) {
             self.queued.remove(at);
         }
+    }
+
+    /// Whether a message of the owner's own waits in the agent's queue.
+    pub(crate) fn can_take_back(&self) -> bool {
+        self.queued.iter().any(|queued| queued.record.is_none() && queued.in_the_agents_queue())
+    }
+
+    /// Marks every message in the agent's queue as asked back, since one Up there takes them all,
+    /// and returns the owner's own, oldest first.
+    pub(crate) fn ask_back(&mut self) -> Vec<String> {
+        let mut own = Vec::new();
+        for queued in self.queued.iter_mut().filter(|queued| queued.in_the_agents_queue()) {
+            queued.asked_back = true;
+            if queued.record.is_none() {
+                own.push(queued.text.clone());
+            }
+        }
+        own
+    }
+
+    /// The agent's queue gave `text` back at `at_ms`: it is not on its way any more. Returns the
+    /// record of a message Tidewatch wrote itself and asked back only with the owner's.
+    pub(crate) fn taken_back(&mut self, text: &str, at_ms: Option<i64>) -> Option<Record> {
+        let at = self.queued.iter().position(|queued| {
+            at_ms.is_none_or(|at| at >= queued.at_ms)
+                && (same_prompt(&queued.text, text) || behind_a_draft(&queued.text, text))
+        })?;
+        let queued = self.queued.remove(at);
+        queued.record.filter(|_| queued.asked_back)
     }
 
     /// Stops showing queued message `id`, as when the owner sends it again.
@@ -576,6 +617,44 @@ mod tests {
         assert_eq!(waiting, ["and then this"]);
         sent.settle(&lines(&[("do the thing", Some(5_000)), ("and  then this", Some(6_000))]));
         assert_eq!(sent.waiting_len(), 0);
+    }
+
+    fn in_claudes_queue(texts: &[(&str, Option<Record>)]) -> Sent {
+        let mut sent = Sent::default();
+        for (text, record) in texts {
+            sent.track(text, 1_000, record.clone());
+            sent.entered(1_100);
+            sent.receipt(text);
+        }
+        sent
+    }
+
+    #[test]
+    fn a_message_taken_back_out_of_claudes_queue_is_never_called_not_seen() {
+        let mut sent = in_claudes_queue(&[("first", None), ("second", None)]);
+        assert_eq!(sent.taken_back("second", Some(900)), None, "an older copy of the same words");
+        assert_eq!(sent.waiting_len(), 2);
+        sent.taken_back("second", Some(2_000));
+        sent.settle(&[(1, "something else", Some(500_000))]);
+        let left: Vec<&str> = sent.waiting().map(|queued| queued.text.as_str()).collect();
+        assert_eq!(left, ["first"]);
+        assert!(!sent.can_take_back(), "the agent went past it");
+    }
+
+    #[test]
+    fn asking_back_returns_the_owners_messages_and_hands_tidewatchs_own_over_to_go_again() {
+        let told = Record::new(Reason::AutoFix, "checks failed", "PR #4: checks failed", None);
+        let mut sent = in_claudes_queue(&[("first", None), (&told.text, Some(told.clone()))]);
+        sent.track("still being typed", 1_200, None);
+        assert!(sent.can_take_back());
+        assert_eq!(sent.ask_back(), ["first"]);
+        assert_eq!(sent.taken_back("first", Some(2_000)), None);
+        assert_eq!(sent.taken_back(&told.text, Some(2_000)), Some(told.clone()));
+        assert!(!sent.can_take_back());
+
+        let mut by_hand = in_claudes_queue(&[(&told.text, Some(told.clone()))]);
+        assert!(!by_hand.can_take_back(), "nothing of the owner's is in the queue");
+        assert_eq!(by_hand.taken_back(&told.text, Some(2_000)), None, "taken in the terminal");
     }
 
     #[test]

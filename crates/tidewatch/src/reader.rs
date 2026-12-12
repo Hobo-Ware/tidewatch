@@ -531,6 +531,13 @@ impl Reader {
         self.typing.next_due()
     }
 
+    /// Reads the transcript now: something typed into the agent may have changed it.
+    pub(crate) fn look_again(&self) {
+        if let Some(feed) = &self.feed {
+            feed.poke();
+        }
+    }
+
     /// A hook always pokes, and may tell where the file is.
     pub(crate) fn hook(&mut self, transcript_path: Option<PathBuf>) {
         self.answered = false;

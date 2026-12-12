@@ -112,9 +112,11 @@ impl Recall {
             .walk
             .take()
             .map_or_else(|| Stashed { text: std::mem::take(text) }, |walk| walk.draft);
+        let newest = self.entries.len().checked_sub(1);
+        let at = newest.filter(|at| self.entries[*at] == message);
         let message = from_sent_on_disk(message);
         text.clone_from(&message);
-        self.walk = Some(Walk { at: None, loaded: message, draft });
+        self.walk = Some(Walk { at, loaded: message, draft });
     }
 
     /// The box was sent: the walk ends and the draft it held comes back into the emptied box.
@@ -204,6 +206,14 @@ mod tests {
         recall.load_message("again", &mut text);
         assert!(recall.escape(&mut text));
         assert_eq!(text, "my draft");
+    }
+
+    #[test]
+    fn up_from_the_newest_message_loaded_again_goes_to_the_one_before_it() {
+        let (mut recall, mut text) = (recall(), String::new());
+        recall.load_message("third", &mut text);
+        assert!(recall.up(&mut text));
+        assert_eq!(text, "second");
     }
 
     #[test]

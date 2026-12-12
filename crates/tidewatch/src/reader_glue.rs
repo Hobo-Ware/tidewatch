@@ -63,6 +63,11 @@ const RESUME_DEBOUNCE_S: f64 = 3.0;
 const MENU_GONE_AFTER_S: f64 = 2.0;
 const LINE_FULL_TOAST: &str =
     "Too many messages are waiting for the agent. Yours is back in the box";
+/// How long Claude Code gets to put the queued messages in its box before they are cleared from it.
+/// It took under 0.15 s (2.1.346).
+const TAKE_BACK_GAP_S: f64 = 0.25;
+const NOT_TAKEN_BACK: &str =
+    "The agent's input box is not free, so the message stays queued. Press Up again in a moment";
 const BOX_NOT_FREE: &str = "The agent's input box is not free. The message was not sent again";
 const DEV_LONG_STEP: (f64, f64) = (860.0, 680.0);
 const MENU_GONE: &str =
@@ -96,7 +101,10 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
                 && let Some(step) = agent.reader.take_due_step(now)
             {
                 match step {
-                    Step::Keys(bytes) => term.send(&bytes),
+                    Step::Keys(bytes) => {
+                        term.send(&bytes);
+                        agent.reader.look_again();
+                    }
                     Step::Paste(text) => {
                         let to = (id, Some(&mut *agent));
                         flow_glue::type_message(term, flow, to, &text, None, now);
@@ -117,6 +125,11 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
             agent.reader.poll_sent(now);
             if agent.reader.drain() {
                 agent.run.note_activity(now);
+            }
+            for record in agent.reader.rows.take_to_send_again() {
+                let _ = flow
+                    .outbox
+                    .enqueue(id, Send::by_hand(&record.text, record.reason, &record.because));
             }
             look_for_overdue(agent, ctx);
             close_ended_asks(agent);
@@ -625,6 +638,10 @@ pub(crate) fn apply(
                 stop(tabs, flow, tab, now);
                 continue;
             }
+            Action::TakeBack => {
+                toast = take_back(tabs, flow, tab, (ctx, now)).or(toast);
+                continue;
+            }
             Action::AskAside(question) => {
                 ask_in_the_reply_box(tabs, tab, &question, ctx);
                 put_long_step_away(tabs, tab, now);
@@ -686,6 +703,7 @@ pub(crate) fn apply(
             | Action::AskAside(_)
             | Action::SeeOutput
             | Action::MoveOn(_)
+            | Action::TakeBack
             | Action::Stop => {}
             Action::Ask(seq, reply) => {
                 if let Some(why) = answer_question(&mut found.pane, seq, reply, now) {
@@ -734,7 +752,8 @@ fn offer_reply(
     status: &AgentStatus,
     now: f64,
 ) -> Offer {
-    if prompt_of(status).is_some() {
+    let taking_back = tabs.agent(tab).is_some_and(|agent| agent.reader.next_step_due().is_some());
+    if prompt_of(status).is_some() || taking_back {
         return Offer::Wait;
     }
     let mid_turn = tabs
@@ -927,6 +946,33 @@ fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64, now: f64) {
     {
         term.send(reader_keys::INTERRUPT);
     }
+}
+
+/// Up on messages that wait in Claude's own queue: they come out of it and into the reply box, so an
+/// edited one is not sent next to the old one. Their bubbles go once the transcript says they are out.
+fn take_back(
+    tabs: &mut Tabs<Pane<PtyTerm>>,
+    flow: &mut Flow,
+    tab: u64,
+    (ctx, now): (&Context, f64),
+) -> Option<String> {
+    if !box_is_open(tabs, flow, tab) {
+        return Some(NOT_TAKEN_BACK.to_owned());
+    }
+    let agent = tabs.agent_mut(tab)?;
+    if !interrupts(agent.run.status()) {
+        return None;
+    }
+    let text = agent.reader.rows.ask_back().join("\n\n");
+    let mut steps = vec![(0.0, Step::Keys(reader_keys::TAKE_BACK.to_vec()))];
+    steps.extend((0..reader_keys::CLEARS).map(|n| {
+        let gap = if n == 0 { TAKE_BACK_GAP_S } else { reader_keys::CLEAR_GAP_S };
+        (gap, Step::Keys(reader_keys::CLEAR_BOX.to_vec()))
+    }));
+    agent.reader.type_steps(steps, now);
+    agent.reader.view.load_message(&text);
+    ctx.request_repaint();
+    None
 }
 
 /// A question about what the agent does right now. It waits in the reply box: the owner sends it.
@@ -2408,6 +2454,53 @@ mod tests {
             .apply_held(crate::held_view::Out::Cancel, &mut Vec::new());
         release(&mut tabs, &mut flow, 3.0);
         assert_eq!(held(&mut tabs, id), ["second"]);
+    }
+
+    #[test]
+    fn taking_a_queued_message_back_empties_claudes_queue_before_the_edit_can_go_out() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        show_screen(&mut tabs, id, claude_box("", Screen::Free));
+        let ctx = Context::default();
+        let rows = &mut tabs.agent_mut(id).unwrap().reader.rows;
+        for text in ["fix the typo", "and the docs"] {
+            rows.track(text, now_ms(), None);
+            rows.entered(now_ms());
+            rows.receipt(text);
+        }
+        assert_eq!(apply(vec![Action::TakeBack], &mut tabs, id, &mut flow, &ctx, 10.0), None);
+        let agent = tabs.agent_mut(id).unwrap();
+        assert_eq!(agent.reader.view.reply, "fix the typo\n\nand the docs");
+        assert_eq!(
+            agent.reader.take_due_step(10.0),
+            Some(Step::Keys(reader_keys::TAKE_BACK.to_vec()))
+        );
+        assert_eq!(agent.reader.take_due_step(10.1), None, "Claude gets time to fill its box");
+
+        say(&mut tabs, &mut flow, id, "fix both typos", 10.1);
+        assert_eq!(held(&mut tabs, id), ["fix both typos"], "nothing is typed while it clears");
+        let agent = tabs.agent_mut(id).unwrap();
+        for n in 0..reader_keys::CLEARS {
+            let clear = Some(Step::Keys(reader_keys::CLEAR_BOX.to_vec()));
+            assert_eq!(agent.reader.take_due_step(10.3 + n as f64 * 0.1), clear);
+        }
+        release(&mut tabs, &mut flow, 12.0);
+        assert_eq!(held(&mut tabs, id), Vec::<String>::new());
+        assert!(flow.enter_pending(id));
+    }
+
+    #[test]
+    fn a_message_stays_queued_while_claudes_box_holds_a_draft() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        show_screen(&mut tabs, id, claude_box("half a thought", Screen::Typed));
+        let rows = &mut tabs.agent_mut(id).unwrap().reader.rows;
+        rows.track("fix the typo", now_ms(), None);
+        rows.entered(now_ms());
+        let ctx = Context::default();
+        let said = apply(vec![Action::TakeBack], &mut tabs, id, &mut flow, &ctx, 10.0);
+        assert_eq!(said.as_deref(), Some(NOT_TAKEN_BACK));
+        let agent = tabs.agent_mut(id).unwrap();
+        assert_eq!(agent.reader.view.reply, "");
+        assert_eq!(agent.reader.take_due_step(99.0), None, "the draft is left alone");
     }
 
     #[test]

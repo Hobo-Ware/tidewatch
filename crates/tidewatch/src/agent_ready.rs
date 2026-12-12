@@ -115,7 +115,7 @@ pub(crate) fn composer(
         ghost: None,
         mode: composer::Mode::Reply,
         stop: false,
-        held: 0,
+        up: None,
         account: None,
         files,
     };

@@ -60,6 +60,8 @@ pub enum Role {
     CommandOutput,
     /// Claude Code compacted the conversation here; `Entry::text` is the marker's words.
     Compacted,
+    /// A message the user took back out of Claude Code's queue before the agent saw it.
+    TakenBack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,6 +356,9 @@ impl Parser {
                 entries
             }
             Some("attachment") => claude_queued_prompt(&line["attachment"], ts),
+            Some("queue-operation") if line["operation"].as_str() == Some("popAll") => {
+                entry(Role::TakenBack, line["content"].as_str(), ts).into_iter().collect()
+            }
             _ => Vec::new(),
         }
     }
@@ -1362,6 +1367,12 @@ mod tests {
                 vec![],
             ),
             (r#"{"type":"attachment","attachment":{"type":"hook_success"}}"#, vec![]),
+            (
+                r#"{"type":"queue-operation","operation":"popAll","timestamp":"2026-12-12T21:03:07Z","content":"message B"}"#,
+                vec![(Role::TakenBack, "message B")],
+            ),
+            (r#"{"type":"queue-operation","operation":"enqueue","content":"message B"}"#, vec![]),
+            (r#"{"type":"queue-operation","operation":"remove","content":"message B"}"#, vec![]),
         ];
         for (line, want) in &cases {
             let entries = Parser::new(Source::Claude).feed_line(line);

@@ -220,6 +220,15 @@ pub(crate) struct Draft<'a> {
     pub(crate) recall: Option<&'a mut Recall>,
 }
 
+/// What Up in an empty box does to a message that is still waiting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Up {
+    /// Opens the newest message Tidewatch holds.
+    EditHeld,
+    /// Gets the messages in the agent's own queue back.
+    TakeBack,
+}
+
 /// What the box asked for this frame.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Outcome {
@@ -230,8 +239,8 @@ pub(crate) struct Outcome {
     pub(crate) switched: bool,
     /// The Stop button, or Esc in an empty box, while the agent works.
     pub(crate) stop: bool,
-    /// Up in an empty box while messages are held: the newest one is to be edited.
-    pub(crate) edit_held: bool,
+    /// Up in an empty box, when it is for a message that is still waiting.
+    pub(crate) up: Option<Up>,
 }
 
 #[derive(Clone, Copy)]
@@ -244,8 +253,8 @@ pub(crate) struct Spec<'a> {
     pub(crate) mode: Mode,
     /// A Stop button sits beside Send: the agent is working.
     pub(crate) stop: bool,
-    /// How many of the owner's messages Tidewatch holds for this agent.
-    pub(crate) held: usize,
+    /// What Up does in an empty box before it recalls the messages sent before.
+    pub(crate) up: Option<Up>,
     /// Who the box speaks to, as a chip left of Send: `Claude Code \u{b7} Work`.
     pub(crate) account: Option<&'a str>,
     /// The files an `@` offers; none in a box with no folder behind it.
@@ -446,7 +455,7 @@ pub(crate) fn insert_targets(ctx: &egui::Context, id: Id, text: &mut String, tar
 /// Cmd+Enter is left to the form.
 pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
     let Draft { text, focus, mut recall } = draft;
-    let Spec { id, hint, enabled, commands, ghost, mode, stop, held, account, files } = *spec;
+    let Spec { id, hint, enabled, commands, ghost, mode, stop, up, account, files } = *spec;
     let room = ui.max_rect();
     let mut outcome = Outcome::default();
     let mut slash = slash_view::load(ui, id);
@@ -515,7 +524,7 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
             && (!emoji_hits(ui, &emoji_menu, before.as_ref()).is_empty()
                 || !at_rows_before.is_empty()));
     if enabled && focused && mode.sends() && !menus_open {
-        history_keys(ui, id, text, recall.as_deref_mut(), &mut outcome, (stop, held));
+        history_keys(ui, id, text, recall.as_deref_mut(), &mut outcome, (stop, up));
     }
     let listing = enabled && (ui.memory(|memory| memory.has_focus(id)) || !ui.input(|i| i.focused));
     let slash_rows = if listing { slash.rows(text, commands) } else { Vec::new() };
@@ -911,7 +920,7 @@ fn on_last_row(text: &str, cursor: Option<usize>) -> bool {
 }
 
 /// Up, Down and Esc of a focused reply box: Up in an empty box edits the newest held message, or
-/// else recalls the messages sent before; Down and Esc walk back; Esc in an empty box stops a
+/// else takes back what waits in the agent's queue, or else recalls the messages sent before; Down and Esc walk back; Esc in an empty box stops a
 /// working agent. A key is used up only when one of these takes it, so every other press reaches
 /// the text.
 fn history_keys(
@@ -920,13 +929,13 @@ fn history_keys(
     text: &mut String,
     recall: Option<&mut Recall>,
     outcome: &mut Outcome,
-    (stop, held): (bool, usize),
+    (stop, up): (bool, Option<Up>),
 ) {
     let cursor = collapsed_cursor(ui, id);
     let blank = text.is_empty();
     let walking = recall.as_deref().is_some_and(Recall::walking);
-    if blank && held > 0 && !walking && consume(ui, Key::ArrowUp) {
-        outcome.edit_held = true;
+    if up.is_some() && blank && !walking && consume(ui, Key::ArrowUp) {
+        outcome.up = up;
         return;
     }
     if let Some(recall) = recall {
@@ -987,7 +996,7 @@ mod tests {
     struct Seen {
         sent: Option<String>,
         stop: bool,
-        edit_held: bool,
+        up: Option<Up>,
         shapes: Vec<Shape>,
         clips: Vec<(Shape, Rect)>,
         box_rect: Rect,
@@ -1047,7 +1056,7 @@ mod tests {
         mode: Mode,
         recall: Option<Recall>,
         stop: bool,
-        held: usize,
+        up: Option<Up>,
         account: Option<&'static str>,
     }
 
@@ -1065,7 +1074,7 @@ mod tests {
                 mode: Mode::Reply,
                 recall: None,
                 stop: false,
-                held: 0,
+                up: None,
                 account: None,
             };
             rig.frame(vec![]);
@@ -1111,7 +1120,7 @@ mod tests {
                     ghost: self.ghost,
                     mode: self.mode,
                     stop: self.stop,
-                    held: self.held,
+                    up: self.up,
                     account: self.account,
                     files: self
                         .files
@@ -1138,7 +1147,7 @@ mod tests {
             Seen {
                 sent: outcome.sent,
                 stop: outcome.stop,
-                edit_held: outcome.edit_held,
+                up: outcome.up,
                 shapes,
                 clips,
                 box_rect: boxed,
@@ -1374,16 +1383,19 @@ mod tests {
     }
 
     #[test]
-    fn up_in_an_empty_box_asks_to_edit_the_newest_held_message_before_it_recalls_history() {
-        let mut rig = with_history(&["first"]);
-        rig.held = 2;
-        let seen = rig.frame(vec![key(Key::ArrowUp)]);
-        assert!(seen.edit_held);
-        assert_eq!(rig.text, "", "history waits while a held message is open for editing");
-        rig.held = 0;
-        let seen = rig.press(Key::ArrowUp);
-        assert!(!seen.edit_held);
-        assert_eq!(rig.text, "first");
+    fn up_in_an_empty_box_is_for_a_waiting_message_before_it_recalls_history() {
+        for up in [Up::EditHeld, Up::TakeBack] {
+            let mut rig = with_history(&["first"]);
+            rig.up = Some(up);
+            assert_eq!(rig.frame(vec![key(Key::ArrowUp)]).up, Some(up));
+            assert_eq!(rig.text, "", "history waits for the message that is still waiting");
+            rig.text = "a draft".into();
+            assert_eq!(rig.frame(vec![key(Key::ArrowUp)]).up, None, "a draft keeps its Up");
+            rig.text.clear();
+            rig.up = None;
+            assert_eq!(rig.press(Key::ArrowUp).up, None);
+            assert_eq!(rig.text, "first");
+        }
     }
 
     #[test]

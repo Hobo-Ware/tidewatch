@@ -495,7 +495,7 @@ fn other_composer(ui: &mut Ui, live: &mut Live, id: Id, at: Rect) -> Option<Stri
         ghost: None,
         mode: Mode::Answer,
         stop: false,
-        held: 0,
+        up: None,
         account: None,
         files: None,
     };
