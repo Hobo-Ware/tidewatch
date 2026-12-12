@@ -1,12 +1,17 @@
-//! The card of a side question in the chat (Just ask): a dashed outline, so it never reads as part
-//! of the agent's own conversation, with the question, Show or Hide, and the copy's answer.
+//! A side question in the chat (Just ask): the question as the owner's own bubble, and under it the
+//! copy's answer in a card with a dashed outline, so it never reads as the agent's own words.
 
-use egui::{Align, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, pos2, vec2};
+use std::path::Path;
+
+use egui::{
+    Align, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+};
+use jiff::tz::TimeZone;
 
 use crate::aside_model::{Click, Item, State};
 use crate::brand;
 use crate::light;
-use crate::reader_chat_view::{agent_markdown, agent_width, chat_text};
+use crate::reader_chat_view::{self, agent_markdown, agent_width, chat_text};
 use crate::reader_view::ellipsized;
 use crate::screen_kit::{Size, body, button_width, quiet_button};
 
@@ -14,10 +19,15 @@ const PAD: (f32, f32) = (16.0, 11.0);
 const RADIUS: f32 = 13.0;
 const DASH: (f32, f32) = (5.0, 4.0);
 const GAP: f32 = 10.0;
-const QUESTION_PX: f32 = 14.0;
+const ERROR_PX: f32 = 14.0;
 const NOTE_PX: f32 = 12.0;
-const ANSWERED: &str = "Answered by a copy of this chat. The agent did not see it.";
-const ASKING: &str = "A copy of this chat is answering. The agent keeps working.";
+/// What the card says about the answer, and the short words for a card too narrow for them.
+type Note = (&'static str, &'static str);
+const ANSWERED: Note =
+    ("Answered by a copy of this chat. The agent did not see this.", "Answered by a copy");
+const FAILED: Note = ("The copy of this chat could not answer.", "No answer");
+const ASKING: Note =
+    ("A copy of this chat is answering. The agent keeps working.", "A copy is answering");
 
 fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     const STEPS: usize = 8;
@@ -40,8 +50,18 @@ fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
     points
 }
 
-/// Draws the card in a column `width` wide and returns what the owner pressed.
-pub(crate) fn card(ui: &mut Ui, item: &Item, width: f32) -> Option<Click> {
+/// Draws the question and its answer in a column `width` wide and returns what the owner pressed.
+pub(crate) fn show(
+    ui: &mut Ui,
+    item: &Item,
+    (width, pastes): (f32, Option<&Path>),
+    zone: &TimeZone,
+) -> Option<Click> {
+    reader_chat_view::asked(ui, (&item.question, item.at_ms), (width, pastes), zone);
+    card(ui, item, width)
+}
+
+fn card(ui: &mut Ui, item: &Item, width: f32) -> Option<Click> {
     let mut click = None;
     let width = agent_width(width).min(width);
     ui.add_space(GAP / 2.0);
@@ -54,13 +74,14 @@ pub(crate) fn card(ui: &mut Ui, item: &Item, width: f32) -> Option<Click> {
     let mut content =
         ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::top_down(Align::Min)));
     content.push_id(("aside", item.at_ms), |ui| {
-        let pressed = header(ui, item);
-        if pressed {
-            click = Some(Click::Fold(item.at_ms));
+        if header(ui, item) {
+            click = Some(match item.state {
+                State::Asking => Click::Cancel(item.at_ms),
+                State::Answered(_) => Click::Fold(item.at_ms),
+                State::Failed(_) => Click::Again(item.at_ms),
+            });
         }
-        if !item.folded {
-            click = answer(ui, item).or(click.take());
-        }
+        answer(ui, item);
     });
     let bottom = content.min_rect().bottom() + PAD.1;
     let rect = Rect::from_min_max(top, pos2(top.x + width, bottom));
@@ -76,21 +97,33 @@ pub(crate) fn card(ui: &mut Ui, item: &Item, width: f32) -> Option<Click> {
     click
 }
 
+/// One line that says who answers, with the one thing the owner can do at its right end. Returns
+/// whether that was pressed.
 fn header(ui: &mut Ui, item: &Item) -> bool {
-    let label = if item.folded { "Show" } else { "Hide" };
-    let button = button_width(ui, label, Size::Compact);
-    let room = ui.available_width() - button - GAP;
-    let font = body(QUESTION_PX);
-    let galley = if item.folded {
-        ellipsized(ui.painter(), &item.question, font, brand::teal_text(), room)
-    } else {
-        ui.painter().layout(item.question.clone(), font, brand::teal_text(), room)
+    let (note, label) = match item.state {
+        State::Asking => (ASKING, "Cancel"),
+        State::Answered(_) if item.folded => (ANSWERED, "Show"),
+        State::Answered(_) => (ANSWERED, "Hide"),
+        State::Failed(_) => (FAILED, "Ask again"),
     };
-    let height = galley.size().y.max(Size::Compact.height());
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let first_line =
-        (Size::Compact.height() - galley.rows.first().map_or(0.0, |r| r.height())) / 2.0;
-    ui.painter().galley(row.min + vec2(0.0, first_line.max(0.0)), galley, brand::teal_text());
+    let button = button_width(ui, label, Size::Compact);
+    let size = vec2(ui.available_width(), Size::Compact.height());
+    let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+    let spins = matches!(item.state, State::Asking);
+    let lead = if spins { NOTE_PX + GAP } else { 0.0 };
+    if spins {
+        let at = Rect::from_center_size(
+            pos2(row.left() + NOTE_PX / 2.0, row.center().y),
+            Vec2::splat(NOTE_PX),
+        );
+        ui.put(at, egui::Spinner::new().size(NOTE_PX).color(brand::teal()));
+    }
+    let room = (row.width() - lead - button - GAP).max(0.0);
+    let full = ui.painter().layout_no_wrap(note.0.to_owned(), body(NOTE_PX), brand::muted());
+    let words = if full.size().x <= room { note.0 } else { note.1 };
+    let galley = ellipsized(ui.painter(), words, body(NOTE_PX), brand::muted(), room);
+    let at = pos2(row.left() + lead, row.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, brand::muted());
     let slot = Rect::from_min_size(
         pos2(row.right() - button, row.top()),
         vec2(button, Size::Compact.height()),
@@ -101,36 +134,17 @@ fn header(ui: &mut Ui, item: &Item) -> bool {
     .inner
 }
 
-fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(NOTE_PX).color(brand::muted()));
-}
-
-fn answer(ui: &mut Ui, item: &Item) -> Option<Click> {
-    ui.add_space(GAP / 2.0);
+fn answer(ui: &mut Ui, item: &Item) {
     match &item.state {
-        State::Asking => {
-            let mut cancelled = false;
-            ui.horizontal(|ui| {
-                ui.set_min_height(Size::Compact.height());
-                ui.add(egui::Spinner::new().size(NOTE_PX).color(brand::teal()));
-                note(ui, ASKING);
-                cancelled = quiet_button(ui, "Cancel", true, Size::Compact).clicked();
-            });
-            cancelled.then_some(Click::Cancel(item.at_ms))
-        }
-        State::Answered(text) => {
-            chat_text(ui, |ui| agent_markdown(ui, text));
+        State::Answered(text) if !item.folded => {
             ui.add_space(GAP / 2.0);
-            note(ui, ANSWERED);
-            None
+            chat_text(ui, |ui| agent_markdown(ui, text));
         }
         State::Failed(why) => {
-            ui.label(RichText::new(why).size(QUESTION_PX).color(brand::red()));
             ui.add_space(GAP / 2.0);
-            quiet_button(ui, "Ask again", true, Size::Compact)
-                .clicked()
-                .then_some(Click::Again(item.at_ms))
+            ui.label(RichText::new(why).size(ERROR_PX).color(brand::red()));
         }
+        State::Asking | State::Answered(_) => {}
     }
 }
 
@@ -146,6 +160,15 @@ mod tests {
     }
 
     fn run(ctx: &Context, item: &Item, events: Vec<Event>) -> (Option<Click>, egui::FullOutput) {
+        run_at(ctx, item, events, 700.0)
+    }
+
+    fn run_at(
+        ctx: &Context,
+        item: &Item,
+        events: Vec<Event>,
+        width: f32,
+    ) -> (Option<Click>, egui::FullOutput) {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
             events,
@@ -153,7 +176,7 @@ mod tests {
             ..RawInput::default()
         };
         let mut click = None;
-        let output = ctx.run_ui(raw, |ui| click = card(ui, item, 700.0));
+        let output = ctx.run_ui(raw, |ui| click = show(ui, item, (width, None), &TimeZone::UTC));
         (click, output)
     }
 
@@ -198,11 +221,48 @@ mod tests {
         let (_, open) = run(&ctx, &item(answered.clone(), false), vec![]);
         let open = said(&open);
         assert!(open.contains("The package was there already."), "{open}");
-        assert!(open.contains(ANSWERED), "{open}");
+        assert!(open.contains(ANSWERED.0), "{open}");
         let (_, folded) = run(&ctx, &item(answered, true), vec![]);
         let folded = said(&folded);
         assert!(folded.contains("Why did you pick zod?") && folded.contains("Show"), "{folded}");
         assert!(!folded.contains("already"), "{folded}");
+    }
+
+    #[test]
+    fn the_question_is_the_owners_own_bubble_over_the_answer_at_the_right() {
+        let ctx = Context::default();
+        let answered = State::Answered("The package was there already.".into());
+        for folded in [false, true] {
+            run(&ctx, &item(answered.clone(), folded), vec![]);
+            let (_, output) = run(&ctx, &item(answered.clone(), folded), vec![]);
+            let found = texts(&output);
+            let at = |words: &str| {
+                let hit = found.iter().find(|(text, _)| text.contains(words));
+                hit.unwrap_or_else(|| panic!("{words}: {found:?}")).1
+            };
+            let (question, note) = (at("Why did you pick zod?"), at("Answered by a copy"));
+            assert!(at("You").right() > 600.0 && question.right() > 600.0, "{question:?}");
+            assert!(question.bottom() < note.top() && note.left() < 40.0, "{note:?}");
+            assert!(at("Just ask").bottom() <= question.top());
+        }
+    }
+
+    #[test]
+    fn a_narrow_card_says_it_in_short_words_instead_of_cutting_them_off() {
+        let cases = [
+            (State::Asking, ASKING),
+            (State::Answered("yes".into()), ANSWERED),
+            (State::Failed("Please run /login".into()), FAILED),
+        ];
+        for (state, (full, short)) in cases {
+            let ctx = Context::default();
+            for (width, want) in [(700.0, full), (350.0, short)] {
+                run_at(&ctx, &item(state.clone(), true), vec![], width);
+                let (_, output) = run_at(&ctx, &item(state.clone(), true), vec![], width);
+                let found = texts(&output);
+                assert!(found.iter().any(|(text, _)| text == want), "{width}: {found:?}");
+            }
+        }
     }
 
     #[test]

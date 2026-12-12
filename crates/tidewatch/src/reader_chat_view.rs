@@ -279,9 +279,27 @@ pub(crate) fn queued(
     user_bubble(ui, &row, Meta::Queued(standing, time), (width, None), (false, voice))
 }
 
+/// The bubble of a question the owner asked a copy of the chat with Just ask.
+pub(crate) fn asked(
+    ui: &mut Ui,
+    (question, at_ms): (&str, i64),
+    (width, pastes): (f32, Option<&Path>),
+    zone: &TimeZone,
+) {
+    let row = Row {
+        seq: at_ms.unsigned_abs(),
+        kind: Kind::User,
+        text: question.to_owned(),
+        pictures: Vec::new(),
+        end_turn: false,
+    };
+    user_bubble(ui, &row, Meta::Asked(at_ms, zone), (width, pastes), (false, Voice::Owner));
+}
+
 #[derive(Clone, Copy)]
 enum Meta<'a> {
     Stamp(Option<i64>, &'a TimeZone),
+    Asked(i64, &'a TimeZone),
     Queued(Standing, f64),
 }
 
@@ -343,7 +361,7 @@ fn user_bubble(
         .map(Source::Pasted)
         .collect();
     let dim = match meta_line {
-        Meta::Stamp(..) => 1.0,
+        Meta::Stamp(..) | Meta::Asked(..) => 1.0,
         Meta::Queued(..) => QUEUED_OPACITY,
     };
     let lost = matches!(meta_line, Meta::Queued(standing, _) if standing.needs_the_owner());
@@ -363,6 +381,10 @@ fn user_bubble(
                             Voice::Owner | Voice::Told(_) => "You",
                         };
                         meta(ui, &stamped(who, at_ms, zone), Align::Max);
+                    }
+                    Meta::Asked(at_ms, zone) => {
+                        let said = format!("{} \u{b7} Just ask", stamped("You", Some(at_ms), zone));
+                        meta(ui, &said, Align::Max);
                     }
                     Meta::Queued(standing, time) => standing_meta(ui, standing, time),
                 }
@@ -460,7 +482,7 @@ fn user_bubble(
                         Some(bubble_toolbar::Kind::NotReceived)
                     }
                     Meta::Queued(Standing::NotSeen, _) => Some(bubble_toolbar::Kind::NotSeen),
-                    Meta::Queued(..) => None,
+                    Meta::Queued(..) | Meta::Asked(..) => None,
                 };
                 if let Some(kind) = kind.filter(|_| actionable) {
                     ui.set_opacity(1.0);

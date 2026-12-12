@@ -1316,7 +1316,8 @@ fn transcript(
                             ui.add_space(INSET);
                             ui.vertical(|ui| {
                                 ui.set_width(width);
-                                aside_view::card(ui, &asides.items()[index], width)
+                                let item = &asides.items()[index];
+                                aside_view::show(ui, item, (width, scene.pastes), scene.zone)
                             })
                         });
                         if let Some(id) = key {
