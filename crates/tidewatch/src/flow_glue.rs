@@ -25,6 +25,7 @@ use crate::pr_glue;
 use crate::prompt_ghost;
 use crate::tab_view::TabView;
 use crate::tabs::Tabs;
+use crate::typing::{self, Piece};
 use crate::wake::request_wake;
 use tidewatch_core::status::AgentStatus;
 
@@ -92,7 +93,7 @@ pub(crate) fn screen_of(
     }
 }
 
-/// The one place a message is typed into an agent: the record first, then the paste and its Enter.
+/// The one place a message is typed into an agent: the record first, then the text and its Enter.
 pub(crate) fn deliver(
     tabs: &mut Tabs<Pane<PtyTerm>>,
     flow: &mut Flow,
@@ -104,7 +105,12 @@ pub(crate) fn deliver(
     let cap = flow.outbox.cap_for(tab, send);
     let Some(pane) = tabs.get_mut(tab).map(|found| &mut found.pane) else { return false };
     let Body::Shell(term) = &mut pane.body else { return false };
-    term.paste(&send.text);
+    let claude =
+        pane.agent.as_ref().is_some_and(|agent| agent.reader.source() == Some(Source::Claude));
+    let pieces =
+        if claude { typing::pieces(&send.text) } else { vec![Piece::Pasted(send.text.clone())] };
+    flow.type_out(tab, pieces, now);
+    type_next(term, flow, tab, now);
     if let (Some(tell), Some(agent)) = (&send.tell, pane.agent.as_mut()) {
         let record = Record {
             typed: true,
@@ -117,9 +123,30 @@ pub(crate) fn deliver(
         agent.reader.tidewatch_said(record);
     }
     flow.outbox.sent(tab, send, now);
-    flow.queue_enter(tab, now);
     request_wake(ctx, ENTER_DELAY_SECS);
+    if flow.typing_tabs().contains(&tab) {
+        ctx.request_repaint();
+    }
     true
+}
+
+/// Writes the next piece of the message being typed into the tab, if one is due.
+pub(crate) fn type_next(term: &mut PtyTerm, flow: &mut Flow, tab: u64, now: f64) {
+    match flow.next_piece(tab, now) {
+        Some(Piece::Typed(text)) => term.send(text.as_bytes()),
+        Some(Piece::Pasted(text)) => term.paste(&text),
+        Some(Piece::Keys(keys)) => term.send(&keys),
+        None => {}
+    }
+}
+
+/// Goes on with every message that is being typed.
+pub(crate) fn type_on(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, now: f64) {
+    for tab in flow.typing_tabs() {
+        if let Some(Body::Shell(term)) = tabs.get_mut(tab).map(|found| &mut found.pane.body) {
+            type_next(term, flow, tab, now);
+        }
+    }
 }
 
 fn runs_on_its_own(tabs: &Tabs<Pane<PtyTerm>>, tab: u64) -> bool {

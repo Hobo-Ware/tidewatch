@@ -22,6 +22,7 @@ use crate::notes_strip::{self, NoteRow};
 use crate::outbox::Outbox;
 use crate::post_confirm::{Phase, Plan, PostConfirm};
 use crate::pr_state::{Chip, PrState, Why, repo_of};
+use crate::typing::{Piece, Typing};
 
 /// What one frame sees of an agent worktree tab.
 #[derive(Clone, Debug, PartialEq)]
@@ -196,6 +197,7 @@ pub(crate) struct Flow {
     jobs: Jobs<Done>,
     tabs: HashMap<u64, TabFlow>,
     enters: EnterQueue,
+    typing: Typing,
     pub(crate) outbox: Outbox,
     tools: Tools,
     pub(crate) confirm: Option<PostConfirm>,
@@ -219,6 +221,7 @@ impl Flow {
             jobs: Jobs::new(),
             tabs: HashMap::new(),
             enters: EnterQueue::default(),
+            typing: Typing::default(),
             outbox: Outbox::default(),
             tools,
             confirm: None,
@@ -241,6 +244,7 @@ impl Flow {
     pub(crate) fn forget(&mut self, tab: u64) {
         self.tabs.remove(&tab);
         self.enters.forget(tab);
+        self.typing.forget(tab);
         self.outbox.forget(tab);
         if self.confirm.as_ref().is_some_and(|c| c.tab == tab) {
             self.confirm = None;
@@ -264,7 +268,8 @@ impl Flow {
         let open: Vec<u64> = facts.iter().map(|f| f.id).collect();
         self.tabs.retain(|id, _| open.contains(id));
         let mut next: Option<f64> = self.enters.next_due();
-        if let Some(at) = self.outbox.next_check(now) {
+        let typing = self.typing.next_due(|tab| self.enters.pending(tab));
+        for at in [self.outbox.next_check(now), typing].into_iter().flatten() {
             next = Some(next.map_or(at, |soonest| soonest.min(at)));
         }
         for fact in facts {
@@ -549,17 +554,43 @@ impl Flow {
         }
     }
 
-    /// Presses Enter in the tab's terminal once the paste before it has landed.
-    pub(crate) fn queue_enter(&mut self, tab: u64, now: f64) {
-        self.enters.push(tab, now);
+    /// Puts a message in line for the tab's input box, with Enter once its last piece has landed.
+    pub(crate) fn type_out(&mut self, tab: u64, pieces: Vec<Piece>, now: f64) {
+        self.typing.push(tab, pieces, now);
     }
 
+    /// The next piece to write into the tab's terminal, once the message before it has its Enter.
+    pub(crate) fn next_piece(&mut self, tab: u64, now: f64) -> Option<Piece> {
+        if self.enters.pending(tab) {
+            return None;
+        }
+        let step = self.typing.next(tab, now)?;
+        if step.last {
+            self.enters.push(tab, now);
+        }
+        Some(step.piece)
+    }
+
+    pub(crate) fn typing_tabs(&self) -> Vec<u64> {
+        self.typing.tabs()
+    }
+
+    /// Whether the keys were put in the middle of a message still being typed. False: send them.
+    pub(crate) fn cut_in(&mut self, tab: u64, keys: &[u8]) -> bool {
+        !self.enters.pending(tab) && self.typing.cut_in(tab, keys)
+    }
+
+    /// Whether a message in this tab is still being typed or waits for its Enter.
     pub(crate) fn enter_pending(&self, tab: u64) -> bool {
-        self.enters.pending(tab)
+        self.enters.pending(tab) || self.typing.pending(tab)
     }
 
     pub(crate) fn due_enters(&mut self, now: f64, output: impl Fn(u64) -> Option<u64>) -> Vec<u64> {
-        self.enters.take_due(now, output)
+        let due = self.enters.take_due(now, output);
+        for tab in &due {
+            self.typing.entered(*tab, now);
+        }
+        due
     }
 
     fn apply(&mut self, done: Done, now: f64, outs: &mut Vec<Out>) {

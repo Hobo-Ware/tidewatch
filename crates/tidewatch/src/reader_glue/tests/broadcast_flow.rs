@@ -38,7 +38,8 @@ impl Fleet {
         let agent = AgentTab::new("Builder".into(), run);
         let pane = Pane { body: Body::Shell(idle_pty()), worktree: None, agent: Some(agent) };
         let tab = self.tabs.push("agent".into(), pane);
-        let script = format!("stty raw -echo; cat > '{}'", self.file(tab).display());
+        let script =
+            format!("printf '\\033[?2004h'; stty raw -echo; cat > '{}'", self.file(tab).display());
         self.tabs.get_mut(tab).unwrap().pane.body = Body::Shell(pty_running(&script));
         tab
     }
@@ -57,6 +58,7 @@ impl Fleet {
             self.now += 0.05;
             flow_glue::drain_outbox(&mut self.tabs, &mut self.flow, &self.ctx, self.now);
             release_lines(&mut self.tabs, &mut self.flow, &self.ctx, self.now);
+            flow_glue::type_on(&mut self.tabs, &mut self.flow, self.now);
             let tabs = &self.tabs;
             for tab in self.flow.due_enters(self.now, |id| flow_glue::output_of(tabs, id)) {
                 flow_glue::press_enter(&mut self.tabs, tab);
@@ -253,4 +255,60 @@ fn a_tab_that_is_not_an_agent_or_is_gone_is_not_counted() {
     let shell = fleet.tabs.push("shell".into(), Pane::creating());
     let idle = fleet.add("claude", AgentStatus::Done);
     assert_eq!(fleet.broadcast(&[shell, 9999, idle], "hi"), Went { typed: 1, held: 0 });
+}
+
+const PASTE_START: &str = "\u{1b}[200~";
+
+fn long_message() -> String {
+    let lines: Vec<String> = (0..61).map(|n| format!("line {n} with some more words")).collect();
+    lines.join("\n")
+}
+
+#[test]
+fn a_long_message_is_typed_into_claude_with_no_paste_marks_and_one_enter() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    let text = long_message();
+    fleet.broadcast(&[claude], &text);
+    assert!(fleet.flow.enter_pending(claude), "the box is not free while the message goes in");
+    fleet.pump_for(3.0);
+    assert_eq!(fleet.wait_typed(claude, "\r"), format!("{text}\r"));
+}
+
+#[test]
+fn another_cli_still_gets_the_whole_message_as_one_paste() {
+    let mut fleet = Fleet::new();
+    let codex = fleet.add("codex", AgentStatus::Done);
+    let text = long_message();
+    fleet.broadcast(&[codex], &text);
+    fleet.pump_for(1.0);
+    let got = fleet.wait_typed(codex, "\r");
+    assert!(got.starts_with(PASTE_START) && got.ends_with("\u{1b}[201~\r"), "{got:?}");
+}
+
+#[test]
+fn a_second_send_follows_the_first_with_its_enter_and_never_lands_inside_it() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    let text = long_message();
+    fleet.broadcast(&[claude], &text);
+    let second = Send::by_hand("second", sent::Reason::PullRequest, "because");
+    flow_glue::deliver(&mut fleet.tabs, &mut fleet.flow, claude, &second, &fleet.ctx, fleet.now);
+    fleet.pump_for(5.0);
+    assert_eq!(fleet.wait_typed(claude, "second\r"), format!("{text}\rsecond\r"));
+}
+
+#[test]
+fn stop_goes_out_at_once_between_two_pieces_of_a_message() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    let text = long_message();
+    fleet.broadcast(&[claude], &text);
+    fleet.set(claude, AgentStatus::Working);
+    stop(&mut fleet.tabs, &mut fleet.flow, claude);
+    fleet.pump_for(3.0);
+    let got = fleet.wait_typed(claude, "\r");
+    assert_eq!(got.matches('\u{1b}').count(), 1);
+    assert!(got.find('\u{1b}').unwrap() < 250, "not after the whole message");
+    assert_eq!(got.replace('\u{1b}', ""), format!("{text}\r"));
 }

@@ -336,6 +336,10 @@ impl<T> Splits<T> {
         if id == MAIN { Some(main) } else { self.terms.get_mut(&id) }
     }
 
+    pub(crate) fn main_focused(&self) -> bool {
+        self.layout.focused() == MAIN
+    }
+
     pub(crate) fn focused_term_mut<'a>(&'a mut self, main: &'a mut T) -> &'a mut T {
         let id = self.layout.focused();
         self.term_mut(main, id).unwrap_or_else(|| unreachable!("the focused pane has a shell"))
