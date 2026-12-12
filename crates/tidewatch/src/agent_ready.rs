@@ -352,6 +352,7 @@ mod tests {
                     tab: 1,
                     source: None,
                     prompt: None,
+                    held: None,
                     ready: Some(ready()),
                     root: None,
                     review: None,

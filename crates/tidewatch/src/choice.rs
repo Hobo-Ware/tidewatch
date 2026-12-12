@@ -5,7 +5,9 @@
 //! the keys are the fallback.
 
 use serde_json::Value;
-use tidewatch_core::permission_answer::{DENIED_TEXT, Decision, PermissionReply, QUESTION_TOOL};
+use tidewatch_core::permission_answer::{
+    Always, DENIED_TEXT, Decision, PermissionReply, QUESTION_TOOL, whole_argument,
+};
 use tidewatch_core::question::{self, Question, Reply, answer_line, late_answer_text};
 
 use crate::reader_keys::{self, Answer};
@@ -104,20 +106,51 @@ pub(crate) fn typed_message(questions: &[Question], reply: Reply, skip_text: &st
 }
 
 /// Claude's `PermissionRequest` hook for one tool call, held by the listener until the card answers.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeldPermission {
     /// The tool call's key, which its start and end hooks carry too.
     pub(crate) key: String,
     /// The questions, when the call is `AskUserQuestion`.
     questions: Option<Vec<Question>>,
+    tool: String,
+    argument: String,
+    always: Option<Always>,
     reply: PermissionReply,
 }
 
 impl HeldPermission {
-    pub(crate) fn new(key: String, tool: &str, input: &Value, reply: PermissionReply) -> Self {
+    pub(crate) fn new(
+        key: String,
+        (tool, input): (&str, &Value),
+        always: Option<Always>,
+        reply: PermissionReply,
+    ) -> Self {
         let questions =
             if tool == QUESTION_TOOL { question::from_claude_input(input) } else { None };
-        Self { key, questions, reply }
+        let argument = whole_argument(tool, input);
+        Self { key, questions, tool: tool.to_owned(), argument, always, reply }
+    }
+
+    /// The tool and all of what it would do. None for a question, which has its own card.
+    pub(crate) fn call(&self) -> Option<(&str, &str)> {
+        (!self.is_question()).then_some((self.tool.as_str(), self.argument.as_str()))
+    }
+
+    /// What Claude offers to stop asking about, while its hook still takes an answer.
+    pub(crate) fn always(&self) -> Option<&Always> {
+        self.always.as_ref().filter(|_| !self.is_question() && !self.reply.has_ended())
+    }
+
+    /// What `answer` on the permission card tells the held hook. Deny ends the turn, as Esc does.
+    /// None for Always when Claude offered no rule.
+    pub(crate) fn decision(&self, answer: Answer) -> Option<Decision> {
+        match answer {
+            Answer::Allow => Some(Decision::Allow),
+            Answer::Always => self.always().map(Always::decision),
+            Answer::Deny => {
+                Some(Decision::Deny { message: DENIED_TEXT.to_owned(), interrupt: true })
+            }
+        }
     }
 
     /// Whether this is the request of the menu that asks `questions`.
@@ -147,14 +180,6 @@ pub(crate) fn hook_decision(reply: Reply, skip_text: &str) -> Decision {
         Reply::Skipped => deny(skip_text.to_owned()),
         Reply::Chat(text) if text.trim().is_empty() => deny(question::CHAT_INSTEAD_TEXT.to_owned()),
         Reply::Chat(text) => deny(text),
-    }
-}
-
-/// What Allow or Deny on the permission card tells the held hook. Deny ends the turn, as Esc does.
-pub(crate) fn permission_decision(answer: Answer) -> Decision {
-    match answer {
-        Answer::Allow => Decision::Allow,
-        Answer::Deny => Decision::Deny { message: DENIED_TEXT.to_owned(), interrupt: true },
     }
 }
 
@@ -265,11 +290,28 @@ mod tests {
         for (reply, want) in cases {
             assert_eq!(hook_decision(reply.clone(), "skip"), want, "{reply:?}");
         }
-        assert_eq!(permission_decision(Answer::Allow), Decision::Allow);
-        assert_eq!(
-            permission_decision(Answer::Deny),
-            Decision::Deny { message: DENIED_TEXT.into(), interrupt: true }
-        );
+    }
+
+    #[test]
+    fn the_cards_answers_tell_the_held_hook_and_always_needs_an_offered_rule() {
+        let offered = Always::from_payload(&serde_json::json!({"permission_suggestions": [
+            {"type": "addRules", "behavior": "allow", "destination": "session",
+             "rules": [{"toolName": "Bash", "ruleContent": "ls *"}]}
+        ]}));
+        let input = serde_json::json!({"command": "ls -la"});
+        let rule = offered.clone().unwrap().decision();
+        for (always, want) in [(offered, Some(rule)), (None, None)] {
+            let (sender, _receiver) = std::sync::mpsc::channel();
+            let reply = PermissionReply::new(sender);
+            let held = HeldPermission::new("k".into(), ("Bash", &input), always, reply);
+            assert_eq!(held.call(), Some(("Bash", "ls -la")));
+            assert_eq!(held.decision(Answer::Allow), Some(Decision::Allow));
+            assert_eq!(held.decision(Answer::Always), want);
+            assert_eq!(
+                held.decision(Answer::Deny),
+                Some(Decision::Deny { message: DENIED_TEXT.into(), interrupt: true })
+            );
+        }
     }
 
     #[test]
@@ -277,13 +319,18 @@ mod tests {
         let (sender, _receiver) = std::sync::mpsc::channel();
         let input = serde_json::json!({"questions": [{"question": "Where?",
             "options": [{"label": "Stage"}, {"label": "Run"}]}]});
-        let held =
-            HeldPermission::new("k".into(), QUESTION_TOOL, &input, PermissionReply::new(sender));
+        let held = HeldPermission::new(
+            "k".into(),
+            (QUESTION_TOOL, &input),
+            None,
+            PermissionReply::new(sender),
+        );
         assert!(held.is_question() && held.asks(&asked()));
         let other = vec![Question { text: "When?".into(), ..asked().remove(0) }];
         assert!(!held.asks(&other));
         let (sender, _receiver) = std::sync::mpsc::channel();
-        let bash = HeldPermission::new("k".into(), "Bash", &input, PermissionReply::new(sender));
+        let bash =
+            HeldPermission::new("k".into(), ("Bash", &input), None, PermissionReply::new(sender));
         assert!(!bash.is_question() && !bash.asks(&asked()));
     }
 

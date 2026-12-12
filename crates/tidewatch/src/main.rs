@@ -158,6 +158,7 @@ mod pane_tabs;
 mod panel_blocks;
 mod panel_fake;
 mod panel_host;
+mod permission_card;
 mod pictures;
 mod plan_asks;
 mod plan_asks_view;

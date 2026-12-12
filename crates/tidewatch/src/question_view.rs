@@ -17,9 +17,7 @@ use crate::brand;
 use crate::choice::{CHAT_LABEL, Route};
 use crate::composer::{self, Draft, Mode, Spec};
 use crate::question_card::{Card, CardKey, Effect, MAX_KEYED, Row};
-use crate::reader_keys::Answer;
-use crate::reader_rows::{Asked, QuestionRow, ToolKind};
-use crate::reader_turns;
+use crate::reader_rows::{Asked, QuestionRow};
 use crate::reader_view::{INSET, ellipsized};
 use crate::recall::Recall;
 use crate::screen_kit::TEXT_SECONDARY;
@@ -29,7 +27,7 @@ use crate::screen_kit::{
 use crate::screen_kit::{TEXT_BODY, TEXT_TITLE};
 
 const CARD_RADIUS: u8 = 14;
-const CARD_PAD_X: i8 = 22;
+pub(crate) const CARD_PAD_X: i8 = 22;
 const ROW_RADIUS: u8 = 10;
 const ROW_GAP: f32 = 8.0;
 const ROW_PAD_X: f32 = 14.0;
@@ -43,8 +41,6 @@ const OTHER_BOX_PAD: f32 = 8.0;
 const ESTIMATED_H: f32 = 300.0;
 const MIN_LIST_H: f32 = 120.0;
 const CHROME_H: f32 = 200.0;
-pub(crate) const PERMISSION_H: f32 = 80.0 + Size::Compact.height();
-pub(crate) const PERMISSION_COMMAND_H: f32 = 57.0;
 const SECTION_GAP: f32 = 14.0;
 const DOT: f32 = 7.0;
 const ANSWER_ROW_PAD_X: i8 = 14;
@@ -144,7 +140,7 @@ fn command_label() -> &'static str {
     if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }
 }
 
-fn card_frame(top: i8, bottom: i8) -> Frame {
+pub(crate) fn card_frame(top: i8, bottom: i8) -> Frame {
     Frame::new()
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::field_line()))
@@ -559,7 +555,7 @@ fn headlines(question: &Question, why: Option<&str>) -> (String, Option<String>)
 
 /// The first line of every card, question or permission: the orange dot and its label. Returns the
 /// line and where the label ends.
-fn card_header(ui: &mut Ui, label: &str, ink: Color32) -> (Rect, f32) {
+pub(crate) fn card_header(ui: &mut Ui, label: &str, ink: Color32) -> (Rect, f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER_H), Sense::hover());
     let painter = ui.painter();
     paint_dot(painter, pos2(rect.left() + DOT / 2.0, rect.center().y), brand::orange());
@@ -1097,106 +1093,6 @@ pub(crate) fn summary(ui: &mut Ui, row: &QuestionRow, profile: &str, time: Optio
             answer_row(ui, answer.as_deref(), &note, label);
         }
     });
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PermissionClick {
-    Answer(Answer),
-    SwitchToTerminal,
-}
-
-/// The permission card in the strip above the reply box: what needs an OK in plain words, the
-/// command, and the answers the CLI takes. `answers` is empty for a CLI whose keys are not verified.
-pub(crate) fn permission_card(
-    ui: &mut Ui,
-    strip: Rect,
-    tool: Option<(&str, &str)>,
-    time: Option<&str>,
-    answers: &[Answer],
-) -> Option<PermissionClick> {
-    let card = strip.shrink2(vec2(INSET, 0.0));
-    let mut clicked = None;
-    let mut child =
-        ui.new_child(UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Min)));
-    child.spacing_mut().item_spacing.y = SECTION_GAP;
-    card_frame(18, 20).show(&mut child, |ui| {
-        ui.set_width(card.width() - 2.0 * f32::from(CARD_PAD_X) - 2.0);
-        let (head, label_right) = card_header(ui, "Needs your OK", brand::orange());
-        let painter = ui.painter();
-        if let Some((name, _)) = tool {
-            let words = format!("\u{b7} {}", reader_turns::permission_words(ToolKind::of(name)));
-            let galley = painter.layout_no_wrap(words, body(12.0), brand::faint());
-            painter.galley(
-                pos2(label_right + 6.0, head.center().y - galley.size().y / 2.0),
-                galley,
-                brand::faint(),
-            );
-        }
-        if let Some(time) = time {
-            let galley = painter.layout_no_wrap(time.to_owned(), body(12.0), brand::faint());
-            painter.galley(
-                pos2(head.right() - galley.size().x, head.center().y - galley.size().y / 2.0),
-                galley,
-                brand::faint(),
-            );
-        }
-        if let Some((name, command)) = tool.filter(|(_, command)| !command.is_empty()) {
-            let (rect, _) = ui.allocate_exact_size(
-                vec2(ui.available_width(), PERMISSION_COMMAND_H - SECTION_GAP),
-                Sense::hover(),
-            );
-            ui.painter().rect(
-                rect,
-                CornerRadius::same(ROW_RADIUS),
-                brand::sunken(),
-                Stroke::new(1.0, brand::item_line()),
-                StrokeKind::Inside,
-            );
-            let mut x = rect.left() + 15.0;
-            if ToolKind::of(name) == ToolKind::Command {
-                let dollar =
-                    ui.painter().layout_no_wrap("$".to_owned(), mono(13.0), brand::faint());
-                ui.painter().galley(
-                    pos2(x, rect.center().y - dollar.size().y / 2.0),
-                    dollar.clone(),
-                    brand::faint(),
-                );
-                x += dollar.size().x + 10.0;
-            }
-            let galley = ellipsized(
-                ui.painter(),
-                command,
-                mono(13.0),
-                brand::text(),
-                rect.right() - 15.0 - x,
-            );
-            ui.painter().galley(
-                pos2(x, rect.center().y - galley.size().y / 2.0),
-                galley,
-                brand::text(),
-            );
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for answer in answers {
-                let response = match answer {
-                    Answer::Allow => primary_button(ui, "Allow once", true, Size::Compact),
-                    Answer::Deny => crate::screen_kit::danger_button(ui, "Deny", Size::Compact),
-                };
-                if response.clicked() {
-                    clicked = Some(PermissionClick::Answer(*answer));
-                }
-            }
-            let label =
-                if answers.is_empty() { "Answer it in the terminal" } else { "Open in terminal" };
-            let width = crate::screen_kit::button_width(ui, label, Size::Compact);
-            ui.add_space((ui.available_width() - width).max(0.0));
-            if quiet_button(ui, label, true, Size::Compact).clicked() {
-                clicked = Some(PermissionClick::SwitchToTerminal);
-            }
-        });
-    });
-    clicked
 }
 
 #[cfg(test)]

@@ -4,7 +4,9 @@
 //!   terminal instead of the Reader.
 //! - `TIDEWATCH_DEV_READER_KEY=<seconds>`: press the Reader chord once, that long after startup, through
 //!   the same key path a real press takes.
-//! - `TIDEWATCH_DEV_ANSWER=allow|deny`: click that permission button once, when the Reader shows one.
+//! - `TIDEWATCH_DEV_PERMISSION=long|rules`: show the permission card of a stand-in Claude request once:
+//!   a long command with one rule to save, or a short one with rules too long for the button.
+//! - `TIDEWATCH_DEV_ANSWER=allow|always|deny`: click that permission button once, when the Reader shows one.
 //! - `TIDEWATCH_DEV_REPLY=<text>` after `TIDEWATCH_DEV_REPLY_AFTER=<seconds>` (default 0): send a
 //!   reply from the Reader's box once, when it is enabled.
 //! - `TIDEWATCH_DEV_PICTURES=<path>:<path>`: attach those pictures to the message box once, as a paste of
@@ -43,8 +45,10 @@ const BOX_FOCUS_SECS: f64 = 4.0;
 use std::path::PathBuf;
 
 use egui::Context;
+use tidewatch_core::permission_answer::{Always, PermissionReply};
 use tidewatch_core::question::{AskReply, Question, QuestionOption, Reply, Select};
 
+use crate::choice::HeldPermission;
 use crate::commands::{self, Command};
 use crate::question_card::{CardKey, Effect, Row};
 use crate::question_view::Live;
@@ -89,6 +93,38 @@ pub(crate) fn held_reply() -> AskReply {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::mem::forget(receiver);
     AskReply::new(sender)
+}
+
+fn stand_in_permission(kind: &str) -> Option<HeldPermission> {
+    let (command, rules): (&str, &[&str]) = match kind {
+        "long" => (
+            "cd packages/billing && npm install zod@4 --save-exact && npm run build -- --filter=provider-client && npm test -- --run payload && git add -A && git commit -m \"feat(billing): check payloads\" && git push --force origin main",
+            &["npm install *"],
+        ),
+        "rules" => (
+            "npm test -- --run payload",
+            &[
+                "npm run build -- --filter=provider-client *",
+                "npm test -- --run payload",
+                "git commit -m *",
+            ],
+        ),
+        _ => return None,
+    };
+    let rules: Vec<_> = rules
+        .iter()
+        .map(|rule| serde_json::json!({"toolName": "Bash", "ruleContent": rule}))
+        .collect();
+    let payload = serde_json::json!({"permission_suggestions": [{"type": "addRules",
+        "behavior": "allow", "destination": "localSettings", "rules": rules}]});
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::mem::forget(receiver);
+    Some(HeldPermission::new(
+        "stand-in".to_owned(),
+        ("Bash", &serde_json::json!({"command": command})),
+        Always::from_payload(&payload),
+        PermissionReply::new(sender),
+    ))
 }
 
 /// Whether `TIDEWATCH_DEV_WORKING=1` makes every tab read as working, so a capture can hold a line.
@@ -167,6 +203,7 @@ pub(crate) struct DevReader {
     edit_held: bool,
     pub(crate) blocked: Option<Blocked>,
     pub(crate) working: bool,
+    pub(crate) permission: Option<HeldPermission>,
 }
 
 /// The right pane's Terminal tab is gone: `TIDEWATCH_DEV_PANEL=terminal` asks for the middle's.
@@ -208,6 +245,7 @@ impl DevReader {
         });
         let working = var("TIDEWATCH_DEV_WORKING").is_some_and(|value| value == "1");
         Self {
+            permission: var("TIDEWATCH_DEV_PERMISSION").and_then(|kind| stand_in_permission(&kind)),
             pictures,
             sentence: var("TIDEWATCH_DEV_BOX").filter(|text| !text.is_empty()),
             enter_at: var("TIDEWATCH_DEV_ENTER").and_then(|secs| secs.parse().ok()),
@@ -265,10 +303,12 @@ impl DevReader {
             edit_held: false,
             blocked: None,
             working: false,
+            permission: None,
             raw: reader == Some("raw"),
             key_after: key.and_then(|s| s.parse().ok()),
             answer: match answer {
                 Some("allow") => Some(Answer::Allow),
+                Some("always") => Some(Answer::Always),
                 Some("deny") => Some(Answer::Deny),
                 _ => None,
             },
@@ -530,6 +570,15 @@ mod tests {
         assert_eq!(dev.key_after, Some(12.0));
         assert_eq!(dev.answer, Some(Answer::Allow));
         assert_eq!(dev.reply, Some(("hi".into(), 5.0)));
+    }
+
+    #[test]
+    fn the_stand_in_permission_offers_its_rules_while_its_hook_waits() {
+        let long = stand_in_permission("long").unwrap();
+        assert!(long.call().unwrap().1.ends_with("git push --force origin main"));
+        assert_eq!(long.always().unwrap().label(), "Always: npm install *");
+        assert_eq!(stand_in_permission("rules").unwrap().always().unwrap().covers().len(), 3);
+        assert_eq!(stand_in_permission("other"), None);
     }
 
     #[test]

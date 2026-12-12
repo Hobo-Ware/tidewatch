@@ -25,21 +25,23 @@ use crate::ask_model::{self, Ask};
 use crate::at_files;
 use crate::brand;
 use crate::bubble_toolbar::BubbleAction;
+use crate::choice::HeldPermission;
 use crate::choice::Route;
 use crate::composer::{self, Draft, Outcome, Spec};
 use crate::held_view;
 use crate::job_model::clock_label;
+use crate::permission_card::{self, PermissionClick};
 use crate::pr_card_model::CardAction;
 use crate::pr_cards_view::{self, Data as PrData, Heights as PrHeights};
 use crate::pr_timeline::{self, Place};
 use crate::prompt_ghost::Ghost;
 use crate::question_bulk;
 use crate::question_card::{Card, Effect};
-use crate::question_view::{self, Live, PermissionClick};
+use crate::question_view::{self, Live};
 use crate::quiet_notes::{self, Entry};
 use crate::reader_chat_view::{self, Parent, Queue, Scene};
 use crate::reader_keys::{self, Answer};
-use crate::reader_rows::{Kind, Origin, Row, Rows};
+use crate::reader_rows::{Kind, Origin, Row, Rows, ToolKind};
 use crate::reader_scroll::{self, Autoscroll, Heights};
 use crate::reader_turns::{self, Slot};
 use crate::recall::Recall;
@@ -337,6 +339,8 @@ pub(crate) struct Facts<'a> {
     pub(crate) tab: u64,
     pub(crate) source: Option<Source>,
     pub(crate) prompt: Option<Prompt>,
+    /// Claude's held permission request: the whole call and the rule it offers to save.
+    pub(crate) held: Option<&'a HeldPermission>,
     /// Set while the tab waits for its first message: the empty state and the composer show.
     pub(crate) ready: Option<Ready<'a>>,
     /// The folder the agent works in: tool lines show paths relative to it.
@@ -583,15 +587,46 @@ fn agents_facts<'a>(
     subagents_view::Facts { list, folded: state.agents_folded, opened: state.agents_opened }
 }
 
-fn dock_height(facts: &Facts<'_>, rows: &Rows, live: Option<&Live>) -> f32 {
+/// The call the card asks about. The held request has it uncut; a CLI without one gives the short
+/// line of its transcript. A file is shown from the tab's folder.
+fn permission_call(
+    rows: &Rows,
+    root: Option<&Path>,
+    held: Option<&HeldPermission>,
+) -> Option<(String, String)> {
+    let Some((tool, argument)) = held.and_then(HeldPermission::call) else {
+        return permission_tool(rows, root);
+    };
+    let is_file = matches!(ToolKind::of(tool), ToolKind::Edit | ToolKind::Read);
+    let shown = if is_file {
+        let label = format!("{tool}  {argument}");
+        let line = split_label(&label, root);
+        format!("{}{}", line.dir, line.leaf)
+    } else {
+        argument.to_owned()
+    };
+    Some((tool.to_owned(), shown))
+}
+
+fn permission_answers(source: Option<Source>) -> Vec<Answer> {
+    reader_keys::answers(source).iter().map(|(answer, _)| *answer).collect()
+}
+
+fn permission_height(ui: &Ui, width: f32, facts: &Facts<'_>, rows: &Rows) -> f32 {
+    let tool = permission_call(rows, facts.root, facts.held);
+    let ask = permission_card::Ask {
+        tool: tool.as_ref().map(|(name, argument)| (name.as_str(), argument.as_str())),
+        time: None,
+        answers: &permission_answers(facts.source),
+        always: facts.held.and_then(HeldPermission::always),
+    };
+    permission_card::plan(ui, width, &ask).height
+}
+
+fn dock_height(ui: &Ui, width: f32, facts: &Facts<'_>, rows: &Rows, live: Option<&Live>) -> f32 {
     match (facts.prompt, live) {
         (_, Some(live)) => live.height(),
-        (Some(Prompt::Permission), None) => {
-            let command =
-                permission_tool(rows, facts.root).is_some_and(|(_, command)| !command.is_empty());
-            question_view::PERMISSION_H
-                + if command { question_view::PERMISSION_COMMAND_H } else { 0.0 }
-        }
+        (Some(Prompt::Permission), None) => permission_height(ui, width, facts, rows),
         (Some(Prompt::Question), None) => STRIP_H,
         (None, None) => 0.0,
     }
@@ -628,7 +663,7 @@ pub(crate) fn show(
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
     let reason_h = if reason.is_some() { reply_reason::HEIGHT } else { 0.0 };
     let above = input.top() - reason_h;
-    let dock_h = dock_height(facts, rows, state.live.as_ref());
+    let dock_h = dock_height(ui, rect.width(), facts, rows, state.live.as_ref());
     let strip = Rect::from_min_max(pos2(rect.left(), above - dock_h), pos2(rect.right(), above));
     let review_h = facts.review.as_ref().map_or(0.0, |review| {
         review_view::height(review.draft, rect.height() - input_h - reason_h - dock_h)
@@ -737,7 +772,7 @@ pub(crate) fn show(
             prompt,
             facts.source,
             rows,
-            (facts.root, &state.zone),
+            (facts.root, &state.zone, facts.held),
         ));
     }
     let mut input_ui =
@@ -1399,17 +1434,20 @@ fn prompt_strip(
     prompt: Prompt,
     source: Option<Source>,
     rows: &Rows,
-    (root, zone): (Option<&Path>, &TimeZone),
+    (root, zone, held): (Option<&Path>, &TimeZone, Option<&HeldPermission>),
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     if prompt == Prompt::Permission {
-        let answers: Vec<Answer> =
-            reader_keys::answers(source).iter().map(|(answer, _)| *answer).collect();
-        let tool = permission_tool(rows, root);
-        let tool = tool.as_ref().map(|(name, command)| (name.as_str(), command.as_str()));
+        let tool = permission_call(rows, root, held);
         let strip = strip.shrink2(vec2(0.0, 4.0));
         let time = rows.stamped().last().and_then(|(_, at)| clock_label(at?, zone));
-        match question_view::permission_card(ui, strip, tool, time.as_deref(), &answers) {
+        let ask = permission_card::Ask {
+            tool: tool.as_ref().map(|(name, argument)| (name.as_str(), argument.as_str())),
+            time: time.as_deref(),
+            answers: &permission_answers(source),
+            always: held.and_then(HeldPermission::always),
+        };
+        match permission_card::show(ui, strip, &ask) {
             Some(PermissionClick::Answer(answer)) => actions.push(Action::Answer(answer)),
             Some(PermissionClick::SwitchToTerminal) => actions.push(Action::SwitchToTerminal),
             None => {}
@@ -2051,6 +2089,7 @@ mod tests {
                         tab: 1,
                         source: None,
                         prompt: None,
+                        held: None,
                         ready: None,
                         root: None,
                         review: None,
@@ -2136,6 +2175,7 @@ mod tests {
                     tab: 1,
                     source: Some(Source::Claude),
                     prompt: Some(Prompt::Permission),
+                    held: None,
                     ready: None,
                     root: None,
                     review: None,
@@ -2225,6 +2265,7 @@ mod tests {
                         tab: 1,
                         source: None,
                         prompt: None,
+                        held: None,
                         ready,
                         root: None,
                         review: Some(review),
@@ -2411,6 +2452,7 @@ mod tests {
                     tab: 1,
                     source: None,
                     prompt: None,
+                    held: None,
                     ready: None,
                     root: None,
                     review: Some(review),
@@ -2441,6 +2483,7 @@ mod tests {
             tab: 1,
             source: Some(Source::Claude),
             prompt,
+            held: None,
             ready: None,
             root: None,
             review: None,
@@ -3367,6 +3410,42 @@ mod tests {
         let mut state = ViewState::default();
         let actions = draw(&rows, &mut state, &facts(Some(Prompt::Permission), Turn::Running));
         assert_eq!(actions, Vec::<Action>::new());
+    }
+
+    #[test]
+    fn the_held_request_gives_the_card_the_whole_call_and_the_rule_claude_offers() {
+        use tidewatch_core::permission_answer::{Always, PermissionReply};
+        let (rows, root) = (said_rows(), Path::new("/work/demo"));
+        let long = format!("{}\ngit push --force origin main", "echo checking ".repeat(60).trim());
+        let payload = serde_json::json!({"permission_suggestions": [{"type": "addRules",
+            "behavior": "allow", "destination": "localSettings",
+            "rules": [{"toolName": "Bash", "ruleContent": "echo *"}]}]});
+        let hold = |tool: &str, input: serde_json::Value| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let reply = PermissionReply::new(sender);
+            let end = reply.end_mark();
+            let always = Always::from_payload(&payload);
+            let held = HeldPermission::new("k".into(), (tool, &input), always, reply);
+            (held, end, receiver)
+        };
+        let (edit, ..) = hold("Edit", serde_json::json!({"file_path": "/work/demo/src/a.rs"}));
+        let call = permission_call(&rows, Some(root), Some(&edit));
+        assert_eq!(call, Some(("Edit".to_owned(), "src/a.rs".to_owned())));
+        let (bash, end, _receiver) = hold("Bash", serde_json::json!({"command": long}));
+        let facts = Facts {
+            held: Some(&bash),
+            root: Some(root),
+            ..facts(Some(Prompt::Permission), Turn::Running)
+        };
+        let mut card = CardRun::new();
+        card.settle(&rows, &facts);
+        assert!(card.has(&long), "{:?}", card.texts);
+        card.click(&rows, &facts, "Always: echo *");
+        assert_eq!(card.actions, [Action::Answer(Answer::Always)]);
+        end.mark();
+        card.settle(&rows, &facts);
+        assert!(!card.has("Always: "), "Claude no longer waits for the hook");
+        assert!(card.has("Allow once") && card.has(&long));
     }
 
     fn conversation(turns: usize, words: usize) -> Rows {

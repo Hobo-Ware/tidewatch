@@ -5,7 +5,7 @@ use crate::background::Signal;
 use crate::github_hook::Hit;
 use crate::job::Report;
 use crate::link_board::Link;
-use crate::permission_answer::PermissionReply;
+use crate::permission_answer::{Always, PermissionReply};
 use crate::progress::Ledger;
 use crate::question::{AskReply, Question};
 use crate::services_mcp::ServiceCall;
@@ -44,7 +44,14 @@ pub enum TabEvent {
     Services(ServiceCall),
     /// Claude's `PermissionRequest` hook, held until `reply` is used. `key` is the one its
     /// `HookKind::ToolPermission` and the tool's start and end carry.
-    Permission { key: String, tool: String, input: serde_json::Value, reply: PermissionReply },
+    /// `always` is what Claude offers to stop asking about.
+    Permission {
+        key: String,
+        tool: String,
+        input: serde_json::Value,
+        always: Option<Always>,
+        reply: PermissionReply,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -26,6 +26,9 @@ use tidewatch_core::transcript::Source;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answer {
     Allow,
+    /// Allow, and save the rule Claude suggested. It goes through the held hook only: the options
+    /// of Claude's own dialog differ per tool, so no key is safe for it.
+    Always,
     Deny,
 }
 
@@ -33,6 +36,7 @@ impl Answer {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Allow => "Allow",
+            Self::Always => "Always",
             Self::Deny => "Deny",
         }
     }
