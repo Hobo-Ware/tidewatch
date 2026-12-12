@@ -1,7 +1,5 @@
-//! The permission card in the strip above the reply box: what needs an OK in plain words, all of
-//! what the agent wants to run (wrapped, and scrolled past six lines), and the answers, with the
-//! rule Claude itself suggests as `Always`. `plan` measures the card, so the dock and the drawing
-//! agree on its height.
+//! The permission card over the reply box: all of what the agent wants to run, and the answers.
+//! `plan` measures it, so the dock and the drawing agree on its height.
 
 use std::sync::Arc;
 

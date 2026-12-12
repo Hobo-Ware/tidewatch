@@ -17,6 +17,7 @@ use tidewatch_core::services::{Key, Service, Store, same_name, same_tab};
 use tidewatch_core::services_mcp::{Fact, Listed};
 
 use crate::handoff::{ResumedService, ServiceEntry};
+use crate::ready_card::WebService;
 
 pub(crate) type Spawner = Box<dyn Fn(&Path, &str) -> PtyTerm>;
 
@@ -61,6 +62,7 @@ struct Run {
     exit_seen: bool,
     fake_log: Option<Vec<String>>,
     port: Option<u16>,
+    pages: bool,
     scanned_at: f64,
 }
 
@@ -73,6 +75,7 @@ impl Run {
             exit_seen: false,
             fake_log: None,
             port: None,
+            pages: false,
             scanned_at: f64::NEG_INFINITY,
         }
     }
@@ -96,6 +99,7 @@ impl Run {
                 Effect::Spawn => {
                     self.exit_seen = false;
                     self.port = None;
+                    self.pages = false;
                     self.scanned_at = f64::NEG_INFINITY;
                     let dir = self.service.tab.as_deref().unwrap_or(repo);
                     self.term = Some(spawn(dir, &self.service.command));
@@ -129,6 +133,8 @@ impl Run {
         self.scanned_at = now;
         let tail = Log::from_lines(self.lines()).tail(PORT_SCAN_LINES);
         if let Some(found) = service_port::newest(&tail) {
+            self.pages = service_port::serves_pages(&tail, found)
+                || (self.pages && self.port == Some(found));
             self.port = Some(found);
         }
     }
@@ -383,6 +389,19 @@ impl Host {
                 word: run.sup.word(),
             })
             .collect()
+    }
+
+    /// The running service that serves the pages of the checkout in `folder`: the tab's own, or a
+    /// shared one when the tab works in the repo's main checkout, where shared services run.
+    pub(crate) fn web(&self, repo: &Path, folder: &Path) -> Option<WebService> {
+        self.runs(repo).iter().find_map(|run| {
+            let runs_here = match run.service.tab.as_deref() {
+                Some(_) => run.visible_to(Some(folder)),
+                None => folder == repo,
+            };
+            let port = run.port().filter(|_| runs_here && run.pages)?;
+            Some(WebService { name: run.service.name.clone(), port })
+        })
     }
 
     pub(crate) fn listed(&self, repo: &Path, tab: &Path) -> Vec<Listed> {
@@ -641,7 +660,9 @@ fn fake_runs(now: f64) -> Vec<Run> {
         let carry = Carry { phase, streak: 0, exits_ago: Vec::new(), last_exit: None };
         run.sup = Supervisor::from_carry(&carry, now);
         run.fake_log = Some(log.iter().map(|line| (*line).to_owned()).collect());
-        run.port = service_port::newest(&Log::from_lines(log).tail(PORT_SCAN_LINES));
+        let tail = Log::from_lines(log).tail(PORT_SCAN_LINES);
+        run.port = service_port::newest(&tail);
+        run.pages = run.port.is_some_and(|port| service_port::serves_pages(&tail, port));
         run
     };
     vec![

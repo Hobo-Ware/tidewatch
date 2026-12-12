@@ -420,6 +420,13 @@ pub(crate) fn take_pr_clicks(actions: &mut Vec<Action>) -> Vec<CardAction> {
     clicks
 }
 
+/// Takes the clicks on See changes out of the Reader's actions; the window shows them.
+pub(crate) fn take_see_changes(actions: &mut Vec<Action>) -> bool {
+    let before = actions.len();
+    actions.retain(|action| *action != Action::SeeChanges);
+    actions.len() < before
+}
+
 /// Takes the clicks on the buttons under Tidewatch's rows out of the Reader's actions.
 pub(crate) fn take_tidewatch_clicks(
     actions: &mut Vec<Action>,
@@ -600,6 +607,7 @@ pub(crate) fn apply(
             | Action::Ledger(_)
             | Action::SubAgent(_)
             | Action::Aside(_)
+            | Action::SeeChanges
             | Action::Reply(_)
             | Action::SendAgain { .. }
             | Action::Forget(_)

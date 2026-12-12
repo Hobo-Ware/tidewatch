@@ -21,6 +21,7 @@ use crate::mascot::{self, Pose};
 use crate::pane::{Body, Pane};
 use crate::reader::{Note, Shown};
 use crate::reader_view::{Action, AsideAction};
+use crate::ready_card::{Finds, PrLink, Seen};
 use crate::repo::Workspace;
 use crate::screen_kit::paint_pill_card;
 use crate::stopped_view;
@@ -28,6 +29,7 @@ use crate::terminal_font::InUse;
 use crate::{layout, reader_glue};
 use tidewatch_core::status::AgentStatus;
 
+const MOST_PRS: usize = 3;
 const CAUGHT_H: f32 = 72.0;
 const CAUGHT_GAP: f32 = 6.0;
 
@@ -306,27 +308,31 @@ impl Tidewatch {
         agent.reader.view.commands = self.slash.entries(ctx, claude_dir.as_deref(), &folder);
     }
 
-    /// The footer of the newest report: the branch's changed files and the tab's pull requests.
-    fn feed_turn_footer(&mut self, ctx: &egui::Context, active_id: u64) {
+    /// What the tab has to open at the end of its newest turn.
+    fn feed_finds(&mut self, ctx: &egui::Context, active_id: u64) {
         let dir = self.workspace().dir().to_path_buf();
-        let mut prs: Vec<(i64, crate::turn_view::PrLink)> =
+        let mut prs: Vec<Seen<PrLink>> =
             self.link_live.board(active_id).map_or_else(Vec::new, |board| {
                 board
                     .links
                     .iter()
                     .filter_map(|link| {
-                        crate::turn_view::PrLink::of(&link.url).map(|pr| (link.first_seen_ms, pr))
+                        PrLink::of(&link.url).map(|what| Seen { what, at_ms: link.first_seen_ms })
                     })
                     .collect()
             });
-        prs.sort_by_key(|(seen, _)| std::cmp::Reverse(*seen));
+        prs.sort_by_key(|seen| std::cmp::Reverse(seen.at_ms));
+        prs.truncate(MOST_PRS);
+        let previews = self.preview.seen(active_id).to_vec();
         let pane = self.tabs.active_pane_mut();
-        let folder = pane.worktree.as_ref().map_or(dir, |worktree| worktree.path.clone());
+        let folder =
+            pane.worktree.as_ref().map_or_else(|| dir.clone(), |worktree| worktree.path.clone());
+        let service = self.services.web(&dir, &folder);
         let Some(agent) = pane.agent.as_mut() else { return };
         let finished = !matches!(agent.run.status(), tidewatch_core::status::AgentStatus::Working);
         let turn = agent.reader.rows.newest_seq().filter(|_| finished);
-        agent.reader.view.footer.files = self.branch_files.files(ctx, &folder, turn);
-        agent.reader.view.footer.prs = prs.into_iter().map(|(_, pr)| pr).take(3).collect();
+        let files = self.branch_files.files(ctx, &folder, turn);
+        agent.reader.view.finds = Finds { files, prs, previews, service };
     }
 
     pub(super) fn show_reader(
@@ -342,7 +348,7 @@ impl Tidewatch {
         match shown {
             Some(Shown::Reader) => {
                 self.offer_slash_commands(ctx);
-                self.feed_turn_footer(ctx, active_id);
+                self.feed_finds(ctx, active_id);
                 let parts = self.review_parts(active_id);
                 let notes = self.views.get(&active_id).map(|view| &view.notes);
                 let review =
@@ -378,6 +384,9 @@ impl Tidewatch {
                     account.as_deref(),
                 );
                 crate::reader_chat_view::set_chat_repo(ctx, None);
+                if reader_glue::take_see_changes(&mut asked) {
+                    self.see_changes(active_id, ctx);
+                }
                 let agent_reads = reader_glue::take_agent_reads(&mut asked);
                 let clicks = reader_glue::take_pr_clicks(&mut asked);
                 let ledger_replies = reader_glue::take_ledger_replies(&mut asked);

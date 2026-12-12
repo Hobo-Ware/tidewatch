@@ -3,6 +3,7 @@
 
 use super::Tidewatch;
 use super::frame::FrameIntent;
+use crate::pane_tabs;
 use crate::preview_glue;
 use crate::preview_model::Source;
 
@@ -29,8 +30,18 @@ impl Tidewatch {
         if let Some(view) = self.views.get_mut(&tab) {
             view.back_to_terminal();
         }
-        self.progress_ui.tab(tab).pane = Some(crate::pane_tabs::PaneTab::Preview);
+        self.progress_ui.tab(tab).pane = Some(pane_tabs::PaneTab::Preview);
         self.preview.open(tab, source, ctx);
+    }
+
+    /// Shows `tab`'s Changes list in the right pane, as a click on its tab there does.
+    pub(super) fn see_changes(&mut self, tab: u64, ctx: &egui::Context) {
+        let pick = pane_tabs::pick(pane_tabs::PaneTab::Changes);
+        pane_tabs::remember(self.progress_ui.tab(tab), pick);
+        if let Some(view) = self.views.get_mut(&tab) {
+            view.back_to_terminal();
+        }
+        ctx.request_repaint();
     }
 
     pub(super) fn preview_showing(&self, active_id: u64) -> bool {

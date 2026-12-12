@@ -1505,7 +1505,8 @@ fn a_finished_step_of_the_current_stage_says_on_one_line_how_it_was_proven() {
             { "stage": "Build", "text": "Add the client", "status": "done", "evidence": "commit abc" },
             { "stage": "Verify", "text": "Run the billing tests", "status": "done", "evidence": long },
             { "stage": "Verify", "text": "Try a refund", "status": "done", "evidence": "the refund\nwent through" },
-            { "stage": "Verify", "text": "Read the docs", "status": "done" },
+            { "stage": "Verify", "text": "Say hello", "status": "done" },
+            { "stage": "Verify", "text": "Read the docs", "status": "todo" },
             { "stage": "Verify", "text": "Compare totals", "status": "active" },
             { "stage": "Ship", "text": "Open the pull request", "status": "todo" }
         ]
@@ -1524,6 +1525,11 @@ fn a_finished_step_of_the_current_stage_says_on_one_line_how_it_was_proven() {
         assert!(panel.drawn("claimed \u{b7} the refund went through"), "{:?}", panel.texts);
         assert!(panel.drawn("checked \u{b7} by Tidewatch"), "{:?}", panel.texts);
         assert!(!panel.texts.iter().any(|(text, _)| text.contains("commit abc")));
+        let proofs = panel
+            .texts
+            .iter()
+            .filter(|(text, _)| text.starts_with("claimed") || text.starts_with("checked"));
+        assert_eq!(proofs.count(), 3, "a step with no evidence has no line: {:?}", panel.texts);
         let proof = panel.texts.iter().find(|(text, _)| text.starts_with("claimed \u{b7} npm"));
         let (_, cut) = proof.unwrap_or_else(|| panic!("{:?}", panel.texts));
         assert!(cut.height() < 24.0 && cut.right() <= width, "one line in the pane: {cut:?}");

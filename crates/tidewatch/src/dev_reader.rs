@@ -37,7 +37,8 @@
 //!   (an Auto fix with its why and switch, a live reminder, an old reminder that must not show) and,
 //!   with `confirm`, a conflict message waiting for the first Send of its kind, for captures. `turns`
 //!   seeds agent turns for the turn view instead (a finished one with four texts and a question, a
-//!   follow-up with one text), and `turns,live` adds one that still runs.
+//!   follow-up with one text), `turns,live` adds one that still runs, and `ready` seeds
+//!   one that edited a file and ended just now, for the Ready card.
 
 use std::collections::VecDeque;
 

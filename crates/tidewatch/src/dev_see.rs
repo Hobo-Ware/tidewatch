@@ -135,6 +135,22 @@ fn asked(question: &str, options: &[&str], answer: &str, at: i64) -> [Entry; 2] 
     ]
 }
 
+/// `TIDEWATCH_DEV_SEE=ready`: a turn that edited files and ended just now, for a capture of the Ready
+/// card beside `TIDEWATCH_DEV_PREVIEW`.
+pub(crate) fn ready(now_ms: i64) -> Vec<Entry> {
+    let start = now_ms - 252_000;
+    let mut out = vec![entry(Role::User, "Show the billing provider on the settings page", start)];
+    out.push(entry(Role::Assistant, "Adding the provider to the settings page.", start + 1_000));
+    ran(&mut out, "r1", ("Edit", "src/settings.html"), start + 60_000);
+    ran(&mut out, "r2", ("Bash", "npm test"), start + 120_000);
+    out.push(entry(
+        Role::Assistant,
+        "The settings page now shows the new provider, its status and the date of the next invoice. https://github.com/acme/demo/pull/421",
+        now_ms,
+    ));
+    out
+}
+
 /// `TIDEWATCH_DEV_SEE=turns`: three agent turns for captures of the turn view. A finished turn with
 /// four texts, the work between them and a question answered on the way; a follow-up with one text
 /// after a check; an answer with a list and a closing line; with `live`, a turn that still runs.
