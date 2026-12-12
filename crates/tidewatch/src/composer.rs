@@ -41,9 +41,11 @@ const SEND_GAP: f32 = 12.0;
 const SEND: &str = "Send";
 const ASK: &str = "Ask";
 const JUST_ASK: &str = "Just ask";
-const JUST_ASK_TIP: &str = "A copy of this chat answers. The agent keeps working and never sees the question. Option+Enter asks too.";
+const JUST_ASK_TIP: &str = "Just ask: a copy of this chat answers. The agent keeps working and never sees the question. Option+Enter asks too.";
 /// Under this width the account label makes room for the switch.
 const ACCOUNT_ROOM: f32 = 640.0;
+/// A narrower reply box draws Just ask as its icon.
+const ASIDE_WORDS: f32 = 380.0;
 const STOP: &str = "Stop the agent's turn (Esc in an empty box)";
 const STOP_GAP: f32 = 8.0;
 const OPTICAL_LIFT: f32 = 0.4;
@@ -149,6 +151,7 @@ fn measure(
     let send_w = if mode.has_button() { Size::Regular.height() } else { 0.0 };
     let stop_w = if mode.has_button() && stop { Size::Regular.height() + STOP_GAP } else { 0.0 };
     let aside_w = match mode.aside() {
+        Some(_) if box_w < ASIDE_WORDS => Size::Compact.height() + STOP_GAP,
         Some(_) => button_width(ui, JUST_ASK, Size::Compact) + STOP_GAP,
         None => 0.0,
     };
@@ -890,7 +893,12 @@ fn aside_switch(ui: &mut Ui, rect: Rect, id: Id, on: bool) -> bool {
     }
     painter.rect_stroke(rect, radius, Stroke::new(BORDER, line), StrokeKind::Inside);
     let ink = if on || hot { brand::teal_text() } else { brand::muted() };
-    crate::screen_kit::paint_label(painter, rect, JUST_ASK, ink);
+    if rect.width() > rect.height() + 1.0 {
+        crate::screen_kit::paint_label(painter, rect, JUST_ASK, ink);
+    } else {
+        let font = FontId::proportional(Size::Compact.font() + 2.0);
+        painter.text(rect.center(), Align2::CENTER_CENTER, Icon::Ask.glyph(), font, ink);
+    }
     response.on_hover_text(JUST_ASK_TIP).clicked()
 }
 

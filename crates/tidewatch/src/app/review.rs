@@ -61,9 +61,12 @@ impl Tidewatch {
         (count > 0).then(|| crate::review::chip_text(count))
     }
 
-    /// Brings the review into view: leaves the file view and shows the agent tab's Reader.
+    /// Brings the draft review into view: shows the agent tab's Reader, and closes the changed files
+    /// when the window has no room for both.
     pub(super) fn open_review(&mut self) {
-        self.with_active_view(crate::tab_view::TabView::back_to_terminal);
+        if self.chat_on_screen.is_none() {
+            self.with_active_view(crate::tab_view::TabView::back_to_terminal);
+        }
         if let Some(agent) = self.tabs.active_pane_mut().agent.as_mut() {
             agent.reader.set_wants_reader(true);
         }

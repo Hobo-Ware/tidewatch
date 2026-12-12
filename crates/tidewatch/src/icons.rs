@@ -98,7 +98,7 @@ impl Icon {
 }
 
 /// Labels that are one of a kind, matched whole.
-const WORDS: [(&str, Icon); 72] = [
+const WORDS: [(&str, Icon); 73] = [
     ("Accept", Icon::Check),
     ("Add", Icon::Add),
     ("Add model", Icon::Add),
@@ -128,6 +128,7 @@ const WORDS: [(&str, Icon); 72] = [
     ("Dismiss", Icon::Close),
     ("Edit", Icon::Edit),
     ("Edit notes", Icon::Edit),
+    ("Go on with the review", Icon::Changes),
     ("Got it", Icon::Check),
     ("Keep branch", Icon::Branch),
     ("Keep it", Icon::Check),

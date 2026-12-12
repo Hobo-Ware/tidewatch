@@ -13,8 +13,7 @@ use tidewatch_core::sent::{Reason, because};
 use super::frame::FrameIntent;
 use super::{Tidewatch, wall_ms};
 use crate::checkout::{self, Plan};
-use crate::diff_pane::{PaneAction, PaneOut};
-use crate::file_view::{self, TerminalChip};
+use crate::diff_pane::PaneOut;
 use crate::folder_panel::{self, Shown};
 use crate::folder_view;
 use crate::outbox::Send;
@@ -138,6 +137,7 @@ impl Tidewatch {
         let active_id = self.tabs.items()[self.tabs.active()].id;
         if self.panel_folded(active_id) {
             self.show_rail(ui, areas.history, active_id, ctx);
+            self.after_diff(active_id, PaneOut::default(), ctx);
             return;
         }
         let pane_mode = self.pane_mode(active_id);
@@ -167,9 +167,7 @@ impl Tidewatch {
         let view = self.views.get_mut(&active_id);
         let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref();
         let status = agent.map(|agent| agent.run.status().clone());
-        let chip = TerminalChip { profile: agent.map(|a| a.agent_name.clone()), status };
-        let extras = chip
-            .status
+        let extras = status
             .as_ref()
             .and_then(|status| self.flow.extras(active_id, &view.as_ref()?.notes, status));
         let agent_id = agent.map_or("", |agent| agent.run.agent_id.as_str());
@@ -236,7 +234,6 @@ impl Tidewatch {
             folder,
             task,
             pane: pane_mode.then(|| history_pane::PaneIn {
-                file_open: view.as_ref().is_some_and(|view| view.file_open()),
                 previewing: self.preview.showing(active_id),
                 agent: agent.is_some(),
             }),
@@ -262,17 +259,10 @@ impl Tidewatch {
             agent.folder_pick = Some(root);
         }
         let now_unix = flow_glue::unix_now();
-        let diff_area = match shown.room {
-            Some((Room::File, rect)) => Some(rect),
-            _ if pane_mode => None,
-            _ => Some(areas.diff),
-        };
-        let pane = match (side, view.file_open(), diff_area) {
-            (false, _, _) => diff_pane::show(ui, areas.diff, view, extras.as_ref(), now_unix),
-            (true, true, Some(area)) => {
-                file_view::show(ui, area, view, extras.as_ref(), &chip, now_unix)
-            }
-            (true, _, _) => PaneOut::default(),
+        let pane = if side {
+            PaneOut::default()
+        } else {
+            diff_pane::show(ui, areas.diff, view, extras.as_ref(), now_unix)
         };
         if let Some(pick) = shown.pick {
             pane_tabs::remember(self.progress_ui.tab(active_id), pick);
@@ -284,12 +274,6 @@ impl Tidewatch {
         }
         let preview_room = shown.room.filter(|(room, _)| *room == Room::Preview);
         let view = self.views.get_mut(&active_id).expect("the view was drawn this frame");
-        if pane.back {
-            view.back_to_terminal();
-        }
-        let notes_changed = pane.notes_changed;
-        let open_review = pane.actions.contains(&PaneAction::OpenReview);
-        let toasts = flow_glue::pane_actions(&mut self.flow, view, active_id, pane.actions, ctx);
         let mut clicked_ref = None;
         match graph_action {
             Some(GraphAction::Select(selection)) => {
@@ -303,24 +287,10 @@ impl Tidewatch {
             Some(GraphAction::ActivateRef(label)) => clicked_ref = Some(label),
             Some(_) | None => {}
         }
-        view.sync(&self.pane_jobs, ctx);
-        for text in toasts {
-            self.show_toast(text, ctx);
-        }
-        if open_review {
-            self.open_review();
-        }
+        self.after_diff(active_id, pane, ctx);
         self.apply_progress_action(active_id, shown.progress, ctx);
         if shown.fold {
             self.fold_panel(active_id, true);
-        }
-        let now = flow_glue::unix_now();
-        if notes_changed || self.apply_dev_panes(active_id, now) {
-            self.save_notes(active_id);
-            ctx.request_repaint();
-        }
-        if self.dev_panes.pending() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         if let Some(label) = clicked_ref {
             self.double_clicked_ref(&label, ctx);

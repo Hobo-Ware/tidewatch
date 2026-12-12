@@ -203,6 +203,7 @@ impl Tidewatch {
         }
         let active_id = self.tabs.items()[self.tabs.active()].id;
         let Some(view) = self.views.get_mut(&active_id) else { return };
+        view.back_to_terminal();
         view.search.want_focus = Some(crate::commit_search::Focus::SelectAll);
         self.progress_ui.tab(active_id).chosen = Some(progress_view::Side::History);
         ctx.request_repaint();

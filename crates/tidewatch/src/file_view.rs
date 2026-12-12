@@ -1,7 +1,6 @@
-//! The file view of the side layout: a file's diff in the terminal's place, as a card like History.
-//! One 48 px header holds the back button, the file's path, its counts and the commit it is from, then
-//! on the right the note buttons, the place among the commit's files with the arrows, and Unified or
-//! Split. The notes strip sits above the diff body.
+//! One line of the review over a file's diff: its path, its counts and where it is from, then its
+//! place among the files with the arrows, and Unified or Split. The note buttons are drawn here too,
+//! for the review's header and the Diff pane's.
 
 use std::sync::Arc;
 
@@ -10,25 +9,22 @@ use egui::{
     Ui, pos2, vec2,
 };
 use kelp_core::commit::FileChange;
-use kelp_ui::diff::{DiffLayout, DiffStyle};
-use tidewatch_core::status::AgentStatus;
+use kelp_ui::diff::DiffLayout;
 
 use crate::brand;
 use crate::commit_files::{split_dir, tail_fit};
-use crate::diff_pane::{PaneAction, PaneOut, SHORT_ID, message, set_layout, show_body};
+use crate::diff_pane::{PaneAction, SHORT_ID, set_layout};
 use crate::flow::PaneExtras;
-use crate::history_pane;
 use crate::icons::{self, Icon};
-use crate::layout::{CARD_MARGIN, CHROME_H};
-use crate::screen_kit::{Size, body, icon_button, mono};
+use crate::screen_kit::{Size, body, mono};
 use crate::tab_view::TabView;
-use crate::{file_nav, notes_strip, review, segmented};
+use crate::{file_nav, review, segmented};
 
 pub(crate) const BUTTON_H: f32 = Size::Compact.height();
 const BUTTON_RADIUS: u8 = Size::Compact.radius();
 pub(crate) const ARROW_W: f32 = 26.0;
 const ARROW_RADIUS: u8 = 6;
-const PAD_LEFT: f32 = 8.0;
+const PAD_LEFT: f32 = 14.0;
 const PAD_RIGHT: f32 = 10.0;
 pub(crate) const GAP: f32 = 10.0;
 const COUNT_GAP: f32 = 4.0;
@@ -39,43 +35,6 @@ const MIN_SHOWN_PATH_W: f32 = 40.0;
 const FONT: f32 = Size::Compact.font();
 pub(crate) const LAYOUTS: [(Icon, &str); 2] =
     [(Icon::Rows, "Unified: one column"), (Icon::Columns, "Split: old and new side by side")];
-
-/// What the Terminal chip says about the agent behind the terminal: its profile and state.
-pub(crate) struct TerminalChip {
-    pub(crate) profile: Option<String>,
-    pub(crate) status: Option<AgentStatus>,
-}
-
-fn state_word(status: &AgentStatus) -> Option<&'static str> {
-    match status {
-        AgentStatus::SettingUp => Some("starting"),
-        AgentStatus::Working => Some("working"),
-        AgentStatus::NeedsYou(_) => Some("needs you"),
-        AgentStatus::Done => Some("ready"),
-        AgentStatus::Failed(_) => Some("failed"),
-        AgentStatus::Paused => Some("paused"),
-        AgentStatus::Stopped => Some("stopped"),
-        AgentStatus::Shell => None,
-    }
-}
-
-impl TerminalChip {
-    /// `Builder working`, or nothing for a plain shell.
-    pub(crate) fn text(&self) -> Option<String> {
-        let word = state_word(self.status.as_ref()?)?;
-        Some(match &self.profile {
-            Some(profile) => format!("{profile} {word}"),
-            None => word.to_owned(),
-        })
-    }
-
-    fn tip(&self) -> String {
-        self.text().map_or_else(
-            || "Back to the terminal".to_owned(),
-            |text| format!("{text} - back to the terminal"),
-        )
-    }
-}
 
 /// `6 of 11`: where `current` stands among the commit's files, nothing when it is not one of them.
 pub(crate) fn position_text(files: &[FileChange], current: Option<&str>) -> Option<String> {
@@ -101,49 +60,6 @@ fn buttons_that_fit(room: f32, widths: &[f32]) -> usize {
             used <= room
         })
         .count()
-}
-
-pub(crate) fn show(
-    ui: &mut Ui,
-    rect: Rect,
-    view: &mut TabView,
-    extras: Option<&PaneExtras>,
-    chip: &TerminalChip,
-    now: i64,
-) -> PaneOut {
-    let card = rect.shrink(CARD_MARGIN);
-    history_pane::paint_card(ui, card);
-    let mut out = PaneOut::default();
-    ui.scope_builder(egui::UiBuilder::new().id_salt("file-view").max_rect(card), |ui| {
-        ui.set_clip_rect(card.intersect(ui.clip_rect()));
-        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        let header = Rect::from_min_size(card.min, vec2(card.width(), CHROME_H));
-        ui.painter().hline(
-            header.shrink2(vec2(1.0, 0.0)).x_range(),
-            header.bottom(),
-            Stroke::new(1.0, brand::card_line()),
-        );
-        out.back = show_header(ui, header, view, extras, chip, &mut out.actions);
-        let mut top = header.bottom();
-        let strip_h = extras.map_or(0.0, |e| notes_strip::height(e.rows.len()));
-        if let Some(extras) = extras.filter(|_| strip_h > 0.0) {
-            let strip = Rect::from_min_size(
-                pos2(card.left() + 1.0, top),
-                vec2(card.width() - 2.0, strip_h),
-            );
-            let actions = notes_strip::show(ui, strip, &extras.rows, now);
-            out.actions.extend(actions.into_iter().map(PaneAction::Strip));
-            top += strip_h;
-        }
-        let area = Rect::from_min_max(pos2(card.left() + 1.0, top), card.max - vec2(1.0, 1.0));
-        if view.loaded.is_none() {
-            message(ui, area, view.error.as_deref(), "Loading history...");
-        } else {
-            out.notes_changed = show_body(ui, area, view, DiffStyle::embedded(brand::teal()));
-        }
-        history_pane::round_bottom(ui, card);
-    });
-    out
 }
 
 fn text_width(ui: &Ui, text: &str, font: &FontId) -> f32 {
@@ -244,27 +160,8 @@ pub(crate) fn arrow(ui: &mut Ui, id: Id, rect: Rect, up: bool, enabled: bool, ti
     response.on_hover_text(tip).clicked() && enabled
 }
 
-fn back_button(ui: &mut Ui, left: f32, center_y: f32, chip: &TerminalChip) -> Response {
-    let side = Size::Compact.height();
-    let rect = Rect::from_min_size(pos2(left, center_y - side / 2.0), vec2(side, side));
-    ui.scope_builder(egui::UiBuilder::new().id_salt("terminal-chip").max_rect(rect), |ui| {
-        icon_button(ui, Icon::Back, &chip.tip(), Size::Compact)
-    })
-    .inner
-}
-
-/// Draws the header and returns whether the back button was clicked.
-fn show_header(
-    ui: &mut Ui,
-    rect: Rect,
-    view: &mut TabView,
-    extras: Option<&PaneExtras>,
-    chip: &TerminalChip,
-    actions: &mut Vec<PaneAction>,
-) -> bool {
+pub(crate) fn show_line(ui: &mut Ui, rect: Rect, view: &mut TabView) {
     let center_y = rect.center().y;
-    let back = back_button(ui, rect.left() + PAD_LEFT, center_y, chip);
-
     let active = usize::from(view.layout == DiffLayout::Split);
     let switch = segmented::show_icons(
         ui,
@@ -277,9 +174,9 @@ fn show_header(
     if let Some(index) = switch.clicked {
         set_layout(view, if index == 0 { DiffLayout::Unified } else { DiffLayout::Split });
     }
-    let mut right = switch.left - GAP;
-    right = file_arrows(ui, right, center_y, view);
-    let floor = back.rect.right() + GAP + MIN_PATH_W + GAP + counts_width(ui, view);
+    let mut right = file_arrows(ui, switch.left - GAP, center_y, view);
+    let left = rect.left() + PAD_LEFT;
+    let floor = left + MIN_PATH_W + GAP + counts_width(ui, view);
     if let Some(text) = position_text(&view.files, view.file.as_deref()) {
         let galley = ui.painter().layout_no_wrap(text, body(FONT), brand::muted());
         let at = pos2(right - 8.0 - galley.size().x, center_y - galley.size().y / 2.0);
@@ -288,11 +185,7 @@ fn show_header(
             ui.painter().galley(at, galley, brand::muted());
         }
     }
-    if let Some(extras) = extras {
-        right = note_buttons(ui, right, floor, center_y, extras, actions);
-    }
-    left_group(ui, back.rect.right() + GAP, right - GAP, center_y, view);
-    back.clicked()
+    left_group(ui, left, right - GAP, center_y, view);
 }
 
 fn file_arrows(ui: &mut Ui, right: f32, center_y: f32, view: &mut TabView) -> f32 {
@@ -325,7 +218,7 @@ fn note_pills(extras: &PaneExtras) -> Vec<Pill> {
         };
         pills.push(Pill {
             action: PaneAction::SendReview,
-            label: format!("Send review ({})", extras.pending),
+            label: send_label(extras.pending),
             look: Look::Primary,
             ink: None,
             enabled,
@@ -361,17 +254,32 @@ fn note_pills(extras: &PaneExtras) -> Vec<Pill> {
     pills
 }
 
+/// `Send 3 notes`.
+fn send_label(count: usize) -> String {
+    let word = if count == 1 { "note" } else { "notes" };
+    format!("Send {count} {word}")
+}
+
+/// Where the note buttons go: from `right` down to `floor`, centered on `mid`. `card_on_show` says
+/// the draft review's own card is in view, so no button opens it.
+pub(crate) struct Spot {
+    pub(crate) right: f32,
+    pub(crate) floor: f32,
+    pub(crate) mid: f32,
+    pub(crate) card_on_show: bool,
+}
+
 /// Draws as many note buttons as fit between `floor` and `right`, right to left. Returns the left
 /// edge of the free room.
 pub(crate) fn note_buttons(
     ui: &mut Ui,
-    right: f32,
-    floor: f32,
-    center_y: f32,
+    spot: &Spot,
     extras: &PaneExtras,
     actions: &mut Vec<PaneAction>,
 ) -> f32 {
-    let pills = note_pills(extras);
+    let Spot { right, floor, mid: center_y, card_on_show } = *spot;
+    let mut pills = note_pills(extras);
+    pills.retain(|pill| !card_on_show || pill.action != PaneAction::OpenReview);
     let widths: Vec<f32> = pills.iter().map(|p| pill_width(ui, &p.label)).collect();
     let fit = buttons_that_fit(right - floor, &widths);
     let mut right = right;
@@ -464,32 +372,6 @@ fn left_group(ui: &Ui, left: f32, limit: f32, center_y: f32, view: &TabView) {
 mod tests {
     use super::*;
     use kelp_core::commit::ChangeKind;
-    use tidewatch_core::status::Reason;
-
-    fn chip(profile: Option<&str>, status: Option<AgentStatus>) -> TerminalChip {
-        TerminalChip { profile: profile.map(str::to_owned), status }
-    }
-
-    #[test]
-    fn the_chip_names_the_profile_and_what_it_is_doing() {
-        let table = [
-            (AgentStatus::Working, "Builder working"),
-            (AgentStatus::Done, "Builder ready"),
-            (AgentStatus::NeedsYou(Reason::Permission), "Builder needs you"),
-            (AgentStatus::SettingUp, "Builder starting"),
-            (AgentStatus::Failed("x".into()), "Builder failed"),
-        ];
-        for (status, want) in table {
-            assert_eq!(chip(Some("Builder"), Some(status)).text().as_deref(), Some(want));
-        }
-    }
-
-    #[test]
-    fn a_plain_shell_has_a_bare_chip() {
-        assert_eq!(chip(None, Some(AgentStatus::Shell)).text(), None);
-        assert_eq!(chip(None, None).text(), None);
-        assert_eq!(chip(None, Some(AgentStatus::Working)).text().as_deref(), Some("working"));
-    }
 
     fn files(paths: &[&str]) -> Vec<FileChange> {
         paths
@@ -539,14 +421,5 @@ mod tests {
         for (room, want) in cases {
             assert_eq!(plan_left(100.0, 40.0, 80.0, room), want, "room {room}");
         }
-    }
-
-    #[test]
-    fn the_back_button_tip_names_the_agent_when_there_is_one() {
-        assert_eq!(chip(None, None).tip(), "Back to the terminal");
-        assert_eq!(
-            chip(Some("Builder"), Some(AgentStatus::Working)).tip(),
-            "Builder working - back to the terminal"
-        );
     }
 }

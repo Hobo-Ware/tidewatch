@@ -223,9 +223,10 @@ fn header(ui: &mut Ui, card: &Model, age: &str) {
         right_galley,
         brand::faint(),
     );
-    let title = painter.layout_no_wrap(card.title.clone(), heading(TEXT_TITLE), brand::text());
-    let title_w = title.size().x;
     let x = rect.left() + INDENT;
+    let room = (right_x - 12.0 - x).max(0.0);
+    let title = ellipsized(painter, &card.title, heading(TEXT_TITLE), brand::text(), room);
+    let title_w = title.size().x;
     painter.galley(pos2(x, rect.center().y - title.size().y / 2.0), title, brand::text());
     if !card.sub.is_empty() {
         let sub_x = x + title_w + 10.0;
@@ -373,8 +374,8 @@ fn bars(ui: &mut Ui, done: usize, total: usize) {
 
 fn button_row(ui: &mut Ui, buttons: &[Button], note: Option<&str>) -> Option<CardAction> {
     let mut clicked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for button in buttons {
             let response = if button.primary {
                 primary_button(ui, &button.label, true, Size::Compact)
@@ -386,6 +387,11 @@ fn button_row(ui: &mut Ui, buttons: &[Button], note: Option<&str>) -> Option<Car
             }
         }
         if let Some(note) = note {
+            let font = body(12.0);
+            let width = ui.painter().layout_no_wrap(note.to_owned(), font, brand::faint()).size().x;
+            if width > ui.available_size_before_wrap().x {
+                ui.end_row();
+            }
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
             let galley = ellipsized(ui.painter(), note, body(12.0), brand::faint(), rect.width());

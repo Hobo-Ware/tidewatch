@@ -72,7 +72,11 @@ impl Beside {
 impl Tidewatch {
     pub(super) fn chats_on_show(&self) -> &[u64] {
         let active = self.tabs.items()[self.tabs.active()].id;
-        if self.overview || self.settings.is_some() { &[] } else { self.beside.on_show(active) }
+        if self.overview || self.settings.is_some() || self.file_view_showing(active) {
+            &[]
+        } else {
+            self.beside.on_show(active)
+        }
     }
 
     /// Shows the chat of `tab` next to the active one, or alone when there is no chat to be beside.

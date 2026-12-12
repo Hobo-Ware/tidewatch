@@ -15,7 +15,7 @@ use tidewatch_core::notes::Notes;
 use crate::brand;
 use crate::commands::Platform;
 use crate::commit_files::paint_path;
-use crate::file_view::{ARROW_W, BUTTON_H, GAP, arrow, note_buttons};
+use crate::file_view::{ARROW_W, BUTTON_H, GAP, Spot, arrow, note_buttons};
 use crate::flow::PaneExtras;
 use crate::history_pane;
 use crate::layout::CHROME_H;
@@ -176,7 +176,8 @@ fn show_header(
     }
     let floor = rect.left() + SIDE_PAD + MIN_TITLE_W + GAP;
     if let Some(extras) = extras {
-        right = note_buttons(ui, right, floor, center_y, extras, actions);
+        let spot = Spot { right, floor, mid: center_y, card_on_show: false };
+        right = note_buttons(ui, &spot, extras, actions);
     }
     show_title(ui, Rect::from_min_max(rect.min, pos2(right - GAP, rect.bottom())), view);
 }
@@ -248,13 +249,13 @@ pub(crate) fn message(ui: &mut Ui, rect: Rect, error: Option<&str>, idle: &str) 
     );
 }
 
-struct HeaderText {
+pub(crate) struct HeaderText {
     what: String,
-    title: String,
+    pub(crate) title: String,
     who: String,
 }
 
-fn header_text(view: &TabView) -> HeaderText {
+pub(crate) fn header_text(view: &TabView) -> HeaderText {
     if let (Some((id, summary)), Some(_)) = (&view.summary, view.wanted_commit()) {
         let when = commit::relative_time(summary.time, now_secs());
         return HeaderText {

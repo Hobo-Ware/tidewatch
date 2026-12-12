@@ -61,7 +61,7 @@ impl Tidewatch {
         self.workspace_has_panels() && !self.focus && !self.terminal_showing()
     }
 
-    /// Whether the active tab draws a file's diff where its terminal would be.
+    /// Whether the active tab shows its changed files in the middle, with the chat at their right.
     pub(super) fn file_view_showing(&self, active_id: u64) -> bool {
         self.side_layout()
             && self.panes_showing()
@@ -80,7 +80,7 @@ impl Tidewatch {
         let shown = self.side_layout()
             && self.views.get_mut(&active_id).is_some_and(TabView::toggle_file_view);
         if !shown {
-            self.show_toast("Open a file from the History tree first", ctx);
+            self.show_toast("Open a file from Changes or History first", ctx);
         }
     }
 
@@ -209,7 +209,8 @@ impl Tidewatch {
             self.show_terminal_strip(ui, strip, frame);
         }
         let frame = &*frame;
-        let panels = self.panes_showing();
+        let reviewing = self.file_view_showing(active_id);
+        let panels = self.panes_showing() && !reviewing;
         let side = self.side_layout();
         let folded = self.panel_folded(active_id);
         if side && panels && !folded {
@@ -227,6 +228,17 @@ impl Tidewatch {
         if !panels {
             areas.terminal = layout::terminal_only(area);
         }
+        if reviewing {
+            let (review, chat) = layout::split_review(area);
+            let chat = chat.filter(|_| !self.active_is_draft());
+            let room = chat.map_or((area, false), |_| (review, true));
+            self.show_review(ui, room, active_id, ctx);
+            let Some(chat) = chat else {
+                self.show_toast_pill(ui);
+                return;
+            };
+            areas.terminal = chat;
+        }
         let place = match self.show_chats_beside(ui, areas.terminal, active_id, frame, ctx) {
             Some((column, place)) => {
                 areas.terminal = column;
@@ -235,11 +247,6 @@ impl Tidewatch {
             None => None,
         };
         let pane_mode = self.pane_mode(active_id);
-        if self.file_view_showing(active_id) && !pane_mode {
-            self.show_panes(ui, &areas, ctx, frame);
-            self.show_toast_pill(ui);
-            return;
-        }
         if self.preview_showing(active_id) && !self.active_is_draft() && !pane_mode {
             self.show_preview(ui, areas.terminal, active_id, frame);
             if panels {

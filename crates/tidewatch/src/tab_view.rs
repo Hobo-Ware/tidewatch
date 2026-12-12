@@ -28,6 +28,7 @@ use crate::jobs::Jobs;
 use crate::pane::{Body, Pane};
 use crate::pane_jobs::{self, Done, LineCounts};
 use crate::repo::Workspace;
+use crate::seen_files::{Print, SeenFiles};
 use crate::tabs::{MAIN_TITLE, Tab};
 
 /// What the user picked in the graph.
@@ -149,6 +150,13 @@ enum Counting {
     On,
 }
 
+const fn commit_of(source: Source) -> Option<ObjectId> {
+    match source {
+        Source::WorkTree => None,
+        Source::Commit(id) => Some(id),
+    }
+}
+
 pub(crate) struct OpenDiff {
     pub(crate) diff: FileDiff,
     pub(crate) body: DiffBody,
@@ -194,6 +202,8 @@ pub(crate) struct TabView {
     pub(crate) shown_source: Option<Source>,
     pub(crate) files: Vec<FileChange>,
     pub(crate) counts: Vec<Option<LineCounts>>,
+    prints: Vec<Print>,
+    seen: SeenFiles,
     pub(crate) file: Option<String>,
     tree: Tree,
     left: Left,
@@ -232,6 +242,8 @@ impl TabView {
             shown_source: None,
             files: Vec::new(),
             counts: Vec::new(),
+            prints: Vec::new(),
+            seen: SeenFiles::default(),
             file: None,
             tree: Tree::Closed,
             left: Left::Terminal,
@@ -387,6 +399,33 @@ impl TabView {
 
     pub(crate) fn back_to_terminal(&mut self) {
         self.left = Left::Terminal;
+    }
+
+    /// Opens the first file not ticked yet, or the first one: where a review starts and goes on.
+    pub(crate) fn open_review(&mut self) {
+        let files = &self.files;
+        let next = files.iter().find(|file| !self.is_seen(&file.path)).or(files.first());
+        if let Some(path) = next.map(|file| file.path.clone()) {
+            self.open_file(&path);
+        }
+    }
+
+    fn shown_commit(&self) -> Option<ObjectId> {
+        self.shown_source.and_then(commit_of)
+    }
+
+    pub(crate) fn is_seen(&self, path: &str) -> bool {
+        self.seen.has(self.shown_commit(), path)
+    }
+
+    pub(crate) fn seen_count(&self) -> usize {
+        self.seen.count(self.shown_commit())
+    }
+
+    pub(crate) fn toggle_seen(&mut self, path: &str) {
+        let index = self.files.iter().position(|file| file.path == path);
+        let print = index.and_then(|index| self.prints.get(index).copied().flatten());
+        self.seen.toggle(self.shown_commit(), path, print);
     }
 
     /// Flips between the terminal and the last file opened. Returns false when there is no file to
@@ -548,6 +587,7 @@ impl TabView {
                     source,
                     self.file.clone(),
                     self.counting == Counting::On,
+                    self.seen.paths(commit_of(source)),
                 ),
                 None => self.clear_diff(),
             }
@@ -582,6 +622,7 @@ impl TabView {
     fn clear_diff(&mut self) {
         self.files.clear();
         self.counts.clear();
+        self.prints.clear();
         self.open = None;
         self.shown_source = None;
     }
@@ -660,9 +701,11 @@ impl TabView {
         self.tickets.diff += 1;
         match result {
             Ok(files) => {
-                let pane_jobs::Files { list, shown, counts } = *files;
+                let pane_jobs::Files { list, shown, counts, prints } = *files;
+                self.seen.refresh(commit_of(source), &list, &prints);
                 self.files = list;
                 self.counts = counts;
+                self.prints = prints;
                 self.shown_source = Some(source);
                 self.error = None;
                 match shown {
