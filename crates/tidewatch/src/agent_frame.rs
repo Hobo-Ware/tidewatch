@@ -121,6 +121,10 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
                 },
             })
         }
+        TabEvent::Receipt { prompt } => {
+            agent.reader.rows.receipt(prompt);
+            None
+        }
         TabEvent::NoteReply { .. } => Some(Follow::ReloadNotes { tab: message.tab_id }),
         TabEvent::Progress { ledger } => {
             Some(Follow::Progress { tab: message.tab_id, ledger: ledger.clone() })

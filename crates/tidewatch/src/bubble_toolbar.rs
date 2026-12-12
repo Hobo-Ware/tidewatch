@@ -41,6 +41,7 @@ pub(crate) enum Tool {
     EditAndSend,
     Copy,
     SendAgain,
+    Resend,
     Dismiss,
 }
 
@@ -50,6 +51,7 @@ impl Tool {
             Self::EditAndSend => "Edit and send",
             Self::Copy => "Copy",
             Self::SendAgain => "Send again",
+            Self::Resend => "Resend",
             Self::Dismiss => "Dismiss",
         }
     }
@@ -58,7 +60,7 @@ impl Tool {
         match self {
             Self::EditAndSend => Some(BubbleAction::EditAndSend),
             Self::Copy => None,
-            Self::SendAgain => Some(BubbleAction::SendAgain),
+            Self::SendAgain | Self::Resend => Some(BubbleAction::SendAgain),
             Self::Dismiss => Some(BubbleAction::Dismiss),
         }
     }
@@ -69,6 +71,7 @@ impl Tool {
 pub(crate) enum Kind {
     Sent,
     NotSeen,
+    NotReceived,
 }
 
 impl Kind {
@@ -76,11 +79,12 @@ impl Kind {
         match self {
             Self::Sent => &[Tool::EditAndSend, Tool::Copy, Tool::SendAgain],
             Self::NotSeen => &[Tool::SendAgain, Tool::Dismiss],
+            Self::NotReceived => &[Tool::Resend, Tool::Dismiss],
         }
     }
 
     fn always(self) -> bool {
-        self == Self::NotSeen
+        self != Self::Sent
     }
 }
 
@@ -219,7 +223,7 @@ fn paint_glyph(painter: &Painter, tool: Tool, glyph: Rect, ink: Color32) {
                 tip.chain([at(7.0, 19.0), at(3.0, 20.0), at(4.0, 16.0)]).collect();
             painter.add(Shape::closed_line(outline, stroke));
         }
-        Tool::SendAgain => {
+        Tool::SendAgain | Tool::Resend => {
             let arc = (0..=10).map(|step| {
                 let angle = (312.0_f32 * step as f32 / 10.0).to_radians();
                 at(12.0 + 9.0 * angle.cos(), 12.0 + 9.0 * angle.sin())

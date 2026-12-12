@@ -1,15 +1,21 @@
 //! Messages the Reader knows about before the transcript does: what Tidewatch typed into the agent
 //! (so the transcript's copy is drawn as Tidewatch's, not as a "You" bubble) and what the user sent
 //! while the agent was busy (so it shows at once, queued, until the transcript has it). Pure.
+//! Claude Code reports every prompt it takes, so its messages are followed by these receipts and
+//! matched word for word; the looser matching is for the CLIs that send none.
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use tidewatch_core::sent::{Reason, Record};
 use tidewatch_core::text::squash;
 
 const SLACK_MS: i64 = 60_000;
 const WINDOW_MS: i64 = 10 * 60_000;
 pub(crate) const NOT_SEEN_MS: i64 = 2 * 60_000;
+/// Claude Code 2.1.346 reports a prompt 0.1 to 0.6 s after its Enter, in the middle of an answer or
+/// a tool call too.
+const RECEIPT_MS: i64 = 8_000;
 const KEPT: usize = 200;
 const LOOSE_PREFIX_CHARS: usize = 120;
 const PASTE_NOTE: &str = "[Pasted text #";
@@ -18,6 +24,34 @@ const PASTE_NOTE_MAX_CHARS: usize = 60;
 /// `1` (seen 2026-11-01: `1You push it please.`).
 const STRAY_PREFIX_CHARS: usize = 2;
 const STRAY_MIN_CHARS: usize = 8;
+/// Zero width characters Claude Code 2.1.346 takes out of typed text.
+const INVISIBLE: [char; 3] = ['\u{200b}', '\u{2060}', '\u{feff}'];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Untracked,
+    Typing,
+    EnteredAt(i64),
+    SentByAnotherWindow,
+    Received,
+    Lost,
+}
+
+/// Where a message the transcript does not have yet stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Standing {
+    Waiting,
+    Sent,
+    Received,
+    NotReceived,
+    NotSeen,
+}
+
+impl Standing {
+    pub(crate) fn needs_the_owner(self) -> bool {
+        matches!(self, Self::NotReceived | Self::NotSeen)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Queued {
@@ -27,14 +61,40 @@ pub(crate) struct Queued {
     /// A user line written well after this message reached the transcript, and this one did not:
     /// the agent took its prompts past it, so it will not show up any more.
     passed: bool,
+    stage: Stage,
+    pub(crate) record: Option<Record>,
 }
 
 impl Queued {
-    /// Whether the agent still has not shown this message after `NOT_SEEN_MS`, or has already
-    /// taken a later one.
-    pub(crate) fn not_seen(&self, now_ms: i64) -> bool {
-        self.passed || now_ms - self.at_ms >= NOT_SEEN_MS
+    /// A message without receipts reads not seen after `NOT_SEEN_MS`, and any message does once the
+    /// agent has taken a later one.
+    pub(crate) fn standing(&self, now_ms: i64) -> Standing {
+        match self.stage {
+            Stage::Lost => Standing::NotReceived,
+            _ if self.passed => Standing::NotSeen,
+            Stage::Untracked if now_ms - self.at_ms >= NOT_SEEN_MS => Standing::NotSeen,
+            Stage::Untracked => Standing::Waiting,
+            Stage::Typing | Stage::EnteredAt(_) | Stage::SentByAnotherWindow => Standing::Sent,
+            Stage::Received => Standing::Received,
+        }
     }
+
+    fn is_for(&self, record: Option<&Record>) -> bool {
+        match (&self.record, record) {
+            (Some(own), Some(claimed)) => own.id == claimed.id,
+            (None, Some(claimed)) => claimed.reason == Reason::Broadcast,
+            (_, None) => true,
+        }
+    }
+}
+
+/// What a window hands to the one that replaces it for a message still on its way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct OnItsWay {
+    text: String,
+    at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    record: Option<Record>,
 }
 
 /// One user line of the transcript: its row, its text and when it was written.
@@ -52,7 +112,29 @@ fn same_pictured(sent: &str, seen: &str) -> bool {
     unmarked != seen && same_text(&crate::tokens::without_picture_paths(sent), &unmarked)
 }
 
+fn visible(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_whitespace() || !(c.is_control() || INVISIBLE.contains(c)))
+        .collect()
+}
+
+/// Whether `prompt` is `sent` as Claude Code took it: the same words, its pictures as markers and
+/// the characters it drops left out.
+fn same_prompt(sent: &str, prompt: &str) -> bool {
+    let (sent, prompt) = (visible(sent), visible(prompt));
+    same_text(&sent, &prompt) || same_pictured(&sent, &prompt)
+}
+
+/// Whether `prompt` holds `sent` whole, behind something that already stood in the input box.
+fn behind_a_draft(sent: &str, prompt: &str) -> bool {
+    let (sent, prompt) = (squash(&visible(sent)), squash(&visible(prompt)));
+    sent.chars().count() >= STRAY_MIN_CHARS && prompt.ends_with(&sent)
+}
+
 fn same_queued(queued: &Queued, seen: &str, at: Option<i64>) -> bool {
+    if queued.stage != Stage::Untracked {
+        return same_prompt(&queued.text, seen) || behind_a_draft(&queued.text, seen);
+    }
     let inside = at.is_none_or(|at| at <= queued.at_ms + WINDOW_MS);
     same_text(&queued.text, seen)
         || same_pictured(&queued.text, seen)
@@ -87,13 +169,16 @@ enum Fit {
     Loose,
 }
 
-fn fit(record: &Record, line: &Line<'_>) -> Option<Fit> {
+fn fit(record: &Record, line: &Line<'_>, receipts: bool) -> Option<Fit> {
     let (_, seen, at) = line;
     if at.is_some_and(|at| at < record.at_ms - SLACK_MS) {
         return None;
     }
-    if same_text(&record.text, seen) {
+    if same_text(&record.text, seen) || (receipts && same_prompt(&record.text, seen)) {
         return Some(Fit::Exact);
+    }
+    if receipts && record.claimed_seq.is_none() {
+        return None;
     }
     let inside = at.is_none_or(|at| at <= record.at_ms + WINDOW_MS);
     (inside && same_paste(&record.text, seen)).then_some(Fit::Loose)
@@ -103,15 +188,6 @@ fn distance(record: &Record, at: Option<i64>) -> i64 {
     at.map_or(WINDOW_MS, |at| (at - record.at_ms).abs())
 }
 
-/// A message sent to all is the owner's own: it has both a record and a queued copy, and the one
-/// transcript line settles both.
-fn labels_a_queued_copy(records: &[Record], claims: &HashMap<u64, usize>, seq: u64) -> bool {
-    claims
-        .get(&seq)
-        .and_then(|index| records.get(*index))
-        .is_some_and(|record| record.reason == Reason::Broadcast)
-}
-
 #[derive(Debug, Default)]
 pub(crate) struct Sent {
     records: Vec<Record>,
@@ -119,6 +195,7 @@ pub(crate) struct Sent {
     next_queued: u64,
     claims: HashMap<u64, usize>,
     fresh: Vec<(u64, u64)>,
+    receipts: bool,
 }
 
 impl Sent {
@@ -133,14 +210,100 @@ impl Sent {
         }
     }
 
+    /// The CLI reports each prompt it takes, so a record claims only a line with its own words.
+    pub(crate) fn expect_receipts(&mut self) {
+        self.receipts = true;
+    }
+
     pub(crate) fn queue(&mut self, text: &str, at_ms: i64) {
+        self.add(text, at_ms, Stage::Untracked, None);
+    }
+
+    /// A message being typed into a CLI that sends receipts.
+    pub(crate) fn track(&mut self, text: &str, at_ms: i64, record: Option<Record>) {
+        self.add(text, at_ms, Stage::Typing, record);
+    }
+
+    fn add(&mut self, text: &str, at_ms: i64, stage: Stage, record: Option<Record>) {
         self.next_queued += 1;
         self.queued.push(Queued {
             id: self.next_queued,
             text: text.to_owned(),
             at_ms,
             passed: false,
+            stage,
+            record,
         });
+    }
+
+    /// The Enter of the oldest message still being typed went.
+    pub(crate) fn entered(&mut self, now_ms: i64) {
+        if let Some(queued) = self.queued.iter_mut().find(|queued| queued.stage == Stage::Typing) {
+            queued.stage = Stage::EnteredAt(now_ms);
+        }
+    }
+
+    /// The agent took `prompt`. Returns whether it was one of these messages: any other is the
+    /// owner's own, typed in the terminal.
+    pub(crate) fn receipt(&mut self, prompt: &str) -> bool {
+        let matched = |same: fn(&str, &str) -> bool| {
+            self.queued.iter().position(|queued| {
+                !matches!(queued.stage, Stage::Untracked | Stage::Received)
+                    && same(&queued.text, prompt)
+            })
+        };
+        let Some(at) = matched(same_prompt).or_else(|| matched(behind_a_draft)) else {
+            return false;
+        };
+        self.queued[at].stage = Stage::Received;
+        true
+    }
+
+    /// Marks each message whose receipt is overdue. `heard` is false while a receipt could not come:
+    /// no hook of this agent reached this window yet, or a menu is open in the agent. Returns whether
+    /// one was marked, and when the next is due.
+    pub(crate) fn look_for_overdue(&mut self, now_ms: i64, heard: bool) -> (bool, Option<i64>) {
+        let mut lost = false;
+        let mut next: Option<i64> = None;
+        for queued in &mut self.queued {
+            let Stage::EnteredAt(since) = queued.stage else { continue };
+            if !heard {
+                queued.stage = Stage::EnteredAt(now_ms);
+            } else if now_ms - since >= RECEIPT_MS {
+                queued.stage = Stage::Lost;
+                lost = true;
+            } else {
+                let due = since + RECEIPT_MS;
+                next = Some(next.map_or(due, |soonest| soonest.min(due)));
+            }
+        }
+        (lost, next)
+    }
+
+    pub(crate) fn on_their_way(&self) -> Vec<OnItsWay> {
+        let tracked = self.queued.iter().filter(|queued| queued.stage != Stage::Untracked);
+        tracked
+            .map(|queued| OnItsWay {
+                text: queued.text.clone(),
+                at_ms: queued.at_ms,
+                record: queued.record.clone(),
+            })
+            .collect()
+    }
+
+    /// Takes over the messages another window sent. No receipt for them may ever come, so none of
+    /// them is called lost.
+    pub(crate) fn carry(&mut self, messages: Vec<OnItsWay>) {
+        for message in messages {
+            self.add(&message.text, message.at_ms, Stage::SentByAnotherWindow, message.record);
+        }
+    }
+
+    /// Drops the message whose text the transcript shows as something else than a user line.
+    pub(crate) fn landed(&mut self, seen: &str) {
+        if let Some(at) = self.queued.iter().position(|queued| same_prompt(&queued.text, seen)) {
+            self.queued.remove(at);
+        }
     }
 
     /// Stops showing queued message `id`, as when the owner sends it again.
@@ -165,12 +328,14 @@ impl Sent {
             }
             let found = match record.claimed_seq {
                 Some(seq) => lines.iter().find(|line| {
-                    line.0 == seq && !taken.contains(&seq) && fit(record, line).is_some()
+                    line.0 == seq
+                        && !taken.contains(&seq)
+                        && fit(record, line, self.receipts).is_some()
                 }),
                 None => lines
                     .iter()
                     .filter(|line| !taken.contains(&line.0))
-                    .filter_map(|line| Some((fit(record, line)?, line)))
+                    .filter_map(|line| Some((fit(record, line, self.receipts)?, line)))
                     .min_by_key(|(fit, line)| (*fit == Fit::Loose, distance(record, line.2)))
                     .map(|(_, line)| line),
             };
@@ -182,20 +347,20 @@ impl Sent {
                 self.fresh.push((record.id, seq));
             }
         }
-        taken.retain(|seq| !labels_a_queued_copy(&self.records, &self.claims, *seq));
+        let mut joined: HashSet<u64> = HashSet::new();
         self.queued.retain(|queued| {
+            let slack = if queued.stage == Stage::Untracked { SLACK_MS } else { 0 };
             let found = lines.iter().find(|(seq, seen, at)| {
-                !taken.contains(seq)
-                    && at.is_none_or(|at| at >= queued.at_ms - SLACK_MS)
+                let claimed = self.claims.get(seq).and_then(|index| self.records.get(*index));
+                !joined.contains(seq)
+                    && queued.is_for(claimed)
+                    && at.is_none_or(|at| at >= queued.at_ms - slack)
                     && same_queued(queued, seen, *at)
             });
-            match found {
-                Some((seq, _, _)) => {
-                    taken.insert(*seq);
-                    false
-                }
-                None => true,
+            if let Some((seq, _, _)) = found {
+                joined.insert(*seq);
             }
+            found.is_none()
         });
         for queued in &mut self.queued {
             queued.passed =
@@ -231,7 +396,7 @@ impl Sent {
     }
 
     /// The messages the transcript does not have yet, oldest first. One the agent never showed
-    /// stays, marked by [`Queued::not_seen`], until it is sent again or the transcript has it.
+    /// stays, marked by [`Queued::standing`], until it is sent again or the transcript has it.
     pub(crate) fn waiting(&self) -> impl Iterator<Item = &Queued> {
         self.queued.iter()
     }
@@ -452,7 +617,7 @@ mod tests {
         sent.queue("lost", 0);
         let states: Vec<bool> = [NOT_SEEN_MS - 1, NOT_SEEN_MS, 60 * 60_000]
             .iter()
-            .map(|now| sent.waiting().all(|queued| queued.not_seen(*now)))
+            .map(|now| sent.waiting().all(|queued| queued.standing(*now) == Standing::NotSeen))
             .collect();
         assert_eq!(states, [false, true, true]);
         assert_eq!(sent.waiting_len(), 1);
@@ -496,9 +661,9 @@ mod tests {
         let mut sent = Sent::default();
         sent.queue("lost one", 1_000);
         sent.settle(&lines(&[("something else", Some(1_000 + SLACK_MS))]));
-        assert!(!sent.waiting().all(|queued| queued.not_seen(1_001)));
+        assert!(!sent.waiting().all(|queued| queued.standing(1_001) == Standing::NotSeen));
         sent.settle(&lines(&[("a later one", Some(1_000 + SLACK_MS + 1))]));
-        assert!(sent.waiting().all(|queued| queued.not_seen(1_001)));
+        assert!(sent.waiting().all(|queued| queued.standing(1_001) == Standing::NotSeen));
         assert_eq!(sent.waiting_len(), 1);
     }
 
@@ -547,5 +712,131 @@ mod tests {
             sent.settle(&lines(&[(seen, Some(5_000))]));
             assert_eq!(sent.waiting_len(), 1, "{typed:?} vs {seen:?}");
         }
+    }
+
+    fn tracked(texts: &[&str]) -> Sent {
+        let mut sent = Sent::default();
+        sent.expect_receipts();
+        for text in texts {
+            sent.track(text, 1_000, None);
+            sent.entered(1_500);
+        }
+        sent
+    }
+
+    fn standings(sent: &Sent, now_ms: i64) -> Vec<Standing> {
+        sent.waiting().map(|queued| queued.standing(now_ms)).collect()
+    }
+
+    #[test]
+    fn a_message_reads_sent_then_received_then_leaves_once_the_transcript_has_it() {
+        let mut sent = tracked(&["fix it"]);
+        assert_eq!(standings(&sent, 1_600), [Standing::Sent]);
+        assert!(sent.receipt("fix it"));
+        sent.look_for_overdue(60_000, true);
+        assert_eq!(standings(&sent, 60_000), [Standing::Received], "a long tool call runs first");
+        sent.settle(&lines(&[("fix it", Some(50_000))]));
+        assert_eq!(sent.waiting_len(), 0);
+    }
+
+    #[test]
+    fn a_receipt_matches_the_same_words_after_what_claude_does_to_them() {
+        let cases = [
+            ("a\tb\n\tc", "a    b\n    c", true),
+            ("look in C:\\", "look in C:\\", true),
+            (
+                "zero\u{200b}width \u{1f468}\u{200d}\u{1f469}",
+                "zerowidth \u{1f468}\u{200d}\u{1f469}",
+                true,
+            ),
+            ("match /tmp/a.png and go", "match [Image #4] and go", true),
+            ("also run the tests", "half a draft also run the tests", true),
+            ("yes", "no, yes", false),
+            ("fix it", "fix it now", false),
+            ("fix it", "something the owner typed", false),
+        ];
+        for (text, prompt, want) in cases {
+            assert_eq!(tracked(&[text]).receipt(prompt), want, "{text:?} vs {prompt:?}");
+        }
+        let long = "word ".repeat(100);
+        assert!(!tracked(&[&format!("{long} one")]).receipt(&format!("{long} two")), "no guessing");
+    }
+
+    #[test]
+    fn the_same_words_sent_twice_get_one_receipt_each() {
+        let mut sent = tracked(&["go on", "go on"]);
+        assert!(sent.receipt("go on"));
+        assert_eq!(standings(&sent, 2_000), [Standing::Received, Standing::Sent]);
+        assert!(sent.receipt("go on"));
+        assert!(!sent.receipt("go on"), "a third one is the owner's own");
+    }
+
+    #[test]
+    fn a_message_with_no_receipt_reads_not_received_after_the_wait_and_a_late_one_clears_it() {
+        let mut sent = tracked(&["fix it"]);
+        assert_eq!(sent.look_for_overdue(1_500, true), (false, Some(1_500 + RECEIPT_MS)));
+        assert_eq!(sent.look_for_overdue(1_500 + RECEIPT_MS, true), (true, None));
+        assert_eq!(standings(&sent, 99_000), [Standing::NotReceived]);
+        assert_eq!(sent.look_for_overdue(99_000, true), (false, None), "said once");
+        assert!(sent.receipt("fix it"));
+        assert_eq!(standings(&sent, 99_000), [Standing::Received]);
+    }
+
+    #[test]
+    fn the_wait_only_runs_while_a_receipt_could_come() {
+        let mut sent = tracked(&["fix it"]);
+        assert_eq!(sent.look_for_overdue(60_000, false), (false, None));
+        assert_eq!(sent.look_for_overdue(60_001, true), (false, Some(60_000 + RECEIPT_MS)));
+        let mut typing = Sent::default();
+        typing.track("still being typed", 1_000, None);
+        assert_eq!(typing.look_for_overdue(60_000, true), (false, None));
+        assert_eq!(standings(&typing, 60_000), [Standing::Sent]);
+    }
+
+    #[test]
+    fn a_message_another_window_sent_is_never_called_lost() {
+        let mut old = tracked(&["fix it", "and this"]);
+        old.receipt("fix it");
+        old.queue("no receipts here", 1_000);
+        let mut new = Sent::default();
+        new.carry(old.on_their_way());
+        assert_eq!(new.look_for_overdue(999_000, true), (false, None));
+        assert_eq!(standings(&new, 999_000), [Standing::Sent, Standing::Sent]);
+        new.settle(&lines(&[("fix it", Some(5_000)), ("and this", Some(6_000))]));
+        assert_eq!(new.waiting_len(), 0);
+    }
+
+    #[test]
+    fn an_older_line_with_the_same_words_does_not_swallow_a_new_message() {
+        let mut sent = Sent::default();
+        sent.track("go on", 50_000, None);
+        sent.settle(&lines(&[("go on", Some(20_000))]));
+        assert_eq!(sent.waiting_len(), 1);
+    }
+
+    #[test]
+    fn a_cli_with_receipts_claims_no_line_by_a_shared_start() {
+        let start = "word ".repeat(60);
+        let mut sent = sent_with(vec![record(&format!("{start} one"), 1_000)]);
+        let seen = format!("{start} two");
+        sent.expect_receipts();
+        sent.settle(&lines(&[(&seen, Some(2_000))]));
+        assert!(sent.said_for(0).is_none());
+        let mut loose = sent_with(vec![record(&format!("{start} one"), 1_000)]);
+        loose.settle(&lines(&[(&seen, Some(2_000))]));
+        assert!(loose.said_for(0).is_some(), "a CLI without receipts still matches by the start");
+    }
+
+    #[test]
+    fn a_message_tidewatch_wrote_shows_once_and_leaves_when_its_record_has_the_line() {
+        let told = record("PR #4: checks failed", 1_000);
+        let mut sent = Sent::default();
+        sent.expect_receipts();
+        sent.track(&told.text, 1_000, Some(told.clone()));
+        sent.track("PR #4: checks failed", 1_100, None);
+        sent.said(told);
+        sent.settle(&lines(&[("PR #4: checks failed", Some(2_000))]));
+        assert_eq!(sent.waiting_len(), 1, "the owner's own copy still waits for its line");
+        assert!(sent.waiting().all(|queued| queued.record.is_none()));
     }
 }

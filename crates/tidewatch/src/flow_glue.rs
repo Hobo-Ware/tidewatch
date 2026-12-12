@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use egui::Context;
 use stdusk_core::terminal::PtyTerm;
+use tidewatch_core::clock::now_ms;
 use tidewatch_core::paths::sent_file_beside;
 use tidewatch_core::sent::{self, Reason, Record, because};
 use tidewatch_core::transcript::Source;
@@ -105,18 +106,13 @@ pub(crate) fn deliver(
     let cap = flow.outbox.cap_for(tab, send);
     let Some(pane) = tabs.get_mut(tab).map(|found| &mut found.pane) else { return false };
     let Body::Shell(term) = &mut pane.body else { return false };
-    let claude =
-        pane.agent.as_ref().is_some_and(|agent| agent.reader.source() == Some(Source::Claude));
-    let pieces =
-        if claude { typing::pieces(&send.text) } else { vec![Piece::Pasted(send.text.clone())] };
-    flow.type_out(tab, pieces, now);
-    type_next(term, flow, tab, now);
-    if let (Some(tell), Some(agent)) = (&send.tell, pane.agent.as_mut()) {
-        let record = Record {
-            typed: true,
-            hand: send.origin == Origin::Hand,
-            ..Record::new(tell.reason, &tell.because, &send.text, cap)
-        };
+    let record = send.tell.as_ref().map(|tell| Record {
+        typed: true,
+        hand: send.origin == Origin::Hand,
+        ..Record::new(tell.reason, &tell.because, &send.text, cap)
+    });
+    type_message(term, flow, (tab, pane.agent.as_mut()), &send.text, record.clone(), now);
+    if let (Some(record), Some(agent)) = (record, pane.agent.as_mut()) {
         if let Some(notes) = &agent.run.notes_file {
             let _ = sent::append(&sent_file_beside(notes), &record);
         }
@@ -128,6 +124,30 @@ pub(crate) fn deliver(
         ctx.request_repaint();
     }
     true
+}
+
+/// Starts putting `text` into the tab's input box the way its CLI takes it best, and follows it until
+/// its receipt when the CLI sends one.
+pub(crate) fn type_message(
+    term: &mut PtyTerm,
+    flow: &mut Flow,
+    (tab, agent): (u64, Option<&mut AgentTab>),
+    text: &str,
+    record: Option<Record>,
+    now: f64,
+) {
+    let claude = agent.filter(|agent| agent.reader.source() == Some(Source::Claude));
+    let pieces = match claude {
+        Some(agent) => {
+            if !typing::runs_in_the_cli(text) {
+                agent.reader.rows.track(text, now_ms(), record);
+            }
+            typing::pieces(text)
+        }
+        None => vec![Piece::Pasted(text.to_owned())],
+    };
+    flow.type_out(tab, pieces, now);
+    type_next(term, flow, tab, now);
 }
 
 /// Writes the next piece of the message being typed into the tab, if one is due.
@@ -278,8 +298,12 @@ pub(crate) fn output_of(tabs: &Tabs<Pane<PtyTerm>>, tab: u64) -> Option<u64> {
 }
 
 pub(crate) fn press_enter(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64) {
-    if let Some(Body::Shell(term)) = tabs.get_mut(tab).map(|t| &mut t.pane.body) {
+    let Some(pane) = tabs.get_mut(tab).map(|found| &mut found.pane) else { return };
+    if let Body::Shell(term) = &mut pane.body {
         term.send(b"\r");
+        if let Some(agent) = pane.agent.as_mut() {
+            agent.reader.rows.entered(now_ms());
+        }
     }
 }
 

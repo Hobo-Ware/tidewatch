@@ -32,6 +32,7 @@ use crate::pictures::{self, Source};
 use crate::progress_ring::paint_spinner;
 use crate::reader_markdown::{self, Piece};
 use crate::reader_rows::{Kind, Row, ToolKind};
+use crate::reader_sent::Standing;
 use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
 use crate::screen_kit::{body, mono};
@@ -258,21 +259,12 @@ fn caption(ui: &mut Ui, record: &Record, max_w: f32) {
     response.on_hover_text(record.footer());
 }
 
-/// Where a message the transcript does not have yet stands.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Queue {
-    Waiting(f64),
-    NotSeen,
-}
-
-/// A message the user sent that the transcript does not have yet: the same bubble, dimmed, with a
-/// small spinner and `Queued` over it. When the agent never showed it, `Not seen by the agent` and
-/// the buttons to send it again or let it go.
+/// A dimmed bubble for a message the transcript does not have yet, with its standing over it.
 pub(crate) fn queued(
     ui: &mut Ui,
-    text: &str,
+    (text, record): (&str, Option<&Record>),
     key: u64,
-    queue: Queue,
+    (standing, time): (Standing, f64),
     width: f32,
 ) -> Option<BubbleAction> {
     let row = Row {
@@ -282,21 +274,25 @@ pub(crate) fn queued(
         pictures: Vec::new(),
         end_turn: false,
     };
-    let meta_line = match queue {
-        Queue::Waiting(time) => Meta::Queued(time),
-        Queue::NotSeen => Meta::NotSeen,
-    };
-    user_bubble(ui, &row, meta_line, (width, None), (false, Voice::Owner))
+    let voice = record.map_or(Voice::Owner, Voice::Told);
+    user_bubble(ui, &row, Meta::Queued(standing, time), (width, None), (false, voice))
 }
 
 #[derive(Clone, Copy)]
 enum Meta<'a> {
     Stamp(Option<i64>, &'a TimeZone),
-    Queued(f64),
-    NotSeen,
+    Queued(Standing, f64),
 }
 
-const NOT_SEEN: &str = "Not seen by the agent";
+fn standing_meta(ui: &mut Ui, standing: Standing, time: f64) {
+    match standing {
+        Standing::Waiting => queued_meta(ui, time),
+        Standing::Sent => words_meta(ui, "Sent", brand::faint()),
+        Standing::Received => words_meta(ui, "Received", brand::faint()),
+        Standing::NotReceived => words_meta(ui, "Not received", brand::orange()),
+        Standing::NotSeen => words_meta(ui, "Not seen by the agent", brand::orange()),
+    }
+}
 
 fn queued_meta(ui: &mut Ui, time: f64) {
     let width = ui.available_width();
@@ -315,13 +311,13 @@ fn queued_meta(ui: &mut Ui, time: f64) {
     );
 }
 
-fn not_seen_meta(ui: &mut Ui) {
+fn words_meta(ui: &mut Ui, words: &str, color: Color32) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, META_H), Sense::hover());
     let painter = ui.painter();
-    let galley = painter.layout_no_wrap(NOT_SEEN.to_owned(), body(12.0), brand::orange());
+    let galley = painter.layout_no_wrap(words.to_owned(), body(12.0), color);
     let x = rect.right() - galley.size().x;
-    painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, brand::orange());
+    painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
 }
 
 fn user_bubble(
@@ -347,9 +343,11 @@ fn user_bubble(
         .collect();
     let dim = match meta_line {
         Meta::Stamp(..) => 1.0,
-        Meta::Queued(_) | Meta::NotSeen => QUEUED_OPACITY,
+        Meta::Queued(..) => QUEUED_OPACITY,
     };
-    let actionable = matches!(voice, Voice::Owner) && question::parse_answers(&row.text).is_none();
+    let lost = matches!(meta_line, Meta::Queued(standing, _) if standing.needs_the_owner());
+    let actionable =
+        lost || (matches!(voice, Voice::Owner) && question::parse_answers(&row.text).is_none());
     let mut asked = None;
     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
         let right = ui.max_rect().right();
@@ -365,8 +363,7 @@ fn user_bubble(
                         };
                         meta(ui, &stamped(who, at_ms, zone), Align::Max);
                     }
-                    Meta::Queued(time) => queued_meta(ui, time),
-                    Meta::NotSeen => not_seen_meta(ui),
+                    Meta::Queued(standing, time) => standing_meta(ui, standing, time),
                 }
                 let meta_rect = Rect::from_min_size(
                     pos2(ui.min_rect().left(), ui.min_rect().top()),
@@ -456,8 +453,11 @@ fn user_bubble(
                 let whole = Rect::from_min_max(meta_rect.min, bubble.response.rect.max);
                 let kind = match meta_line {
                     Meta::Stamp(..) => Some(bubble_toolbar::Kind::Sent),
-                    Meta::NotSeen => Some(bubble_toolbar::Kind::NotSeen),
-                    Meta::Queued(_) => None,
+                    Meta::Queued(Standing::NotReceived, _) => {
+                        Some(bubble_toolbar::Kind::NotReceived)
+                    }
+                    Meta::Queued(Standing::NotSeen, _) => Some(bubble_toolbar::Kind::NotSeen),
+                    Meta::Queued(..) => None,
                 };
                 if let Some(kind) = kind.filter(|_| actionable) {
                     ui.set_opacity(1.0);
@@ -488,7 +488,7 @@ fn user_bubble(
             }
         }
     });
-    let room = if actionable && !matches!(meta_line, Meta::Queued(_)) {
+    let room = if actionable && !matches!(meta_line, Meta::Queued(..)) {
         bubble_toolbar::ROOM
     } else {
         0.0
@@ -1335,7 +1335,7 @@ mod tests {
             let out = ctx.run_ui(raw, |ui| {
                 ui.set_width(600.0);
                 if queued {
-                    super::queued(ui, &row.text, 1, Queue::Waiting(0.0), 600.0);
+                    super::queued(ui, (&row.text, None), 1, (Standing::Waiting, 0.0), 600.0);
                 } else {
                     user(ui, &row, Some(1_700_000_000_000), &zone, (600.0, None), false, None);
                 }
@@ -1499,7 +1499,8 @@ mod tests {
                 };
                 let out = ctx.run_ui(raw, |ui| {
                     ui.set_width(width);
-                    super::queued(ui, "run the linter on the docs", 1, Queue::NotSeen, width);
+                    let said = ("run the linter on the docs", None);
+                    super::queued(ui, said, 1, (Standing::NotSeen, 0.0), width);
                 });
                 texts.clear();
                 let mut shapes = Vec::new();
@@ -1511,7 +1512,10 @@ mod tests {
                     }
                 }
             }
-            let label = texts.iter().find(|(text, _)| text == NOT_SEEN).map(|(_, rect)| *rect);
+            let label = texts
+                .iter()
+                .find(|(text, _)| text == "Not seen by the agent")
+                .map(|(_, rect)| *rect);
             let placed = ctx
                 .data(|data| data.get_temp::<bubble_toolbar::Placed>(bubble_toolbar::placed_id(1)))
                 .unwrap_or_else(|| panic!("the toolbar at {width}: {texts:?}"));

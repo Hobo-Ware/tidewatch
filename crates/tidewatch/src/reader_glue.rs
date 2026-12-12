@@ -9,6 +9,7 @@ use egui::{Context, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::clock::now_ms;
+use tidewatch_core::note_paste;
 use tidewatch_core::paths::{home_dir, sent_file_beside};
 use tidewatch_core::question::{self, Reply};
 use tidewatch_core::question_words;
@@ -43,7 +44,7 @@ use crate::screen_kit::{Size, button_width, quiet_button};
 use crate::send_line::is_command;
 use crate::slash;
 use crate::tabs::Tabs;
-use crate::typing::{self, Piece};
+use crate::typing::runs_in_the_cli;
 use crate::wake::request_wake;
 
 const NOTE_H: f32 = 24.0;
@@ -61,6 +62,7 @@ const RESUME_DEBOUNCE_S: f64 = 3.0;
 const MENU_GONE_AFTER_S: f64 = 2.0;
 const LINE_FULL_TOAST: &str =
     "Too many messages are waiting for the agent. Yours is back in the box";
+const BOX_NOT_FREE: &str = "The agent's input box is not free. The message was not sent again";
 const MENU_GONE: &str =
     "The agent's question is no longer on its screen. Nothing was typed. Check the terminal";
 const ALREADY_ANSWERED: &str = "That question was already answered. Nothing was typed";
@@ -94,11 +96,8 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
                 match step {
                     Step::Keys(bytes) => term.send(&bytes),
                     Step::Paste(text) => {
-                        let claude = agent.reader.source() == Some(Source::Claude);
-                        let pieces =
-                            if claude { typing::pieces(&text) } else { vec![Piece::Pasted(text)] };
-                        flow.type_out(id, pieces, now);
-                        flow_glue::type_next(term, flow, id, now);
+                        let to = (id, Some(&mut *agent));
+                        flow_glue::type_message(term, flow, to, &text, None, now);
                         request_wake(ctx, ENTER_DELAY_SECS);
                     }
                 }
@@ -117,6 +116,7 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
             if agent.reader.drain() {
                 agent.run.note_activity(now);
             }
+            look_for_overdue(agent, ctx);
             close_ended_asks(agent);
             keep_reply_box(agent, ctx, now);
         }
@@ -131,6 +131,13 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
                 launched.session_id = agent.reader.codex_session_id();
             }
         }
+    }
+}
+
+fn look_for_overdue(agent: &mut AgentTab, ctx: &Context) {
+    let now = now_ms();
+    if let Some(due) = agent.reader.rows.look_for_overdue(now, agent.run.reports_prompts()) {
+        request_wake(ctx, Duration::from_millis(due.abs_diff(now)).as_secs_f64());
     }
 }
 
@@ -398,11 +405,23 @@ pub(crate) fn draw(
     {
         reader.view.begin_edit_held(id);
     }
+    let has_receipts = reader.source() == Some(Source::Claude);
     if let Some(text) = dev.take_not_seen() {
-        reader.rows.queue_user(&text, now_ms() - 3 * 60_000);
+        if has_receipts {
+            reader.rows.track(&text, now_ms(), None);
+            reader.rows.entered(0);
+            reader.rows.look_for_overdue(now_ms(), true);
+        } else {
+            reader.rows.queue_user(&text, now_ms() - 3 * 60_000);
+        }
     }
     if let Some(text) = dev.take_queued() {
-        reader.rows.queue_user(&text, now_ms());
+        if has_receipts {
+            reader.rows.track(&text, now_ms(), None);
+            reader.rows.receipt(&text);
+        } else {
+            reader.rows.queue_user(&text, now_ms());
+        }
     }
     if let Some(pixels) = dev.take_scroll_up(now) {
         reader.view.scroll_up_by(pixels);
@@ -549,8 +568,26 @@ pub(crate) fn apply(
                 continue;
             }
             Action::SendAgain { text, forget } => {
+                let record = forget.and_then(|id| record_of(tabs, tab, id));
+                let not_a_reply = match record {
+                    Some(why) => Some(Send::by_hand(&text, why.reason, &why.because)),
+                    None => note_paste::parse(&text)
+                        .map(|_| Send::untold(&text, crate::outbox::Origin::Hand)),
+                };
+                let is_resent = not_a_reply.is_some();
+                let went = not_a_reply.is_none_or(|send| {
+                    box_is_open(tabs, flow, tab)
+                        && flow_glue::deliver(tabs, flow, tab, &send, ctx, now)
+                });
+                if !went {
+                    toast = Some(BOX_NOT_FREE.to_owned());
+                    continue;
+                }
                 if let (Some(id), Some(agent)) = (forget, tabs.agent_mut(tab)) {
                     agent.reader.rows.forget_queued(id);
+                }
+                if is_resent {
+                    continue;
                 }
                 toast = reply(tabs, flow, tab, &text, (ctx, now)).or(toast);
                 continue;
@@ -644,7 +681,8 @@ fn type_reply(
     }
     if let Some(agent) = tabs.agent_mut(tab) {
         let source = agent.reader.source();
-        if !is_command(text) {
+        let has_receipt = source == Some(Source::Claude) && !runs_in_the_cli(text);
+        if !is_command(text) && !has_receipt {
             agent.reader.queue_user(text);
         }
         show_dialog_command(agent, source, text);
@@ -844,6 +882,24 @@ fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64) {
     {
         term.send(reader_keys::INTERRUPT);
     }
+}
+
+/// Why Tidewatch wrote message `id`, when it did: sent again, it keeps its reason and stays out of
+/// the owner's own history.
+fn record_of(tabs: &Tabs<Pane<PtyTerm>>, tab: u64, id: u64) -> Option<Record> {
+    let rows = &tabs.agent(tab)?.reader.rows;
+    rows.queued().find(|queued| queued.id == id)?.record.clone()
+}
+
+/// Whether a message the owner asked for may be typed now: the agent runs, no menu is open and
+/// nothing is half typed in its input box.
+fn box_is_open(tabs: &Tabs<Pane<PtyTerm>>, flow: &Flow, tab: u64) -> bool {
+    let Some(found) = tabs.get(tab) else { return false };
+    let Some(agent) = found.pane.agent.as_ref() else { return false };
+    let status = agent.run.status();
+    matches!(status, AgentStatus::Done | AgentStatus::Working)
+        && !flow.enter_pending(tab)
+        && flow_glue::screen_of(found, Some(status), true) != Screen::Typed
 }
 
 /// "Send now" on a held message. Claude takes it at once, mid-turn, without being stopped; any other

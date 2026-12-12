@@ -45,6 +45,7 @@ use crate::paths::{
 use crate::permission_answer::{self, Always, PermissionReply};
 use crate::prompt_answer;
 use crate::status::{parse_hook, scheduled_from_hook, tool_key_of};
+use crate::user_markup;
 use crate::workflow_detect;
 
 /// The hook agent whose `UserPromptSubmit` answer reaches the model as context.
@@ -679,6 +680,9 @@ fn hook_route(
     if let Some(event) = parse_hook(agent, &payload) {
         shared.emit(entry, TabEvent::Hook(event));
     }
+    if let Some(prompt) = prompt_taken(agent, &payload) {
+        shared.emit(entry, TabEvent::Receipt { prompt });
+    }
     let reply = session_start_reply(shared, entry, agent, &payload)
         .or_else(|| prompt_reply(shared, entry, agent, &payload))
         .or_else(|| permission_reply(shared, entry, agent, &payload, stream));
@@ -758,6 +762,21 @@ fn refresh_line(shared: &Shared, entry: &Entry, payload: &serde_json::Value, why
     context_refresh::line(why, &context_refresh::gather(&entry.notes_file, &folder, workflow))
 }
 
+fn submitted_prompt<'a>(agent: &str, payload: &'a serde_json::Value) -> Option<&'a str> {
+    let event = payload.get("hook_event_name").and_then(serde_json::Value::as_str);
+    (event == Some("UserPromptSubmit") && agent == PROMPT_ANSWERING_AGENT)
+        .then(|| payload.get("prompt").and_then(serde_json::Value::as_str).unwrap_or_default())
+}
+
+/// The words of a prompt someone typed, in the shape the transcript shows them. `None` for what
+/// Claude Code submits itself, such as the notice of a background task that ended.
+fn prompt_taken(agent: &str, payload: &serde_json::Value) -> Option<String> {
+    match user_markup::classify(submitted_prompt(agent, payload)?) {
+        user_markup::Record::Text(words) => Some(words),
+        _ => None,
+    }
+}
+
 /// The answer to a prompt: the refresh line a resume left due when no `SessionStart` took it, what
 /// an update changed for an agent that ran through it, and the repo's services when they changed since the tab last heard. Nothing else rides on a prompt.
 /// The owner's first prompt also writes the avatar marker, which keeps the prompt's text for the
@@ -769,12 +788,7 @@ fn prompt_reply(
     agent: &str,
     payload: &serde_json::Value,
 ) -> Option<String> {
-    let on_prompt = payload.get("hook_event_name").and_then(serde_json::Value::as_str)
-        == Some("UserPromptSubmit");
-    if !on_prompt || agent != PROMPT_ANSWERING_AGENT {
-        return None;
-    }
-    let message = payload.get("prompt").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let message = submitted_prompt(agent, payload)?;
     mark_first_prompt(shared, entry, message);
     let refresh =
         take_resume_due(shared, entry.tab_id).map(|why| refresh_line(shared, entry, payload, &why));
@@ -1272,7 +1286,9 @@ mod tests {
         save_ledger(&f, &token, CALM);
         let second = f.send("POST", "/hook/claude", Some(&token), PROMPT);
         assert_eq!(second.body, "{}");
-        assert_eq!(f.events().len(), 2, "every prompt is still a status event");
+        let status = |message: &TabMessage| matches!(message.event, TabEvent::Hook(_));
+        let events = f.events().iter().filter(|message| status(message)).count();
+        assert_eq!(events, 2, "every prompt is still a status event");
         assert_eq!(sent::load(&sent_file_beside(&notes)), [], "no ask is recorded: none is sent");
     }
 

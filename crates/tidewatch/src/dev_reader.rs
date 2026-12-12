@@ -22,7 +22,7 @@
 //! - `TIDEWATCH_DEV_HELD=<text>|<text>`: put those messages in the tab's line of held messages once,
 //!   and `TIDEWATCH_DEV_WORKING=1` shows the tab as working (a Stop button, and the line is not
 //!   typed out), for captures. `TIDEWATCH_DEV_NOT_SEEN=<text>` and `TIDEWATCH_DEV_QUEUED=<text>`
-//!   show a message the agent never showed and one that was just sent.
+//!   show a message the agent never got and one that is on its way ("Received" in a Claude tab).
 //! - `TIDEWATCH_DEV_JUST_ASK=<text>|<text>`: ask those side questions once, as Just ask does.
 //! - `TIDEWATCH_DEV_HELD_EDIT=1`: open the newest held message for editing once.
 //! - `TIDEWATCH_DEV_BLOCKED=stopped|failed|starting|shell`: show the line above the reply box that

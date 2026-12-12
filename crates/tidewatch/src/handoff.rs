@@ -29,6 +29,7 @@ use crate::agent_run::AgentRun;
 use crate::pane::{AgentTab, Body, FirstPrompt, Launched, Pane};
 use crate::pty;
 use crate::reader::Reader;
+use crate::reader_sent::OnItsWay;
 use crate::repo::Workspace;
 use crate::tabs::{Action, Tab, Tabs};
 
@@ -152,6 +153,9 @@ pub(crate) struct AgentEntry {
     pub(crate) folder_pick: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) chosen_name: Option<String>,
+    /// The messages the agent has not shown in its transcript yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) on_their_way: Vec<OnItsWay>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -192,6 +196,7 @@ fn agent_entry(tab: &AgentTab, credential: Option<Credential>) -> AgentEntry {
         ),
         folder_pick: tab.folder_pick.clone(),
         chosen_name: tab.chosen_name.clone(),
+        on_their_way: tab.reader.rows.on_their_way(),
     }
 }
 
@@ -403,10 +408,12 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
     if entry.workflow.is_some() {
         notes.push("Workflows were retired, so a workflow tab shows its agent alone.".to_owned());
     }
+    let mut reader = Reader::for_agent(&entry.agent_id, session_id, dir.to_path_buf());
+    reader.rows.carry(entry.on_their_way.clone());
     AgentTab {
         agent_name: entry.agent_name.clone(),
         run,
-        reader: Reader::for_agent(&entry.agent_id, session_id, dir.to_path_buf()),
+        reader,
         launched: entry.launched.clone(),
         first_prompt: entry.first_prompt,
         resume_note: None,

@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
+use tidewatch_core::events::{TabEvent, TabMessage};
 use tidewatch_core::status::Reason;
 
 use super::*;
+use crate::reader_sent::Standing;
 
 struct Fleet {
     tabs: Tabs<Pane<PtyTerm>>,
@@ -311,4 +313,52 @@ fn stop_goes_out_at_once_between_two_pieces_of_a_message() {
     assert_eq!(got.matches('\u{1b}').count(), 1);
     assert!(got.find('\u{1b}').unwrap() < 250, "not after the whole message");
     assert_eq!(got.replace('\u{1b}', ""), format!("{text}\r"));
+}
+
+fn standing(fleet: &mut Fleet, tab: u64) -> Vec<Standing> {
+    let rows = &fleet.tabs.agent_mut(tab).unwrap().reader.rows;
+    rows.queued().map(|queued| queued.standing(now_ms())).collect()
+}
+
+fn hear(fleet: &mut Fleet, tab: u64, event: TabEvent) {
+    let message = TabMessage { tab_id: tab, generation: 0, event };
+    crate::agent_frame::route(&mut fleet.tabs, message, fleet.now);
+}
+
+#[test]
+fn an_automatic_message_to_claude_shows_at_once_and_its_receipt_marks_it_received() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    let send = Send::auto("PR #4: checks failed", sent::Reason::AutoFix, "because");
+    flow_glue::deliver(&mut fleet.tabs, &mut fleet.flow, claude, &send, &fleet.ctx, fleet.now);
+    fleet.pump_for(1.0);
+    assert_eq!(standing(&mut fleet, claude), [Standing::Sent]);
+    hear(&mut fleet, claude, TabEvent::Receipt { prompt: "PR #4: checks failed".into() });
+    assert_eq!(standing(&mut fleet, claude), [Standing::Received]);
+}
+
+#[test]
+fn a_command_or_shell_line_waits_for_no_receipt() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    fleet.broadcast(&[claude], "/compact");
+    fleet.broadcast(&[claude], "!git status");
+    assert_eq!(standing(&mut fleet, claude), [Standing::Waiting], "the shell line alone is shown");
+}
+
+#[test]
+fn a_resent_automatic_message_keeps_its_reason_and_replaces_the_lost_one() {
+    let mut fleet = Fleet::new();
+    let claude = fleet.add("claude", AgentStatus::Done);
+    let send = Send::auto("PR #4: checks failed", sent::Reason::AutoFix, "because");
+    flow_glue::deliver(&mut fleet.tabs, &mut fleet.flow, claude, &send, &fleet.ctx, fleet.now);
+    fleet.pump_for(1.0);
+    let id = fleet.tabs.agent(claude).unwrap().reader.rows.queued().next().unwrap().id;
+    let again = Action::SendAgain { text: "PR #4: checks failed".into(), forget: Some(id) };
+    apply(vec![again], &mut fleet.tabs, claude, &mut fleet.flow, &fleet.ctx, fleet.now);
+    let rows = &fleet.tabs.agent(claude).unwrap().reader.rows;
+    let waiting: Vec<_> = rows.queued().map(|q| q.record.as_ref().map(|r| r.reason)).collect();
+    assert_eq!(waiting, [Some(sent::Reason::AutoFix)]);
+    let history = fleet.tabs.agent(claude).unwrap().reader.view.recall.entries();
+    assert_eq!(history, Vec::<String>::new());
 }

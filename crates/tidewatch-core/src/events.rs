@@ -18,6 +18,8 @@ pub type Repaint = Box<dyn Fn() + Send + Sync>;
 pub enum TabEvent {
     /// A hook payload that carries a status (see `status::parse_hook`).
     Hook(HookEvent),
+    /// Claude took a prompt: its exact words, the paste wrapper off, whoever typed it.
+    Receipt { prompt: String },
     /// The agent called `report_finding`. The app turns it into a note in the diff.
     Finding { file: String, line: u32, blocking: bool, text: String },
     /// The agent answered a note and the reply is already saved in the tab's `notes.json`.
