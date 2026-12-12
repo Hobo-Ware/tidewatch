@@ -47,7 +47,7 @@
 
 <nav><div class="wrap">
   <a class="brand" href="#top"><img src="icon.svg" alt="" width="30" height="30">tidewatch</a>
-  <span class="badge">v0.4.17</span>
+  <span class="badge">v0.4.18</span>
   <div class="navlinks">
     <a href="#features">Features</a>
     <a href="#install">Install</a>
@@ -57,13 +57,13 @@
 
 <header class="hero" id="top"><div class="wrap">
   <img class="mascot" src="mascot/mascot-hero-animated.svg" width="400" height="440" alt="Tidewatch's mascot, a shoggoth in a smiley mask">
-  <a class="pill" href="https://github.com/Hobo-Ware/tidewatch/releases/latest"><b>New</b> in v0.4.17: a chat list where agents that need you keep their place, a terminal with tabs for each repo, Model and Effort dropdowns, a Plan timeline with clear asks, and a flat chat that shows every answer in full.</a>
+  <a class="pill" href="https://github.com/Hobo-Ware/tidewatch/releases/latest"><b>New</b> in v0.4.18: a receipt for every message to Claude, the whole command on the permission card, Just ask for side questions, Restart agent, a New agent form that starts with your message, and a new look with light and depth.</a>
   <h1>AI agents side by side,<br><span class="teal">one worktree each.</span></h1>
   <p class="lede">Tidewatch is a desktop app for macOS and Linux that runs AI coding agents in one window, with a section per git repo. Every tab is its own git worktree, a separate checkout on its own branch, so several agents can work on the same repo without touching each other's files. You watch them, read what they did, comment on their diffs and decide what ships.</p>
   <div class="install"><span class="p">$</span><span class="txt">brew install hobo-ware/tap/tidewatch</span><button class="copy" type="button" data-copy="brew install hobo-ware/tap/tidewatch">Copy</button></div>
   <div class="ctas"><a href="#install">Install</a><a href="https://github.com/Hobo-Ware/tidewatch">Source on GitHub</a></div>
   <div class="window">
-    <img src="shot-hero.png" width="2200" height="1375" alt="Tidewatch with the chat list on the left: an Overview row with an amber count, the repo acme-web with five agents each on one line (the migrate-billing row has an amber edge for needing you), and New agent with a plus button in the footer. In the middle the agent's finished answer as a flat chat: your message, a quiet line of counts, a heading, a list, and a footer with its time and three changed files, over the reply box and a card saying 3 commits ready with an Ask Claude Code to open a PR button. On the right the Plan pane with the goal, a Done status line and two finished stages, beside the Changes and History tabs">
+    <img src="shot-hero.png" width="2200" height="1375" alt="Tidewatch with the chat list on the left: an Overview row with an amber count, the repo acme-web with five agents each on one line (the migrate-billing row is a lit amber card because it needs you), and New agent with a plus button in the footer. In the middle the agent's finished answer as a chat: your message in a teal bubble, a quiet line of counts, a heading, a list, and a footer with its time and four changed files, over the reply box with Just ask and Send and a card saying 3 commits ready with an Ask Claude Code to open a PR button. On the right the Plan pane with the goal, a Done status line and two finished stages, beside the Changes and History tabs">
   </div>
 </div></header>
 
@@ -221,7 +221,7 @@
       <p>Overview opens on Needs you: a card for each agent that asks or has failed, with the question, how long it has waited, its recommended answer as a button and Open chat. Under it, Working: each agent with its place in the plan and its percent or time left over a bar of its steps. Then Waiting and, folded, Idle and Finished today. The count on the Overview row says how many agents need you, so you can look away until one does.</p>
       <ul><li>Working, needs you, done or failed</li><li>The agent's own note</li><li>Where each agent is in its plan, as a bar of its steps with the stage and step name, so you never ask for a status</li><li>A question answers right on its card, with the recommended answer as a button</li><li>Desktop notifications when an agent needs you</li></ul>
     </div>
-    <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview with the chat list on its left (the Overview row selected, with an amber count): a Needs you group with one card for migrate-billing asking whether to install zod, with an Install zod button and Open chat, a Working group with two cards (backfill-orders and flaky-tests) each with its current work, its goal, a bar of steps and its stage, and folded Idle and Finished today rows"></div>
+    <div class="shot"><img src="shot-overview.png" width="2200" height="1375" loading="lazy" alt="Tidewatch's Overview with the chat list on its left (the Overview row selected, with an amber count): a Needs you group with one card for migrate-billing asking whether to install zod, on an amber-lit card with Install zod and Open chat buttons, a Working group with two cards (backfill-orders and flaky-tests) each with its current work, its goal, a bar of steps and its stage, and folded Idle and Finished today rows"></div>
   </div>
 
   <div class="row flip">
@@ -230,7 +230,7 @@
       <p>The Reader turns the agent's session into text you can skim: your messages, every answer in full, the tools it ran as one quiet line, and a question when it needs permission. Flip to the raw terminal any time.</p>
       <ul><li>See the whole command, then allow it once or always, by Claude's own rule, or deny it (Claude Code today)</li><li>A finished turn that left something to open ends with one button to try it</li><li>Reply to the agent from a box under the answer; Claude reads a reply at its next step, other agents get it when their turn ends</li><li>Pick an answer to the agent's question with a digit key, or press Let's chat about this to talk it through first</li><li>The calls between two answers are one quiet line of counts that opens to each step by name</li><li>Your answers to its questions come back as a card, and background task notes as quiet rows</li></ul>
     </div>
-    <div class="shot"><img src="shot-needs.png" width="2200" height="1375" loading="lazy" alt="An agent tab asking for permission: the chat shows your message and the agent's answer with a heading, a pull request link and a #418 chip, and above the reply box a Needs your OK card with Allow once, Deny and Open in terminal buttons. In the chat list the migrate-billing row has an amber edge, and on the right the History tab lists the branch's commits under a search field, with an orange dot on the Plan tab"></div>
+    <div class="shot"><img src="shot-needs.png" width="2200" height="1375" loading="lazy" alt="An agent tab asking for permission: the chat shows your message and the agent's answer with a heading, a pull request link and a #418 chip, and above the reply box a Needs your OK card that shows the whole command, npm install zod, with Allow once, Deny and Open in terminal buttons. In the chat list the migrate-billing row is lit amber, and on the right the History tab lists the branch's commits under a search field, with an orange dot on the Plan tab"></div>
   </div>
 
   <div class="row">
@@ -239,7 +239,7 @@
       <p>The Plan pane is one timeline: the goal, one status line, and a Waiting on you card only when something waits, with a clear button for each thing only you can do. Answer opens a question, Open PR #42 and Reply handle a pull request to review, and Ask what it needs covers anything else; Reply and Ask only fill your message box. Under it, a node per stage: finished stages are one line, the current stage lists its steps with the active one lit, and a job that has gone still is an orange row under it with Ask agent to check. Nothing sits behind a tab.</p>
       <ul><li>A question from the agent, answered on its card above the reply box</li><li>Under each finished step of the current stage, how it was proven</li><li>A step marked <span class="mono">checked</span> when Tidewatch ran what it names, <span class="mono">claimed</span> when only the agent says so</li><li>A day or wait tag on later steps, <span class="mono">you</span> on a step only you can do, and Decisions, Not verified, Verified and Links under the timeline when they hold something</li></ul>
     </div>
-    <div class="shot"><img src="shot-progress.png" width="2200" height="1375" loading="lazy" alt="An agent tab that waits on you, with the Plan pane on the right: the goal Move billing to the new provider, the status line Needs you with 1 of 5 steps done, then a Waiting on you block with two cards, one asking whether to install zod with an Answer button and one for reviewing the draft PR #418 with Open PR #418 and Reply buttons. Below, the timeline: Research as one finished line, Build with its active step lit, an orange row saying a job has sat at 97% for 6m with an Ask agent to check button, the running jobs with progress bars, and the Ship stage starting with a step tagged you. Chat list rows show a percent and time left, and the chat shows a Needs your OK card with Allow once and Deny"></div>
+    <div class="shot"><img src="shot-progress.png" width="2200" height="1375" loading="lazy" alt="An agent tab that waits on you, with the Plan pane on the right: the goal Move billing to the new provider, the status line Needs you with 1 of 5 steps done, then a Waiting on you block with two cards, one asking whether to install zod with an Answer button and one for reviewing the draft PR #418 with Open PR #418 and Reply buttons. Below, the timeline: Research as one finished line, Build with its active step lit, the running jobs under it with their progress bars and time left, and the jobs that ended, and the Ship stage starting with a step tagged you. Chat list rows show a percent and time left, and the chat shows a Needs your OK card with Allow once and Deny"></div>
   </div>
 
   <div class="row flip">
@@ -248,7 +248,7 @@
       <p>New agent, or Cmd+T, opens the form in the tab itself: an agent, a plain shell or Resume. Say what you want first; the rest is one line with Change behind it. Pick an agent, its model and effort from dropdowns (add your own model names for beta models in Settings), and its permission level, from read only up to YOLO, name the worktree and the branch it starts from, and write the first message in the same box as the Reader's, with pictures, files and <span class="mono">@</span> picks. Start, and the agent begins with it. Resume lists the sessions of this repo or folder closed in the last two weeks, each under the name its tab had and what it was for, and brings one back where it ran, with its conversation.</p>
       <ul><li>Claude Code, Codex, Gemini CLI and Copilot CLI</li><li>A fresh worktree and branch for every tab</li></ul>
     </div>
-    <div class="shot"><img src="shot-newtab.png" width="2200" height="1375" loading="lazy" alt="The New tab form in a repo: Agent, Shell and Resume choices at the top, the installed agents in a lane on the left (Claude Code, Codex and Copilot CLI) with their models, Model and Effort dropdowns side by side, a Permission row of Read only, Ask, Auto edit, Auto and YOLO with a line saying what the picked one does, a worktree name that follows the first message, the start branch main, the first message box and Start Claude Code under it, with the branch history on the right"></div>
+    <div class="shot"><img src="shot-newtab.png" width="2200" height="1375" loading="lazy" alt="The New tab form in a repo, message first: a large What should it do box with the message Add a dark mode toggle to the settings page, under it How much may it do alone with five cards (Read only, Ask, Auto edit, Auto and YOLO) that each say what the agent may do, one line that names the agent, model, effort and branch with a Change button, and Start Claude Code. Agent, Shell and Resume choices sit at the top right, and the branch history is on the right"></div>
   </div>
 
   <div class="row">
@@ -275,7 +275,7 @@
       <p>Pull requests, issues, artifacts and documents the agent mentions collect in one card at the bottom of the Plan pane. Each pull request or issue shows its checks, review, conflicts and comments, from GitHub as it happens, and the ones that want you come first.</p>
       <ul><li>Chips for type (PRs, Issues, Artifacts, Docs and web) and for state (Open, Needs action, Done), each with a count</li><li>Only the chips that split the links, and a search box once there are ten links of more than one kind</li><li>The Plan tab shows an orange dot when a link starts to need action</li></ul>
     </div>
-    <div class="shot"><img src="shot-links.png" width="2200" height="1375" loading="lazy" alt="The Links card at the bottom of the Plan pane with eight links: type chips All 8, PRs 3, Issues 3, Artifacts 1 and Docs and web 1, state chips Open 6, Needs action 2 and Done 2, and rows for a pull request with checks failing and changes requested pills, a draft pull request with a conflicts pill and an artifact, with Show all 8 under them, beside the agent's chat where it listed those links"></div>
+    <div class="shot"><img src="shot-links.png" width="2200" height="1375" loading="lazy" alt="The Links card at the bottom of the Plan pane with eight links: type chips All 8, PRs 3, Issues 3, Artifacts 1 and Docs and web 1, state chips Open 6, Needs action 2 and Done 2, and rows for a pull request with checks failing and changes requested pills, a draft pull request with a conflicts pill and an artifact, with Show all 8 under them, beside the agent's chat, where a Ready to try card under the answer opens the three pull requests"></div>
   </div>
 
   <div class="row flip">
