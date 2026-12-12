@@ -68,12 +68,14 @@ pub(crate) fn show(
         .order(Order::Foreground);
     let modal =
         Modal::new(Id::new("broadcast_sheet")).area(area).frame(card_frame()).show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            header(ui, rows);
-            sent = compose(ui, sheet);
-            flipped = list(ui, rows, faces);
-            pressed |= footer(ui, sheet, rows);
+            crate::light::lit_content(ui, 14.0, 0.0, |ui| {
+                ui.set_width(WIDTH);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                header(ui, rows);
+                sent = compose(ui, sheet);
+                flipped = list(ui, rows, faces);
+                pressed |= footer(ui, sheet, rows);
+            });
         });
     if let Some(id) = flipped {
         sheet.toggle(id);

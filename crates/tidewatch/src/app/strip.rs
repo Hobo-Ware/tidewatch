@@ -13,6 +13,7 @@ use super::repos::RepoCommand;
 use crate::amphetamine_view;
 use crate::brand;
 use crate::commands::Command;
+use crate::light;
 use crate::services_view;
 use crate::top_facts;
 use crate::window_chrome::{self, Chrome};
@@ -50,6 +51,7 @@ impl Tidewatch {
         };
         egui::Panel::top("tabbar")
             .exact_size(STRIP_H)
+            .show_separator_line(false)
             .frame(
                 Frame::new()
                     .fill(brand::sidebar())
@@ -57,6 +59,7 @@ impl Tidewatch {
                     .inner_margin(margin),
             )
             .show(ui, |ui| {
+                light::sky(ui.painter(), ui.ctx().content_rect(), ui.max_rect() + margin);
                 if drawn {
                     window_chrome::title_bar(ui, ui.max_rect() + margin, &self.desktop);
                 }

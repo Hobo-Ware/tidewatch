@@ -27,6 +27,7 @@ use crate::agent_avatar;
 use crate::brand;
 use crate::commit_files::{self, Spot};
 use crate::folder_view;
+use crate::light::{self, Lift};
 use crate::pane_tabs::{self, PaneTab, Pick, Room};
 use crate::progress_view::{self, Side, TabState};
 use crate::screen_kit::TEXT_SECONDARY;
@@ -356,13 +357,7 @@ pub(crate) fn show_folder(
 
 /// The raised surface of the side layout.
 pub(crate) fn paint_card(ui: &Ui, rect: Rect) {
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(CARD_RADIUS),
-        brand::card(),
-        Stroke::new(1.0, brand::card_line()),
-        StrokeKind::Inside,
-    );
+    light::raised(ui.painter(), rect, CARD_RADIUS, (brand::card(), brand::card_line()), Lift::Card);
 }
 
 /// Gives the card's bottom corners back to the ground where the square diff body overlapped them.

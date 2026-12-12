@@ -7,8 +7,8 @@
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, ScrollArea, Sense,
-    Stroke, TextEdit, Ui, pos2, vec2,
+    Align, Align2, FontId, Frame, Id, Key, Margin, Modifiers, Rect, ScrollArea, Sense, Stroke,
+    TextEdit, Ui, pos2, vec2,
 };
 use stdusk_egui::ui::icons;
 
@@ -75,16 +75,18 @@ pub(crate) fn show(
         )
         .frame(card_frame())
         .show(ctx, |ui| {
-            ui.set_width(WIDTH);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            header(ui, palette, hits.len());
-            if hits.is_empty() {
-                nothing_matches(ui);
-            } else {
-                let clicked = list(ui, palette, (items, faces), &hits, &mut moved);
-                picked = picked.or(clicked);
-            }
-            footer(ui);
+            crate::light::lit_content(ui, 14.0, 0.0, |ui| {
+                ui.set_width(WIDTH);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                header(ui, palette, hits.len());
+                if hits.is_empty() {
+                    nothing_matches(ui);
+                } else {
+                    let clicked = list(ui, palette, (items, faces), &hits, &mut moved);
+                    picked = picked.or(clicked);
+                }
+                footer(ui);
+            });
         });
     if let Some(row) = picked {
         return Some(Outcome::Run(items[hits[row].item].target.clone()));
@@ -98,12 +100,7 @@ pub(crate) fn card_frame() -> Frame {
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::card_line()))
         .corner_radius(14)
-        .shadow(egui::Shadow {
-            offset: [0, 16],
-            blur: 40,
-            spread: 0,
-            color: Color32::from_black_alpha(128),
-        })
+        .shadow(crate::light::shadow(crate::light::Lift::Sheet))
         .inner_margin(Margin::ZERO)
 }
 

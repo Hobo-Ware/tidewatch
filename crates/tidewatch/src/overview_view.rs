@@ -13,6 +13,7 @@ use stdusk_egui::colors;
 
 use crate::brand;
 use crate::commands::Command;
+use crate::light::{self, Lift};
 use crate::mascot::{self, Pose};
 use crate::overview::Row;
 use crate::overview::{Board, Overview, RepoChip, WORKING_CAP, capped, repo_ink};
@@ -131,7 +132,6 @@ pub(crate) fn show(
     state: &mut State,
     sections: &Sections,
 ) -> Out {
-    ui.painter().rect_filled(area, 0.0, brand::ground());
     let board = overview.board(state.repo.as_deref());
     state.repo = state.repo.take().filter(|repo| board.chips.iter().any(|c| c.label == *repo));
     let head_h = header(ui, area, &board, state);
@@ -417,13 +417,7 @@ pub(crate) fn section_frame(painter: &Painter, rect: Rect, needs: bool) {
     } else {
         (brand::card(), brand::card_line())
     };
-    painter.rect(
-        rect,
-        CornerRadius::same(SECTION_RADIUS),
-        fill,
-        Stroke::new(1.0, line),
-        StrokeKind::Inside,
-    );
+    light::raised(painter, rect, SECTION_RADIUS, (fill, line), Lift::Card);
 }
 
 /// The height of a folded section: its head alone.

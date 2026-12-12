@@ -105,7 +105,7 @@ pub(crate) fn paint_dot(ui: &egui::Ui, center: Pos2, tone: Tone, time: f64) {
     let Some(color) = color(tone) else { return };
     let painter = ui.ctx().layer_painter(LayerId::new(Order::Middle, Id::new("tab_deco")));
     let color = if tone == Tone::Working { color.gamma_multiply(pulse(time)) } else { color };
-    painter.circle_filled(center, DOT / 2.0, color);
+    crate::light::dot(&painter, center, DOT / 2.0, color);
 }
 
 #[cfg(test)]

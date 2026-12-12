@@ -32,7 +32,6 @@ pub(crate) fn show(
     recent: &[Recent],
     home: Option<&Path>,
 ) -> Option<Action> {
-    ui.painter().rect_filled(area, 0.0, brand::ground());
     let width = COLUMN_W.min(area.width() - 40.0);
     let rows = recent.len() as f32;
     let list_h = if recent.is_empty() { 0.0 } else { 26.0 + 22.0 + rows * (ROW_H + 4.0) };

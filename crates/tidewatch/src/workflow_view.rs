@@ -98,12 +98,7 @@ pub(crate) fn card(ctx: &Context, repo: &str, detected: &Detected, column: Rect)
                 .stroke(Stroke::new(1.0, brand::item_line()))
                 .corner_radius(8)
                 .inner_margin(Margin::symmetric(16, 12))
-                .shadow(egui::Shadow {
-                    offset: [0, 4],
-                    blur: 16,
-                    spread: 0,
-                    color: egui::Color32::from_black_alpha(100),
-                })
+                .shadow(crate::light::shadow(crate::light::Lift::Hover))
                 .show(ui, |ui| {
                     ui.set_max_width((column.width() - 32.0).clamp(240.0, MAX_WIDTH));
                     ui.spacing_mut().item_spacing.y = 8.0;
@@ -130,7 +125,7 @@ fn body(ui: &mut Ui, repo: &str, detected: &Detected) -> Shown {
     let mut shown = Shown::default();
     ui.label(
         RichText::new(format!("Workflow for {repo}"))
-            .font(crate::screen_kit::heading(15.0))
+            .font(crate::screen_kit::heading(crate::screen_kit::TEXT_TITLE))
             .color(brand::text()),
     );
     ui.label(

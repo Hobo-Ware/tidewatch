@@ -10,6 +10,7 @@ use super::frame::FrameIntent;
 use super::repos::RepoCommand;
 use super::terminal::TerminalGrid;
 use crate::commands::Command;
+use crate::light;
 use crate::pane::FirstPrompt;
 use crate::reader::Shown;
 use crate::tab_view::TabView;
@@ -93,8 +94,9 @@ impl Tidewatch {
         now: f64,
         frame: &mut FrameIntent,
     ) {
-        egui::CentralPanel::default().frame(Frame::new().fill(brand::ground())).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(brand::sidebar())).show(ui, |ui| {
             let area = ui.max_rect();
+            light::page(ui.painter(), ui.ctx().content_rect(), area);
             if self.overview && self.settings.is_none() && self.welcome.is_none() {
                 self.show_overview(ui, area, ctx, now, frame);
                 return;

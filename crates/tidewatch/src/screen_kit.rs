@@ -2,11 +2,12 @@
 
 use crate::brand;
 use crate::commands::Platform;
+use crate::light::{self, Lift};
 use crate::reader_view::ellipsized;
 use crate::selectable;
 use egui::{
     Align, Align2, Color32, Context, CornerRadius, FontId, Id, Layout, Margin, Modal,
-    ModalResponse, Painter, Rect, Response, Sense, Shadow, Stroke, StrokeKind, Ui, pos2, vec2,
+    ModalResponse, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use kelp_ui::theme::semibold;
 
@@ -426,6 +427,64 @@ fn paint_of(look: Look, state: State) -> Paint {
     }
 }
 
+impl Paint {
+    fn toward(self, other: Self, t: f32) -> Self {
+        let mix = |from: Color32, to: Color32| from.lerp_to_gamma(to, t);
+        Self {
+            fill: mix(self.fill, other.fill),
+            line: mix(self.line, other.line),
+            ink: mix(self.ink, other.ink),
+            cap: mix(self.cap, other.cap),
+        }
+    }
+}
+
+/// Draws a button's body and returns the inks of what goes on it. A hover eases in and lights the
+/// button from behind; a press answers at once.
+fn paint_body(
+    ui: &Ui,
+    rect: Rect,
+    response: &Response,
+    look: Look,
+    enabled: bool,
+    size: Size,
+) -> Paint {
+    let state = State::pick(enabled, response.is_pointer_button_down_on(), response.hovered());
+    let warm = light::ease(ui.ctx(), response.id.with("warm"), state == State::Hover);
+    let paint = match state {
+        State::Rest | State::Hover => {
+            paint_of(look, State::Rest).toward(paint_of(look, State::Hover), warm)
+        }
+        State::Pressed | State::Disabled => paint_of(look, state),
+    };
+    let painter = ui.painter();
+    let radius = size.radius();
+    if enabled {
+        let ink = match look {
+            Look::Primary => brand::teal(),
+            Look::Danger => brand::red(),
+            Look::Quiet => brand::faint(),
+        };
+        light::glow(painter, rect, radius, ink, warm);
+    }
+    painter.rect(
+        rect,
+        CornerRadius::same(radius),
+        paint.fill,
+        Stroke::new(1.0, paint.line),
+        StrokeKind::Inside,
+    );
+    if state == State::Rest || state == State::Hover {
+        let (ink, strength) = match look {
+            Look::Primary => (brand::teal(), 0.13),
+            Look::Danger => (brand::red(), 0.08),
+            Look::Quiet => (brand::hover_wash(), 0.6),
+        };
+        painter.add(light::tint(rect.shrink(1.0), f32::from(radius) - 1.0, ink, strength));
+    }
+    paint
+}
+
 fn cap_width(text_w: f32) -> f32 {
     (text_w + 2.0 * CAP_PAD).max(CAP_MIN_W)
 }
@@ -466,18 +525,8 @@ fn button(ui: &mut Ui, spec: &Spec) -> Response {
         vec2(width, size.height()),
         if enabled { Sense::click() } else { Sense::hover() },
     );
-    let paint = paint_of(
-        look,
-        State::pick(enabled, response.is_pointer_button_down_on(), response.hovered()),
-    );
+    let paint = paint_body(ui, rect, &response, look, enabled, size);
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(size.radius()),
-        paint.fill,
-        Stroke::new(1.0, paint.line),
-        StrokeKind::Inside,
-    );
     let mid = rect.center().y;
     painter.text(
         pos2(rect.left() + size.pad(), mid),
@@ -531,18 +580,8 @@ pub(crate) fn quiet_button(ui: &mut Ui, label: &str, enabled: bool, size: Size) 
 pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, size: Size) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(size.height(), size.height()), Sense::click());
-    let paint = paint_of(
-        Look::Quiet,
-        State::pick(true, response.is_pointer_button_down_on(), response.hovered()),
-    );
+    let paint = paint_body(ui, rect, &response, Look::Quiet, true, size);
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(size.radius()),
-        paint.fill,
-        Stroke::new(1.0, paint.line),
-        StrokeKind::Inside,
-    );
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -818,27 +857,24 @@ fn dialog_shell<R>(
         .fill(brand::card())
         .stroke(Stroke::new(1.0, brand::field_line()))
         .corner_radius(12)
-        .shadow(Shadow {
-            offset: [0, 4],
-            blur: 16,
-            spread: 0,
-            color: Color32::from_black_alpha(100),
-        })
+        .shadow(light::shadow(Lift::Sheet))
         .inner_margin(Margin::ZERO);
     Modal::new(id).area(area).frame(frame).show(ctx, |ui| {
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let (header, _) = ui.allocate_exact_size(vec2(width, DIALOG_HEADER_H), Sense::hover());
-        let painter = ui.painter();
-        painter.text(
-            header.left_center() + vec2(f32::from(DIALOG_PAD), 0.0),
-            Align2::LEFT_CENTER,
-            title,
-            heading(TEXT_TITLE),
-            brand::text(),
-        );
-        painter.hline(header.x_range(), header.bottom(), Stroke::new(1.0, brand::card_line()));
-        content(ui)
+        light::lit_content(ui, 12.0, 0.0, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (header, _) = ui.allocate_exact_size(vec2(width, DIALOG_HEADER_H), Sense::hover());
+            let painter = ui.painter();
+            painter.text(
+                header.left_center() + vec2(f32::from(DIALOG_PAD), 0.0),
+                Align2::LEFT_CENTER,
+                title,
+                heading(TEXT_TITLE),
+                brand::text(),
+            );
+            painter.hline(header.x_range(), header.bottom(), Stroke::new(1.0, brand::card_line()));
+            content(ui)
+        })
     })
 }
 
@@ -912,7 +948,15 @@ fn selection_fill(selected: bool, hovered: bool) -> Option<Color32> {
 pub(crate) fn selection_row(painter: &Painter, rect: Rect, selected: bool, hovered: bool) {
     if let Some(fill) = selection_fill(selected, hovered) {
         painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), fill);
+        if selected {
+            paint_picked_light(painter, rect);
+        }
     }
+}
+
+/// The light on a picked row: a little teal from above, never a bar on its edge.
+pub(crate) fn paint_picked_light(painter: &Painter, rect: Rect) {
+    painter.add(light::tint(rect, f32::from(ROW_RADIUS), brand::teal(), 0.09));
 }
 
 /// The ink of the name in a row `selection_row` paints: teal when selected, `normal` otherwise.
@@ -1160,6 +1204,60 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Glyphs, a picture's letter, two big greetings and the hour marks of the Amphetamine track.
+    const OFF_SCALE: [(&str, f32); 8] = [
+        ("agent_ready.rs", 24.0),
+        ("welcome_view.rs", 30.0),
+        ("amphetamine_menu.rs", 18.0),
+        ("amphetamine_menu.rs", 10.5),
+        ("broadcast_view.rs", 18.0),
+        ("palette_view.rs", 18.0),
+        ("settings_ui.rs", 18.0),
+        ("settings_ui.rs", 30.0),
+    ];
+
+    fn sources(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                found.push(path);
+            }
+        }
+    }
+
+    #[test]
+    fn every_text_size_is_on_the_one_scale() {
+        let scale = [TEXT_TAG, TEXT_SECONDARY, TEXT_BODY, TEXT_TITLE, TEXT_PAGE];
+        let makers = ["body(", "heading(", "mono(", "proportional(", "font_semibold(", ".size("];
+        let mut files = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        assert!(files.len() > 100);
+        let mut odd = Vec::new();
+        for path in files {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let shipped = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+            if name.contains("tests") {
+                continue;
+            }
+            for maker in makers {
+                for after in shipped.split(maker).skip(1) {
+                    let Some(size) =
+                        after.split(')').next().and_then(|size| size.parse::<f32>().ok())
+                    else {
+                        continue;
+                    };
+                    if !scale.contains(&size) && !OFF_SCALE.contains(&(name.as_str(), size)) {
+                        odd.push(format!("{name}: {size}"));
+                    }
+                }
+            }
+        }
+        assert!(odd.is_empty(), "text sizes off the scale: {odd:?}");
     }
 
     #[test]
