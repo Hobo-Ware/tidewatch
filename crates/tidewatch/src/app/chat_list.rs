@@ -689,12 +689,21 @@ fn row_look(painter: &egui::Painter, rect: Rect, selected: bool, hovered: bool) 
     }
 }
 
+/// The light ground is grey, so a see-through amber turns brown on it; there the row takes a solid fill.
+fn needs_row_fill() -> egui::Color32 {
+    match brand::mode() {
+        brand::Mode::Dark => brand::needs().gamma_multiply(NEEDS_TINT),
+        brand::Mode::Light => brand::needs_fill(),
+    }
+}
+
 fn paint_needs(painter: &egui::Painter, rect: Rect, filled: bool) {
     if !filled {
-        let tint = brand::needs().gamma_multiply(NEEDS_TINT);
-        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), tint);
+        painter.rect_filled(rect, CornerRadius::same(ROW_RADIUS), needs_row_fill());
     }
-    painter.add(light::tint(rect, f32::from(ROW_RADIUS), brand::needs(), NEEDS_TINT));
+    if brand::mode() == brand::Mode::Dark {
+        painter.add(light::tint(rect, f32::from(ROW_RADIUS), brand::needs(), NEEDS_TINT));
+    }
     painter.rect_stroke(
         rect,
         CornerRadius::same(ROW_RADIUS),

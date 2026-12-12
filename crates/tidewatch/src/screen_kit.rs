@@ -474,7 +474,8 @@ fn paint_body(
         Stroke::new(1.0, paint.line),
         StrokeKind::Inside,
     );
-    if state == State::Rest || state == State::Hover {
+    let resting = matches!(state, State::Rest | State::Hover);
+    if resting && brand::mode() == brand::Mode::Dark {
         let (ink, strength) = match look {
             Look::Primary => (brand::teal(), 0.13),
             Look::Danger => (brand::red(), 0.08),

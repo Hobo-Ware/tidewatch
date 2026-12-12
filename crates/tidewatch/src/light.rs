@@ -1,6 +1,7 @@
 //! Light and depth: the one place that draws a raised surface, a soft glow, the light across the
 //! window frame and the short hover and slide motion. It adds light, never a new color, and asks
-//! for a repaint only while one of its own motions runs.
+//! for a repaint only while one of its own motions runs. Surfaces run from light to shade only
+//! on the dark palette; on the light one every fill is flat.
 
 use egui::epaint::{Mesh, Shadow};
 use egui::{
@@ -38,21 +39,6 @@ pub(crate) fn shadow(lift: Lift) -> Shadow {
     };
     let ink = if light { Color32::from_rgb(27, 36, 48) } else { Color32::BLACK };
     Shadow { offset, blur, spread: 0, color: ink.gamma_multiply_u8(alpha) }
-}
-
-/// The light at the top of a raised surface and at its foot.
-fn sheen() -> (Color32, Color32) {
-    match brand::mode() {
-        Mode::Dark => (Color32::from_rgba_premultiplied(5, 9, 15, 9), Color32::TRANSPARENT),
-        Mode::Light => (Color32::TRANSPARENT, Color32::from_black_alpha(5)),
-    }
-}
-
-fn rim() -> Color32 {
-    match brand::mode() {
-        Mode::Dark => Color32::from_white_alpha(30),
-        Mode::Light => Color32::from_white_alpha(200),
-    }
 }
 
 fn outline(rect: Rect, radius: f32) -> Vec<Pos2> {
@@ -95,14 +81,12 @@ pub(crate) fn gradient(rect: Rect, radius: f32, top: Color32, bottom: Color32) -
     mesh.into()
 }
 
-/// A wash of `ink` that falls from above on the dark palette and gathers at the foot on the light
-/// one, where a tint at the top would read as a pressed surface.
+/// A wash of `ink` that falls from above on the dark palette and is one flat tint on the light one.
 pub(crate) fn tint(rect: Rect, radius: f32, ink: Color32, strength: f32) -> Shape {
     match brand::mode() {
         Mode::Dark => gradient(rect, radius, ink.gamma_multiply(strength), Color32::TRANSPARENT),
-        Mode::Light => {
-            gradient(rect, radius, Color32::TRANSPARENT, ink.gamma_multiply(strength * 0.7))
-        }
+        Mode::Light if !rect.is_positive() => Shape::Noop,
+        Mode::Light => Shape::rect_filled(rect, radius, ink.gamma_multiply(strength * 0.5)),
     }
 }
 
@@ -128,12 +112,15 @@ fn rim_shape(rect: Rect, radius: f32, ink: Color32) -> Shape {
     mesh.into()
 }
 
-/// The light a raised surface catches, to paint right over its fill.
+/// The light a raised surface catches on the dark palette, to paint right over its fill.
 pub(crate) fn lit(rect: Rect, radius: f32) -> Shape {
-    let (top, bottom) = sheen();
+    if brand::mode() == Mode::Light {
+        return Shape::Noop;
+    }
+    let sheen = Color32::from_rgba_premultiplied(5, 9, 15, 9);
     Shape::Vec(vec![
-        gradient(rect.shrink(1.0), radius - 1.0, top, bottom),
-        rim_shape(rect, radius, rim()),
+        gradient(rect.shrink(1.0), radius - 1.0, sheen, Color32::TRANSPARENT),
+        rim_shape(rect, radius, Color32::from_white_alpha(30)),
     ])
 }
 
@@ -209,7 +196,7 @@ pub(crate) fn dot(painter: &Painter, center: Pos2, radius: f32, ink: Color32) {
     painter.circle_filled(center, radius, ink);
 }
 
-/// The fill of a bar, brighter toward its leading end.
+/// The fill of a bar, brighter toward its leading end on the dark palette.
 pub(crate) fn bar(painter: &Painter, rect: Rect, ink: Color32) {
     if !rect.is_positive() {
         return;
@@ -217,13 +204,10 @@ pub(crate) fn bar(painter: &Painter, rect: Rect, ink: Color32) {
     let radius = CornerRadius::same((rect.height() / 2.0) as u8);
     painter.rect_filled(rect, radius, ink);
     let inner = rect.shrink2(vec2(rect.height() / 2.0, 0.0));
-    if !inner.is_positive() {
+    if !inner.is_positive() || brand::mode() == Mode::Light {
         return;
     }
-    let bright = match brand::mode() {
-        Mode::Dark => Color32::from_white_alpha(70),
-        Mode::Light => Color32::from_white_alpha(50),
-    };
+    let bright = Color32::from_white_alpha(70);
     let mut mesh = Mesh::default();
     mesh.colored_vertex(inner.left_top(), Color32::TRANSPARENT);
     mesh.colored_vertex(inner.left_bottom(), Color32::TRANSPARENT);
@@ -258,10 +242,13 @@ fn pool(center: Pos2, reach: Vec2, ink: Color32) -> Shape {
     mesh.into()
 }
 
-/// The light that falls over the window frame from its top left corner. It is placed on the
-/// window, not on `area`, so the top bar and the chat list read as one surface.
+/// The light that falls over the window frame from its top left corner, on the dark palette. It is
+/// placed on the window, not on `area`, so the top bar and the chat list read as one surface.
 pub(crate) fn sky(painter: &Painter, window: Rect, area: Rect) {
-    let strength = if brand::mode() == Mode::Light { 0.10 } else { 0.17 };
+    if brand::mode() == Mode::Light {
+        return;
+    }
+    let strength = 0.17;
     let painter = painter.with_clip_rect(area);
     let corner = window.left_top();
     painter.add(pool(corner, vec2(520.0, 360.0), brand::teal().gamma_multiply(strength)));
@@ -338,6 +325,26 @@ mod tests {
             if vertex.pos.y > RECT.bottom() - 0.01 {
                 assert_eq!(vertex.color, Color32::BLUE);
             }
+        }
+    }
+
+    #[test]
+    fn only_the_dark_palette_paints_gradients() {
+        for (mode, graded) in [(Mode::Dark, true), (Mode::Light, false)] {
+            brand::set_mode(mode);
+            let out = Context::default().run_ui(egui::RawInput::default(), |ui| {
+                let inks = (brand::card(), brand::card_line());
+                raised(ui.painter(), RECT, 12, inks, Lift::Card);
+                wash(ui.painter(), RECT, 12, brand::needs());
+                bar(ui.painter(), RECT, brand::teal());
+            });
+            brand::set_mode(Mode::Dark);
+            let meshes = out.shapes.iter().filter(|drawn| match &drawn.shape {
+                Shape::Mesh(_) => true,
+                Shape::Vec(inner) => inner.iter().any(|shape| matches!(shape, Shape::Mesh(_))),
+                _ => false,
+            });
+            assert_eq!(meshes.count() > 0, graded, "{mode:?}");
         }
     }
 
