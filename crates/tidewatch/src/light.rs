@@ -13,6 +13,7 @@ use crate::brand::{self, Mode};
 const CORNER_STEPS: usize = 8;
 const SKY_STEPS: usize = 48;
 const SLIDE_S: f32 = 0.16;
+const WASH: f32 = 0.08;
 
 /// How far a surface stands off what is under it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,7 +129,7 @@ fn rim_shape(rect: Rect, radius: f32, ink: Color32) -> Shape {
 }
 
 /// The light a raised surface catches, to paint right over its fill.
-fn lit(rect: Rect, radius: f32) -> Shape {
+pub(crate) fn lit(rect: Rect, radius: f32) -> Shape {
     let (top, bottom) = sheen();
     Shape::Vec(vec![
         gradient(rect.shrink(1.0), radius - 1.0, top, bottom),
@@ -181,14 +182,25 @@ pub(crate) fn lit_content<R>(
 }
 
 /// A soft light around `rect`, `strength` from 0 to 1.
-pub(crate) fn glow(painter: &Painter, rect: Rect, radius: u8, ink: Color32, strength: f32) {
+pub(crate) fn glow_shape(rect: Rect, radius: u8, ink: Color32, strength: f32) -> Shape {
     if strength <= 0.0 {
-        return;
+        return Shape::Noop;
     }
     let most = if brand::mode() == Mode::Light { 0.22 } else { 0.34 };
     let shade =
         Shadow { offset: [0, 0], blur: 14, spread: 0, color: ink.gamma_multiply(most * strength) };
-    painter.add(shade.as_shape(rect, CornerRadius::same(radius)));
+    shade.as_shape(rect, CornerRadius::same(radius)).into()
+}
+
+pub(crate) fn glow(painter: &Painter, rect: Rect, radius: u8, ink: Color32, strength: f32) {
+    if strength > 0.0 {
+        painter.add(glow_shape(rect, radius, ink, strength));
+    }
+}
+
+/// A wash of a status color over a raised card, inside its line.
+pub(crate) fn wash(painter: &Painter, rect: Rect, radius: u8, ink: Color32) {
+    painter.add(tint(rect.shrink(1.0), f32::from(radius) - 1.0, ink, WASH));
 }
 
 /// A status light: a dot in a soft ring of its own color.

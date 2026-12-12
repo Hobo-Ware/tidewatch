@@ -2,12 +2,12 @@
 //! and the buttons that do it (`plan_asks` decides what they say).
 
 use egui::{
-    CornerRadius, OpenUrl, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder,
-    epaint::text::TextFormat, pos2, vec2,
+    CornerRadius, OpenUrl, Rect, Sense, Ui, UiBuilder, epaint::text::TextFormat, pos2, vec2,
 };
 
 use crate::brand;
 use crate::history_pane::CARD_RADIUS;
+use crate::light::{self, Lift};
 use crate::link_text::{Laid, Text};
 use crate::plan_asks::{self, Ask};
 use crate::progress_blocks::Column;
@@ -108,13 +108,9 @@ fn card(ui: &mut Ui, column: Column, ask: &Ask, index: usize) -> Option<Click> {
         height += 6.0 + quote.size().y;
     }
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(CARD_RADIUS),
-        brand::needs_fill(),
-        Stroke::new(1.0, brand::needs().gamma_multiply(0.45)),
-        StrokeKind::Inside,
-    );
+    let inks = (brand::needs_fill(), brand::needs().gamma_multiply(0.45));
+    light::raised(ui.painter(), rect, CARD_RADIUS, inks, Lift::Card);
+    light::wash(ui.painter(), rect, CARD_RADIUS, brand::needs());
     let left = rect.left() + PAD;
     let mut y = rect.top() + PAD;
     let id = ui.id().with(("plan-ask", index));

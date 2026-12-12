@@ -7,6 +7,7 @@ use egui::{Color32, CornerRadius, Rect, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 use crate::brand;
 use crate::job_model::{BarCard, Card, FinishedLine, QuietLine, Segment, SegmentsCard};
+use crate::light::{self, Lift};
 use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TITLE;
 use crate::screen_kit::{body, heading};
@@ -46,13 +47,7 @@ fn row_inner(rect: Rect) -> Rect {
 }
 
 fn card_frame(painter: &egui::Painter, rect: Rect, fill: Color32, line: Color32) {
-    painter.rect(
-        rect,
-        CornerRadius::same(12),
-        fill,
-        Stroke::new(1.0, line),
-        egui::StrokeKind::Inside,
-    );
+    light::raised(painter, rect, 12, (fill, line), Lift::Card);
 }
 
 /// Whether a name and its value at the right leave the name `MIN_NAME_ROOM` beside the value.
@@ -125,7 +120,7 @@ fn bar_card(ui: &mut Ui, width: f32, stack: bool, card: &BarCard) {
     painter.rect_filled(track, CornerRadius::same(3), brand::item_line());
     let fill =
         Rect::from_min_size(track.min, vec2(track.width() * card.fraction.clamp(0.0, 1.0), BAR_H));
-    painter.rect_filled(fill, CornerRadius::same(3), brand::teal());
+    light::bar(painter, fill, brand::teal());
     for (index, text) in rows.into_iter().enumerate() {
         let top = track.bottom() + INNER_GAP - 2.0 + index as f32 * DETAIL_H;
         let row = Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), DETAIL_H));

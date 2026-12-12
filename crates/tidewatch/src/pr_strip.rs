@@ -10,6 +10,7 @@ use tidewatch_core::pr_status::{Decision, State, Summary, SummaryChecks, Tone};
 use tidewatch_core::prefs::{AutoJob, GithubPrefs, PrMode};
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::pr_card_model::Icon;
 use crate::pr_cards_view::paint_icon;
 use crate::pr_watch::SLOW_SECS;
@@ -155,13 +156,7 @@ fn mode_help(mode: PrMode) -> &'static str {
 pub(crate) fn show(ui: &mut Ui, band: Rect, strip: &Strip<'_>) -> Option<Action> {
     let card = Rect::from_center_size(band.center(), vec2(band.width() - 2.0 * INSET, CARD_H));
     let painter = ui.painter().clone();
-    painter.rect(
-        card,
-        CornerRadius::same(10),
-        brand::card(),
-        Stroke::new(1.0, brand::card_line()),
-        StrokeKind::Inside,
-    );
+    light::raised(&painter, card, 10, (brand::card(), brand::card_line()), Lift::Card);
     let summary = strip.summary;
     let y = card.center().y;
     let icon = match summary.state {

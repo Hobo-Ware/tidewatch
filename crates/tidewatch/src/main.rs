@@ -94,6 +94,7 @@ mod hotkey;
 mod house_style_scan;
 mod house_style_view;
 mod image_paste;
+mod inline_code;
 mod job_glue;
 mod job_model;
 mod job_view;

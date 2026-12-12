@@ -2,15 +2,15 @@
 
 use std::sync::Arc;
 
-use egui::{
-    Color32, CornerRadius, CursorIcon, Galley, Id, Rect, Sense, Stroke, StrokeKind, Ui, vec2,
-};
+use egui::{Color32, CursorIcon, Galley, Id, Rect, Sense, Ui, vec2};
 use tidewatch_core::agents::Level;
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::new_tab::level_hint;
-use crate::screen_kit::{Size, TEXT_BODY, TEXT_TAG, body, heading};
+use crate::screen_kit::{TEXT_BODY, TEXT_TAG, body, heading};
 
+const RADIUS: u8 = 10;
 const COUNT: usize = Level::ALL.len();
 const PAD_X: f32 = 10.0;
 const PAD_Y: f32 = 8.0;
@@ -106,13 +106,23 @@ pub(crate) fn show(
         } else {
             brand::muted()
         };
-        ui.painter().rect(
+        let warm = light::ease(ui.ctx(), response.id.with("warm"), response.hovered() && !on);
+        let lit = light::ease(ui.ctx(), response.id.with("lit"), on);
+        let ink = tone.unwrap_or_else(brand::teal);
+        let rest = brand::segment_line().lerp_to_gamma(brand::field_line(), warm);
+        light::glow(ui.painter(), rect, RADIUS, ink, lit * 0.6);
+        light::raised(
+            ui.painter(),
             rect,
-            CornerRadius::same(Size::Compact.radius()),
-            if on { brand::segment_on() } else { brand::segment() },
-            Stroke::new(1.0, if on { brand::teal() } else { brand::segment_line() }),
-            StrokeKind::Inside,
+            RADIUS,
+            (brand::card(), rest.lerp_to_gamma(ink, lit)),
+            if warm > 0.5 { Lift::Hover } else { Lift::Card },
         );
+        if lit > 0.0 {
+            let inside = rect.shrink(1.0);
+            let light = light::tint(inside, f32::from(RADIUS) - 1.0, ink, 0.12 * lit);
+            ui.painter().add(light);
+        }
         let [name, hint] = texts(ui, level, rect.width(), (name_ink, hint_ink));
         let at = rect.min + vec2(PAD_X, PAD_Y);
         let below = at + vec2(0.0, name.size().y + LINE_GAP);

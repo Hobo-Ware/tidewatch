@@ -2,9 +2,10 @@
 //! run, how many finished, Hide) and a row per agent. It only draws; the caller keeps whether it
 //! is folded or opened and carries out what it asks for.
 
-use egui::{Align2, CornerRadius, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, CursorIcon, Id, Rect, Sense, Ui, pos2, vec2};
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::reader_view::{INSET, ellipsized};
 use crate::screen_kit::{
     TEXT_SECONDARY, TEXT_TAG, TagFill, body, mono, paint_tag, selection_row, tag_width,
@@ -98,14 +99,7 @@ pub(crate) fn show(ui: &mut Ui, band: Rect, facts: Facts<'_>) -> Vec<Out> {
         pos2(band.left() + INSET, band.top() + OUTER),
         pos2(band.right() - INSET, band.bottom() - OUTER),
     );
-    let radius = CornerRadius::same(RADIUS);
-    ui.painter().rect_filled(card, radius, brand::item());
-    ui.painter().rect_stroke(
-        card,
-        radius,
-        Stroke::new(1.0, brand::item_line()),
-        StrokeKind::Inside,
-    );
+    light::raised(ui.painter(), card, RADIUS, (brand::card(), brand::card_line()), Lift::Card);
     let inner = Rect::from_min_max(
         pos2(card.left() + PAD, card.top()),
         pos2(card.right() - PAD, card.bottom()),

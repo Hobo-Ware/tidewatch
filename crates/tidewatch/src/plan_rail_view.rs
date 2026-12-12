@@ -3,11 +3,12 @@
 //! every other step. A finished step of the current stage says on one line whether Tidewatch
 //! checked it or the agent claims it, and by what.
 
-use egui::{Color32, CornerRadius, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use egui::{Color32, Painter, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 use tidewatch_core::progress::Mark;
 use tidewatch_core::text::squash;
 
 use crate::brand;
+use crate::light;
 use crate::link_text::{Laid, Text};
 use crate::panel_blocks::{self, Proof};
 use crate::plan_rail::{Compact, Full, Node, Rail, Step};
@@ -30,7 +31,7 @@ const MIN_TEXT_W: f32 = 60.0;
 const MIN_BESIDE: f32 = 96.0;
 const TAG_GAP: f32 = 8.0;
 const LIT_PAD: f32 = 4.0;
-const EDGE_W: f32 = 2.0;
+const LIT_RADIUS: f32 = 8.0;
 
 fn format(font: egui::FontId, ink: Color32) -> egui::epaint::text::TextFormat {
     egui::epaint::text::TextFormat::simple(font, ink)
@@ -262,16 +263,11 @@ fn step_row(
             pos2(rect.left(), rect.top() - 2.0),
             pos2(rect.right(), rect.bottom() - ROW_GAP / 2.0),
         );
-        painter.rect_filled(lit, CornerRadius::same(6), brand::item());
-        painter.rect_filled(
-            Rect::from_min_size(lit.min, vec2(EDGE_W, lit.height())),
-            CornerRadius::same(1),
-            brand::teal(),
-        );
+        painter.add(light::tint(lit, LIT_RADIUS, brand::teal(), 0.14));
     }
     let mark_at = pos2(rect.left() + MARK_X, rect.top() + 10.0);
     if step.lit || shown == Mark::Doing {
-        painter.circle_filled(mark_at, 3.5, column.ink(brand::teal()));
+        light::dot(&painter, mark_at, 3.5, column.ink(brand::teal()));
     } else {
         paint_mark(&painter, mark_at, 14.0, look.mark, facts.time);
     }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Painter, Pos2, Rect,
-    RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, UiBuilder, epaint::text::LayoutJob,
+    RichText, Sense, Shape, Stroke, TextStyle, Ui, UiBuilder, epaint::text::LayoutJob,
     epaint::text::TextFormat, pos2, vec2,
 };
 use tidewatch_core::pr_cards::Card;
@@ -13,6 +13,7 @@ use tidewatch_core::pr_prompt::Message;
 use tidewatch_core::pr_status::SummaryChecks;
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::pr_card_model::{
     self as model, Block, Bubble, Button, CardAction, Context, Icon, Ink, JobLine, Look, Model,
 };
@@ -344,7 +345,7 @@ fn bars(ui: &mut Ui, done: usize, total: usize) {
         ui.painter().rect_filled(bar, CornerRadius::same(2), brand::item_line());
         let (fill, share) = if n < done { (brand::green(), 1.0) } else { (brand::amber(), 0.4) };
         let lit = Rect::from_min_size(bar.min, vec2(bar.width() * share, 4.0));
-        ui.painter().rect_filled(lit, CornerRadius::same(2), fill);
+        light::bar(ui.painter(), lit, fill);
     }
 }
 
@@ -508,13 +509,7 @@ fn confirm_row(
 fn paused_row(ui: &mut Ui, text: &str, fix: Option<&str>) {
     let (rect, _) = ui.allocate_exact_size(vec2(card_width(ui), 52.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(8),
-        brand::item(),
-        Stroke::new(1.0, brand::item_line()),
-        StrokeKind::Inside,
-    );
+    light::raised(painter, rect, 10, (brand::card(), brand::card_line()), Lift::Card);
     let boxed = Rect::from_center_size(
         pos2(rect.left() + 14.0 + ICON_BOX / 2.0, rect.center().y),
         vec2(ICON_BOX, ICON_BOX),
