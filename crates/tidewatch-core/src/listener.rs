@@ -4,7 +4,8 @@
 //! - `POST /hook/<agent>` takes a hook payload and emits [`TabEvent::Hook`] when it carries a status.
 //!   Claude's `PermissionRequest` is also held as [`TabEvent::Permission`] until the owner decides.
 //! - `POST /github/<repo token>` takes a repo's GitHub webhook deliveries ([`crate::github_hooks`]): no bearer, the path token and the signature are the check.
-//! - `POST /mcp` is the Tidewatch MCP server ([`crate::mcp`]); `GET` and the other methods get 405.
+//! - `POST /mcp` is the Tidewatch MCP server ([`crate::mcp`]). `GET /mcp` is its event stream, which
+//!   tells an agent that its tool list changed after an update; the other methods get 405.
 //! - Every request needs `Authorization: Bearer <token>`. Tokens are per tab: [`Listener::register_tab`]
 //!   makes one, [`Listener::unregister_tab`] revokes it. Anything else is 401, including unknown paths.
 //!
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::agents::Level;
 use crate::avatar_ask::{self, Face};
 use crate::avatar_store;
 use crate::background;
@@ -36,7 +38,7 @@ use crate::context_refresh::{self, Why};
 use crate::events::{Repaint, RepoMessage, TabEvent, TabMessage};
 use crate::github_hooks::{self, Answer, GithubHooks, RepoHook};
 use crate::launch::HookListener;
-use crate::mcp::{AskWait, McpReply, ToolCtx, handle_post};
+use crate::mcp::{AskWait, McpReply, Offer, TOOLS_CHANGED, ToolCtx, handle_post};
 use crate::paths::{
     TidewatchPaths, avatar_asked_file_beside, avatar_file_beside, progress_file_beside,
 };
@@ -53,8 +55,9 @@ const HOOK_BIND: &str = "127.0.0.1:0";
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_LINE_BYTES: usize = 1024;
-const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS: usize = 256;
 const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+const STREAM_PING: Duration = Duration::from_mins(1);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const TOKEN_BYTES: usize = 16;
 const PORT_RETRY: Duration = Duration::from_millis(50);
@@ -72,6 +75,8 @@ pub struct TabRegistration {
     /// The repository the tab belongs to, and the tab's state name: together they pick `notes.json`.
     pub repo: PathBuf,
     pub tab: String,
+    /// The permission level the agent starts with. It decides which tools the tab gets.
+    pub level: Level,
     /// Stamped on every message the token's holder sends. A tab that starts a new agent in place of
     /// the old one registers again with a higher number, so the app can tell the old agent's late
     /// messages apart. Tabs that never swap their agent use 0.
@@ -90,6 +95,29 @@ pub struct Credential {
     /// Missing in a credential an older version saved: `get_workflow` then reads the defaults.
     #[serde(default)]
     pub repo: PathBuf,
+    /// Missing in a credential an older version saved: new commands then ask first.
+    #[serde(default = "ask_level")]
+    pub level: Level,
+    /// The tool list the agent loaded, see [`Offer::fingerprint`]. Empty for an older version.
+    #[serde(default)]
+    pub tools: String,
+    /// The Tidewatch version that launched the agent. Empty for an older version.
+    #[serde(default)]
+    pub launched_by: String,
+}
+
+impl Credential {
+    /// The agent runs with the arguments and launch text of another Tidewatch version.
+    #[must_use]
+    pub fn is_outdated(&self) -> bool {
+        self.launched_by != VERSION
+    }
+}
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn ask_level() -> Level {
+    Level::Ask
 }
 
 struct Entry {
@@ -98,6 +126,26 @@ struct Entry {
     agent: String,
     notes_file: PathBuf,
     repo: PathBuf,
+    level: Level,
+    /// The fingerprint of the tool list the agent holds.
+    tools: Mutex<String>,
+    launched_by: String,
+}
+
+impl Entry {
+    fn fingerprint(&self) -> String {
+        Offer { agent: &self.agent, level: self.level }.fingerprint()
+    }
+
+    /// Whether the agent still holds another version's tool list. Asking marks it as told, so the
+    /// agent hears about the change once.
+    fn take_tools_changed(&self) -> bool {
+        let today = self.fingerprint();
+        let mut held = self.tools.lock().unwrap_or_else(PoisonError::into_inner);
+        let changed = *held != today;
+        *held = today;
+        changed
+    }
 }
 
 struct Shared {
@@ -109,6 +157,7 @@ struct Shared {
     ask_timeout_ms: AtomicU64,
     away: AtomicBool,
     kept_awake: AtomicBool,
+    stopped: AtomicBool,
     avatar_ask_lock: Mutex<()>,
     avatar_ask_exempt: Mutex<HashSet<u64>>,
     service_lines: Mutex<HashMap<u64, String>>,
@@ -252,6 +301,7 @@ impl Listener {
             resumes_due: Mutex::new(HashMap::new()),
             away: AtomicBool::new(false),
             kept_awake: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             ask_timeout_ms: AtomicU64::new(
                 u64::try_from(ASK_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
             ),
@@ -286,12 +336,16 @@ impl Listener {
     /// that already has a token revokes the old one.
     pub fn register_tab(&self, registration: TabRegistration) -> HookListener {
         let token = new_token();
+        let tools = Offer { agent: &registration.agent, level: registration.level }.fingerprint();
         let entry = Arc::new(Entry {
             tab_id: registration.tab_id,
             generation: registration.generation,
             agent: registration.agent,
             notes_file: self.paths.notes_file(&registration.repo, &registration.tab),
             repo: registration.repo,
+            level: registration.level,
+            tools: Mutex::new(tools),
+            launched_by: VERSION.to_owned(),
         });
         let mut tabs = self.shared.tabs.lock().unwrap_or_else(PoisonError::into_inner);
         tabs.retain(|_, existing| existing.tab_id != entry.tab_id);
@@ -309,6 +363,9 @@ impl Listener {
             agent: entry.agent.clone(),
             notes_file: entry.notes_file.clone(),
             repo: entry.repo.clone(),
+            level: entry.level,
+            tools: entry.tools.lock().unwrap_or_else(PoisonError::into_inner).clone(),
+            launched_by: entry.launched_by.clone(),
         })
     }
 
@@ -321,6 +378,9 @@ impl Listener {
             agent: credential.agent.clone(),
             notes_file: credential.notes_file.clone(),
             repo: credential.repo.clone(),
+            level: credential.level,
+            tools: Mutex::new(credential.tools.clone()),
+            launched_by: credential.launched_by.clone(),
         });
         let mut tabs = self.shared.tabs.lock().unwrap_or_else(PoisonError::into_inner);
         tabs.retain(|_, existing| existing.tab_id != tab_id);
@@ -361,6 +421,7 @@ impl Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.shared.stopped.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(self.addr);
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
@@ -432,6 +493,10 @@ fn serve(shared: &Shared, stream: TcpStream) {
     loop {
         match read_request(&mut conn, &|head| authorised(shared, head)) {
             Ok(request) => {
+                if let Some(token) = stream_token(shared, &request) {
+                    hold_event_stream(shared, &token, &mut conn.stream);
+                    break;
+                }
                 let response = route(shared, &request, &conn.stream);
                 if write_response(&mut conn.stream, &response, request.keep_alive).is_err()
                     || !request.keep_alive
@@ -449,6 +514,40 @@ fn serve(shared: &Shared, stream: TcpStream) {
     let _ = conn.stream.shutdown(Shutdown::Both);
 }
 
+/// The tab token of a request for the event stream: `GET /mcp` from a client that reads one.
+fn stream_token(shared: &Shared, request: &Request) -> Option<String> {
+    let asks = request.method == "GET" && request.path.split('?').next() == Some("/mcp");
+    let token = request.bearer.as_deref().filter(|_| asks && request.takes_events)?;
+    shared.entry(token).map(|_| token.to_owned())
+}
+
+/// Keeps an agent's event stream open until it hangs up or its tab is gone. The one event it
+/// carries is the change of the tool list, sent when the agent holds another version's list.
+fn hold_event_stream(shared: &Shared, token: &str, stream: &mut TcpStream) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: ready\n\n";
+    let changed = shared.entry(token).is_some_and(|entry| entry.take_tools_changed());
+    let news = if changed { sse_event(TOOLS_CHANGED) } else { String::new() };
+    let _ = stream.set_read_timeout(Some(STREAM_PING));
+    let mut open = stream.write_all(format!("{head}{news}").as_bytes()).is_ok();
+    let mut ignored = [0u8; 256];
+    while open {
+        open = match stream.read(&mut ignored) {
+            Ok(read) => read > 0,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => true,
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+                !shared.stopped.load(Ordering::SeqCst)
+                    && shared.entry(token).is_some()
+                    && stream.write_all(b": still here\n\n").is_ok()
+            }
+            Err(_) => false,
+        };
+    }
+}
+
+fn sse_event(json: &str) -> String {
+    format!("data: {json}\n\n")
+}
+
 struct Request {
     method: String,
     path: String,
@@ -457,6 +556,7 @@ struct Request {
     signature: Option<String>,
     body: Vec<u8>,
     keep_alive: bool,
+    takes_events: bool,
 }
 
 struct Response {
@@ -724,6 +824,7 @@ fn mcp_route(shared: &Shared, entry: &Entry, request: &Request, stream: &TcpStre
     let workflow = || workflow_detect::profile_for(&shared.paths, &entry.repo);
     let ctx = ToolCtx {
         agent: &entry.agent,
+        level: entry.level,
         notes_file: &entry.notes_file,
         notes_lock: &shared.notes_lock,
         progress_file: &progress_file,
@@ -735,10 +836,30 @@ fn mcp_route(shared: &Shared, entry: &Entry, request: &Request, stream: &TcpStre
         },
         workflow: &workflow,
     };
+    if asks_for(&request.body, "tools/list") {
+        entry.take_tools_changed();
+    }
     match handle_post(&request.body, &ctx, &|event| shared.emit(entry, event)) {
+        McpReply::Json(body)
+            if request.takes_events
+                && asks_for(&request.body, "tools/call")
+                && entry.take_tools_changed() =>
+        {
+            Response {
+                content_type: "text/event-stream",
+                body: format!("{}{}", sse_event(TOOLS_CHANGED), sse_event(&body)),
+                ..Response::empty(200)
+            }
+        }
         McpReply::Json(body) => Response::json(200, body),
         McpReply::Accepted => Response::empty(202),
     }
+}
+
+fn asks_for(body: &[u8], method: &str) -> bool {
+    serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|message| {
+        message.get("method").and_then(serde_json::Value::as_str) == Some(method)
+    })
 }
 
 enum Fail {
@@ -802,6 +923,7 @@ struct Head {
     github_event: Option<String>,
     signature: Option<String>,
     keep_alive: bool,
+    accept: String,
 }
 
 fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, Fail> {
@@ -828,6 +950,7 @@ fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, Fail> {
         github_event: None,
         signature: None,
         keep_alive: parsed.version == Some(1),
+        accept: String::new(),
     };
     for header in parsed.headers.iter() {
         let value = String::from_utf8_lossy(header.value);
@@ -847,6 +970,7 @@ fn parse_head(buf: &[u8]) -> Result<Option<(Head, usize)>, Fail> {
                 head.chunked = true;
             }
             "expect" => head.expect_continue = value.eq_ignore_ascii_case("100-continue"),
+            "accept" => head.accept.push_str(&value.to_ascii_lowercase()),
             "authorization" => head.bearer = bearer_token(value).map(str::to_owned),
             "x-github-event" => head.github_event = Some(value.to_owned()),
             "x-hub-signature-256" => head.signature = Some(value.to_owned()),
@@ -908,6 +1032,7 @@ fn read_request(conn: &mut Conn, authorised: &dyn Fn(&Head) -> bool) -> Result<R
         signature: head.signature,
         body,
         keep_alive: head.keep_alive,
+        takes_events: head.accept.contains("text/event-stream"),
     })
 }
 
@@ -1008,6 +1133,7 @@ mod tests {
             github: GithubHooks::new().0,
             ask_timeout_ms: AtomicU64::new(1000),
             away: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             kept_awake: AtomicBool::new(false),
         });
         let server = TcpListener::bind(HOOK_BIND).unwrap();
@@ -1032,6 +1158,9 @@ mod tests {
                 agent: "claude".into(),
                 notes_file: self.paths.notes_file(Path::new("/work/web"), tab),
                 repo: PathBuf::from("/work/web"),
+                level: Level::Auto,
+                tools: Mutex::new(Offer { agent: "claude", level: Level::Auto }.fingerprint()),
+                launched_by: VERSION.into(),
             });
             self.shared.tabs.lock().unwrap().insert(token.clone(), entry);
             token
@@ -1046,6 +1175,7 @@ mod tests {
                 signature: None,
                 body: body.as_bytes().to_vec(),
                 keep_alive: true,
+                takes_events: false,
             };
             route(&self.shared, &request, &self.peer)
         }

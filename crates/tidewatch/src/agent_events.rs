@@ -263,6 +263,7 @@ mod tests {
                 agent: "claude".into(),
                 repo: "/work/web".into(),
                 tab: "otter".into(),
+                level: tidewatch_core::agents::Level::Auto,
                 generation: 2,
             });
         let credential = old.credential_of(4).unwrap();

@@ -80,6 +80,7 @@ fn run_open(spec: &OpenSpec) -> Result<Opened, OpenFailure> {
             agent: request.agent.id.clone(),
             repo: repo.clone(),
             tab: tab_key.clone(),
+            level: request.spec.level,
             generation: 0,
         })
     });

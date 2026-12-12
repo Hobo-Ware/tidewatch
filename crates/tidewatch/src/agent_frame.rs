@@ -578,6 +578,7 @@ mod tests {
                     agent: "claude".into(),
                     repo: home.path().join("web"),
                     tab: "brave-otter".into(),
+                    level: tidewatch_core::agents::Level::Auto,
                     generation: 0,
                 })
                 .token;
@@ -608,6 +609,7 @@ mod tests {
                     agent: "claude".into(),
                     repo: home.path().join("web"),
                     tab: "brave-otter".into(),
+                    level: tidewatch_core::agents::Level::Auto,
                     generation: 0,
                 })
                 .token;

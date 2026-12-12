@@ -38,6 +38,9 @@ fn credential(token: &str) -> Credential {
         agent: "claude".into(),
         notes_file: PathBuf::from("/home/.tidewatch/.state/web-abc123/otter/notes.json"),
         repo: PathBuf::from("/work/web"),
+        level: Level::Edits,
+        tools: "0011223344556677".into(),
+        launched_by: "0.4.17".into(),
     }
 }
 
