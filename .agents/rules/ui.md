@@ -33,6 +33,10 @@ Current primitives (`widgets.rs`):
 - `text_field(ui, &mut String, hint, width, color) -> Response` - the one text input: uniform
   15pt font, theme-colored field bg, `Margin::symmetric(8,6)`. `color` tints typed text.
 - `screen_kit::Size` (`Tag` 20 px, `Compact` 28 px, `Regular` 32 px) and the `TEXT_*` scale (12, 13, 14, 16, 22): the one place that defines a control's height, text size, padding and corner radius; a button, chip, tag or pill takes its size from it and never sets its own (`paint_tag` for read-only labels).
+- `light.rs` - depth and light on every surface: `raised` or `lit_frame` for a card (with a `Lift`),
+  `glow` for focus and the one lit control, `wash` for a card in a status color, `dot` for a status
+  light, `bar` for a progress fill, `ease` and `slide` for motion. A card never draws its own shadow
+  or gradient, buttons stay outlines, and no row or card gets a colored edge bar.
 - `action_button(ui, label, primary) -> Response` - dialog buttons; `primary` fills accent.
 - `icon_button(ui, icon, tip)` / `icon_toggle(ui, icon, active, tip)` - tab-bar/toolbar icons
   (fixed `ICON_BTN_W`, glyph painted centered).
