@@ -330,6 +330,12 @@ impl Reader {
         self.link = Link::Found;
     }
 
+    /// Takes over what the owner typed in `old` and has not sent: the reply box and the held line.
+    pub(crate) fn keep_unsent(&mut self, old: Self) {
+        self.view.reply = old.view.reply;
+        self.view.line = old.view.line;
+    }
+
     pub(crate) fn needs_start(&self) -> bool {
         self.link == Link::Idle && self.feed.is_none()
     }

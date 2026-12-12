@@ -442,6 +442,7 @@ mod tests {
                 "Keyboard shortcuts",
                 "Amphetamine",
                 "Toggle away",
+                "Restart agent",
                 "Switch to tab 2: calm-comet",
                 "Switch to tab 3: brave-otter",
                 "Open repo...",

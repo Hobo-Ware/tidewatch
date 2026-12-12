@@ -26,6 +26,7 @@ On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or A
 | Next agent that needs you | `Cmd+Shift+N` | `Ctrl+Shift+N` |
 | Next shell tab | `Cmd+Shift+]` | `Ctrl+Shift+]` |
 | Previous shell tab | `Cmd+Shift+[` | `Ctrl+Shift+[` |
+| Restart agent | palette only | palette only |
 
 ## View
 

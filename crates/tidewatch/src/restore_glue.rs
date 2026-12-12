@@ -175,6 +175,11 @@ impl Host {
         restore_jobs::save_restore_switch(paths.clone(), on);
     }
 
+    /// Restarts a tab's agent: see [`restore_jobs::replace`].
+    pub(crate) fn replace(&self, ctx: &egui::Context, old: impl Send + 'static, spec: ReopenSpec) {
+        restore_jobs::replace(&self.jobs, ctx, old, spec);
+    }
+
     /// True until the saved tabs are back (or there were none to bring back).
     pub(crate) fn settled(&self) -> bool {
         self.phase == Phase::Settled

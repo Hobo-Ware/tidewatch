@@ -214,6 +214,7 @@ mod repo_base;
 mod repo_close;
 mod repo_terminal;
 mod report_reminder;
+mod restart_agent;
 mod restore_glue;
 mod restore_jobs;
 mod review;
