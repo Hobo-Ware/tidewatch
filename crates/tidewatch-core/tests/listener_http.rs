@@ -1002,10 +1002,11 @@ fn a_held_claude_permission_request_answers_with_what_the_owner_decided() {
     let status = h.next_event();
     let TabEvent::Hook(status) = status.event else { panic!("the status comes first") };
     assert!(matches!(status.kind, HookKind::ToolPermission(_)));
-    let TabEvent::Permission { key, tool, input, reply } = h.next_event().event else {
+    let TabEvent::Permission { key, tool, input, reply, always } = h.next_event().event else {
         panic!("not a held permission")
     };
     assert_eq!(tool, "AskUserQuestion");
+    assert_eq!(always, None, "Claude suggested no rule");
     assert!(key.starts_with("AskUserQuestion\n"));
     std::thread::sleep(Duration::from_millis(700));
     assert!(!waiting.is_finished(), "the hook is held until the owner decides");
@@ -1017,6 +1018,28 @@ fn a_held_claude_permission_request_answers_with_what_the_owner_decided() {
     assert_eq!(decision["updatedInput"]["answers"], json!({"Where?": "Live"}));
     assert_eq!(decision["updatedInput"]["questions"], input["questions"]);
     assert!(!reply.send(Decision::Allow), "the request is over");
+}
+
+#[test]
+fn always_answers_the_held_request_with_the_rule_claude_suggested() {
+    let h = Harness::start();
+    let hook = h.register(25, "tab-perm-always");
+    let npm = include_str!("fixtures/claude_permission_requests.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|request| request["tool_input"]["command"] == "npm install --dry-run ./nothing")
+        .unwrap();
+    let waiting = permission_in_background(&h, &hook.token, "claude", &npm);
+    let _status = h.next_event();
+    let TabEvent::Permission { always, reply, .. } = h.next_event().event else {
+        panic!("not held")
+    };
+    let always = always.expect("Claude suggested a rule");
+    assert_eq!(always.label(), "Always: npm install *");
+    assert!(reply.send(always.decision()));
+    let decision = &waiting.join().unwrap().json()["hookSpecificOutput"]["decision"];
+    assert_eq!(decision["behavior"], "allow");
+    assert_eq!(decision["updatedPermissions"], npm["permission_suggestions"]);
 }
 
 #[test]

@@ -42,7 +42,7 @@ use crate::mcp::{AskWait, McpReply, Offer, TOOLS_CHANGED, ToolCtx, handle_post};
 use crate::paths::{
     TidewatchPaths, avatar_asked_file_beside, avatar_file_beside, progress_file_beside,
 };
-use crate::permission_answer::{self, PermissionReply};
+use crate::permission_answer::{self, Always, PermissionReply};
 use crate::prompt_answer;
 use crate::status::{parse_hook, scheduled_from_hook, tool_key_of};
 use crate::workflow_detect;
@@ -684,7 +684,8 @@ fn permission_reply(
     let (sender, receiver) = channel();
     let reply = PermissionReply::new(sender);
     let end = reply.end_mark();
-    shared.emit(entry, TabEvent::Permission { key, tool, input: input.clone(), reply });
+    let always = Always::from_payload(payload);
+    shared.emit(entry, TabEvent::Permission { key, tool, input: input.clone(), always, reply });
     let hold = Duration::from_millis(shared.ask_timeout_ms.load(Ordering::SeqCst));
     let started = Instant::now();
     let answer = loop {

@@ -275,7 +275,14 @@ pub(crate) fn draw(
     account: Option<&str>,
 ) -> Vec<Action> {
     let Some(agent) = pane.agent.as_mut() else { return Vec::new() };
-    let prompt = prompt_waiting(agent);
+    let prompt =
+        if dev.permission.is_some() { Some(Prompt::Permission) } else { prompt_waiting(agent) };
+    let held = dev
+        .permission
+        .as_ref()
+        .or_else(|| agent.reader.held_permission())
+        .filter(|_| prompt == Some(Prompt::Permission))
+        .cloned();
     let ready = (agent.first_prompt == FirstPrompt::Awaiting)
         .then_some(Ready { profile: &agent.agent_name, agent_id: &agent.run.agent_id });
     let root = pane.worktree.as_ref().map(|worktree| worktree.path.as_path());
@@ -296,6 +303,7 @@ pub(crate) fn draw(
         tab,
         source: agent.reader.source(),
         prompt,
+        held: held.as_ref(),
         ready,
         root,
         review,
@@ -483,6 +491,7 @@ pub(crate) fn note(ui: &mut Ui, area: Rect, note: Note) {
     });
 }
 
+const ALWAYS_TOO_LATE: &str = "Claude no longer takes that answer here. Open the terminal.";
 const BACK_TO_READER: &str = "Back to Reader";
 
 /// The note over the terminal after a slash command opened a dialog there. True when Back to
@@ -556,6 +565,10 @@ pub(crate) fn apply(
                 if let Some(agent) = found.pane.agent.as_mut()
                     && permission_by_hook(agent, answer, now)
                 {
+                    continue;
+                }
+                if answer == reader_keys::Answer::Always {
+                    toast = Some(ALWAYS_TOO_LATE.to_owned());
                     continue;
                 }
                 if source == Some(Source::Claude) {
@@ -1135,7 +1148,7 @@ fn permission_by_hook(agent: &mut AgentTab, answer: reader_keys::Answer, now: f6
         .reader
         .held_permission()
         .filter(|held| !held.is_question())
-        .is_some_and(|held| held.send(choice::permission_decision(answer)));
+        .is_some_and(|held| held.decision(answer).is_some_and(|decision| held.send(decision)));
     if sent {
         agent.reader.let_go_permission();
         agent.reader.mark_answered();
@@ -1150,7 +1163,7 @@ mod tests {
 
     use super::*;
     use std::sync::mpsc::channel;
-    use tidewatch_core::permission_answer::{DENIED_TEXT, Decision, QUESTION_TOOL};
+    use tidewatch_core::permission_answer::{Always, DENIED_TEXT, Decision, QUESTION_TOOL};
     use tidewatch_core::question::{AskReply, Given, Held, QuestionOption, Select};
 
     use crate::agent_run::AgentRun;
@@ -2356,13 +2369,25 @@ mod tests {
         ]})
     }
 
+    fn offered_rule() -> Option<Always> {
+        Always::from_payload(&serde_json::json!({"permission_suggestions": [
+            {"type": "addRules", "behavior": "allow", "destination": "localSettings",
+             "rules": [{"toolName": "Bash", "ruleContent": "rm *"}]}
+        ]}))
+    }
+
     fn hold<T>(
         pane: &mut Pane<T>,
         tool: &str,
         input: &serde_json::Value,
     ) -> std::sync::mpsc::Receiver<Decision> {
         let (sender, receiver) = channel();
-        let held = HeldPermission::new(format!("{tool}\nkey"), tool, input, Held::new(sender));
+        let held = HeldPermission::new(
+            format!("{tool}\nkey"),
+            (tool, input),
+            offered_rule(),
+            Held::new(sender),
+        );
         pane.agent.as_mut().unwrap().reader.hold_permission(held);
         receiver
     }
@@ -2447,6 +2472,7 @@ mod tests {
         let bash = serde_json::json!({"command": "rm -rf build"});
         for (answer, want) in [
             (Answer::Allow, Decision::Allow),
+            (Answer::Always, offered_rule().unwrap().decision()),
             (Answer::Deny, Decision::Deny { message: DENIED_TEXT.into(), interrupt: true }),
         ] {
             let (mut tabs, id, mut flow) = agent_in(AgentStatus::NeedsYou(Reason::Permission));
@@ -2469,6 +2495,18 @@ mod tests {
         assert!(questions.try_recv().is_err(), "a question is never allowed blind");
         drop(hold(pane, "Bash", &bash));
         assert!(!permission_by_hook(pane.agent.as_mut().unwrap(), Answer::Allow, 5.0));
+    }
+
+    #[test]
+    fn always_after_claude_stopped_waiting_types_nothing_and_says_so() {
+        use crate::reader_keys::Answer;
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::NeedsYou(Reason::Permission));
+        drop(hold(&mut tabs.get_mut(id).unwrap().pane, "Bash", &serde_json::json!({})));
+        let ctx = Context::default();
+        let toast =
+            apply(vec![Action::Answer(Answer::Always)], &mut tabs, id, &mut flow, &ctx, 5.0);
+        assert_eq!(toast.as_deref(), Some(ALWAYS_TOO_LATE));
+        assert!(!tabs.agent_mut(id).unwrap().reader.prompt_answered());
     }
 
     #[test]

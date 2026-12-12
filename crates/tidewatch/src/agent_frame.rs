@@ -153,11 +153,11 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
         TabEvent::Services(call) => {
             Some(Follow::Services { tab: message.tab_id, call: call.clone() })
         }
-        TabEvent::Permission { key, tool, input, reply } => {
+        TabEvent::Permission { key, tool, input, always, reply } => {
             agent.reader.hold_permission(HeldPermission::new(
                 key.clone(),
-                tool,
-                input,
+                (tool, input),
+                always.clone(),
                 reply.clone(),
             ));
             None
@@ -403,6 +403,7 @@ mod tests {
                 key: key.clone(),
                 tool: "Bash".into(),
                 input: serde_json::json!({"command": "ls"}),
+                always: None,
                 reply: tidewatch_core::question::Held::new(sender),
             },
         };
