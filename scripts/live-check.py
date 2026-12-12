@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks, against the installed Claude Code, the behaviour Tidewatch relies on.
 
-Run it from a folder Claude already trusts: scripts/live-check.py [folder]
+Run it from a folder Claude already trusts: scripts/live-check.py [folder] [--messages 100]
 It starts a real `claude --model haiku` with only Read and `sleep`, prints one PASS or FAIL line per
 claim and exits 1 on a FAIL, or 2 when the checks could not run.
 """
@@ -16,6 +16,7 @@ import re
 import select
 import signal
 import struct
+import subprocess
 import sys
 import tempfile
 import termios
@@ -26,7 +27,8 @@ PIECE_CHARS = 200
 PIECE_GAP = 0.005
 PASTE_GAP = 0.3
 ENTER_DELAY = 0.5
-HOOKS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]
+HOOKS = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop"]
+ALLOWED_BY_HOOK = "touch allowed-by-hook.txt"
 INTERRUPT_LINE = "[Request interrupted by user"
 
 
@@ -34,21 +36,32 @@ def record_hook(folder):
     payload = json.load(sys.stdin)
     with open(pathlib.Path(folder) / "events.jsonl", "a") as log:
         log.write(json.dumps({"at": time.time(), "payload": payload}) + "\n")
+    asks = payload["hook_event_name"] == "PermissionRequest"
+    if asks and payload.get("tool_input", {}).get("command") == ALLOWED_BY_HOOK:
+        decision = {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}
+        print(json.dumps({"hookSpecificOutput": decision}))
+
+
+def clean_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
 
 
 class Claude:
     """One interactive Claude Code in a pty, with every hook logged to a file."""
 
-    def __init__(self, cwd, box):
+    def __init__(self, cwd, box, resume=None):
+        self.cwd, self.box = cwd, box
         self.events_file = pathlib.Path(box) / "events.jsonl"
         command = " ".join(f"'{part}'" for part in [sys.executable, os.path.abspath(__file__), "--hook", str(box)])
         entry = [{"hooks": [{"type": "command", "command": command}]}]
         settings = pathlib.Path(box) / "settings.json"
         settings.write_text(json.dumps({"hooks": {name: entry for name in HOOKS}}))
         args = ["claude", "--model", "haiku", "--setting-sources", "", "--strict-mcp-config"]
+        args += ["--permission-mode", "manual"]
         args += ["--settings", str(settings), "--tools", "Read,Bash"]
         args += ["--allowedTools", "Read,Bash(sleep:*)"]
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+        args += ["--resume", resume] if resume else []
+        env = clean_env()
         env |= {"TERM": "xterm-256color", "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE": "1"}
         self.screen = b""
         self.pid, self.fd = pty.fork()
@@ -106,9 +119,18 @@ class Claude:
     def prompts(self):
         return [row["payload"].get("prompt", "") for row in self.events("UserPromptSubmit")]
 
-    def interrupts(self):
+    def session(self):
+        return self.events()[-1]["payload"]["session_id"]
+
+    def transcript(self):
         paths = [row["payload"].get("transcript_path") for row in self.events()]
-        path = pathlib.Path(paths[-1]) if paths and paths[-1] else None
+        return pathlib.Path(paths[-1]) if paths and paths[-1] else None
+
+    def last_words(self):
+        return self.events("Stop")[-1]["payload"].get("last_assistant_message", "")
+
+    def interrupts(self):
+        path = self.transcript()
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path and path.exists() else []
         texts = [json.dumps(row["message"]["content"]) for row in rows if row.get("type") == "user"]
         return sum(INTERRUPT_LINE in text for text in texts)
@@ -196,6 +218,82 @@ def check_esc_writes_the_interrupt_line(claude):
     return len(claude.events()) == events and claude.interrupts() == before + 1
 
 
+def check_permission_hook_answers(claude):
+    """an allow from the PermissionRequest hook runs the command with no key pressed"""
+    made = pathlib.Path(claude.cwd) / "allowed-by-hook.txt"
+    made.unlink(missing_ok=True)
+    stops = len(claude.events("Stop"))
+    claude.send(f"Run exactly this bash command: {ALLOWED_BY_HOOK} . Then reply DONE.")
+    ended = claude.wait("Stop", stops + 1, 60)
+    asked = len(claude.events("PermissionRequest")) > 0
+    there = made.exists()
+    made.unlink(missing_ok=True)
+    return ended and asked and there
+
+
+def check_copy_leaves_the_session_alone(claude):
+    """a read-only copy answers from the conversation and writes nothing into its session file"""
+    path = claude.transcript()
+    before = path.read_bytes()
+    question = "What was the very first word I asked you to reply with? Answer with that word only."
+    command = ["claude", "-p", question, "--resume", claude.session(), "--fork-session"]
+    command += ["--no-session-persistence", "--tools", "Read,Grep,Glob", "--strict-mcp-config"]
+    command += ["--settings", '{"disableAllHooks":true}', "--output-format", "json", "--model", "haiku"]
+    ran = subprocess.run(command, cwd=claude.cwd, env=clean_env(), capture_output=True, text=True, timeout=120)
+    answer, after = json.loads(ran.stdout).get("result", ""), path.read_bytes()
+    untouched = after.startswith(before) and question.encode() not in after
+    if "ONE" not in answer or not untouched:
+        print(f"  the copy said {answer[:200]!r}, session file untouched: {untouched}")
+    return "ONE" in answer and untouched
+
+
+def check_resume_keeps_the_conversation(claude):
+    """--resume opens the same conversation in a new process"""
+    session = claude.session()
+    claude.close()
+    with tempfile.TemporaryDirectory() as box:
+        again = Claude(claude.cwd, box, resume=session)
+        try:
+            again.pump(6)
+            again.send("What was the very first word I asked you to reply with? Answer with that word only.")
+            return again.wait("Stop", 1) and "ONE" in again.last_words() and again.session() == session
+        finally:
+            again.close()
+
+
+def hundred(claude, count):
+    """Sends `count` messages: idle, long, mid-turn and after Esc. Each must get exactly one receipt."""
+    sent = []
+    for n in range(count):
+        kind = ["idle", "long", "mid-turn", "after Esc"][n % 4]
+        filler = "".join(f"\nfiller line {i} of message {n}" for i in range(20)) if kind == "long" else ""
+        text = f"Message {n}: reply with only OK.{filler}"
+        claude.settle()
+        if kind in ("mid-turn", "after Esc"):
+            prompts = len(claude.prompts())
+            sent.append(f"Message {n} start: write 150 words about rain. Use no tools.")
+            claude.send(sent[-1])
+            claude.wait("UserPromptSubmit", prompts + 1, 20)
+            claude.pump(1.5)
+            if kind == "after Esc":
+                claude.write(ESC)
+                claude.pump(1)
+        claude.send(text)
+        sent.append(text)
+        end = time.time() + 20
+        while text not in claude.prompts() and time.time() < end:
+            claude.pump(0.1)
+        got = claude.prompts().count(text)
+        if got != 1:
+            print(f"FAIL message {n} ({kind}): {got} receipts", flush=True)
+    claude.settle()
+    good = sum(claude.prompts().count(text) == 1 for text in sent)
+    extra = len(claude.prompts()) - len(sent)
+    passed = good == len(sent) and extra == 0
+    print("PASS" if passed else "FAIL", f"{good} of {len(sent)} messages got exactly one receipt, {extra} extra")
+    return passed
+
+
 CHECKS = [
     check_receipt_while_idle,
     check_stop_fires,
@@ -203,10 +301,13 @@ CHECKS = [
     check_picture_path_becomes_a_picture,
     check_receipt_mid_turn,
     check_esc_writes_the_interrupt_line,
+    check_permission_hook_answers,
+    check_copy_leaves_the_session_alone,
+    check_resume_keeps_the_conversation,
 ]
 
 
-def main(cwd):
+def main(cwd, count):
     with tempfile.TemporaryDirectory() as box:
         claude = Claude(cwd, box)
         try:
@@ -214,6 +315,8 @@ def main(cwd):
             if claude.needs_trust():
                 print("Claude does not trust this folder yet. Nothing was checked.")
                 return 2
+            if count:
+                return 0 if hundred(claude, count) else 1
             passed = []
             for check in CHECKS:
                 claude.settle()
@@ -228,4 +331,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--hook"]:
         record_hook(sys.argv[2])
     else:
-        sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else os.getcwd()))
+        words = sys.argv[1:]
+        count = int(words.pop(words.index("--messages") + 1)) if "--messages" in words else 0
+        folders = [word for word in words if word != "--messages"]
+        sys.exit(main(folders[0] if folders else os.getcwd(), count))

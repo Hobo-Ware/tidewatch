@@ -474,7 +474,7 @@ mod tests {
         for id in ["claude", "codex", "gemini", "copilot"] {
             let agent = table.get(id).unwrap();
             let sent_back = TurnEnd::of(agent.wiring) == TurnEnd::SentBack;
-            assert_eq!(crate::agents::wakes_itself(id), sent_back, "{id}");
+            assert_eq!(crate::support::of(id).wakes_itself.yes(), sent_back, "{id}");
         }
     }
 

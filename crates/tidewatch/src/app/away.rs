@@ -1,7 +1,7 @@
 //! The window's side of Away: the flip, its saved choice, and what the hook listener is told.
 
-use tidewatch_core::agents::wakes_itself;
 use tidewatch_core::amphetamine::State;
+use tidewatch_core::support;
 
 use tidewatch_core::progress_store;
 use tidewatch_core::sent::{Reason, because};
@@ -34,7 +34,10 @@ impl Tidewatch {
             (tab.id, agent.map(|agent| agent.run.status()))
         }));
         for tab in hearing {
-            let wakes = self.tabs.agent(tab).is_some_and(|agent| wakes_itself(&agent.run.agent_id));
+            let wakes = self
+                .tabs
+                .agent(tab)
+                .is_some_and(|agent| support::of(&agent.run.agent_id).wakes_itself.yes());
             let (text, because) = told(self.away.is_away(), wakes);
             let send = Send::by_hand(&text, Reason::Away, because);
             flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now);
@@ -63,7 +66,12 @@ impl Tidewatch {
             }
             if let Some(secs) = self.away_watch.idle(tab.id, now) {
                 let file = paths.progress_file(&worktree.repo, worktree.name());
-                idle.push((tab.id, secs, file, wakes_itself(&agent.run.agent_id)));
+                idle.push((
+                    tab.id,
+                    secs,
+                    file,
+                    support::of(&agent.run.agent_id).wakes_itself.yes(),
+                ));
             }
         }
         for (tab, secs, file, wakes) in idle {

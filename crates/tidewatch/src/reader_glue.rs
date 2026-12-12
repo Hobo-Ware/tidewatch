@@ -15,6 +15,7 @@ use tidewatch_core::question::{self, Reply};
 use tidewatch_core::question_words;
 use tidewatch_core::sent::{self, Record, because};
 use tidewatch_core::status::{AgentStatus, Reason};
+use tidewatch_core::support;
 use tidewatch_core::transcript::Source;
 
 use crate::agent_avatar::Face;
@@ -329,7 +330,7 @@ pub(crate) fn draw(
         reply_blocked: dev.blocked.or_else(|| reply_blocked(agent).filter(|_| !dev.working)),
         agents: agents.as_ref(),
         account,
-        aside: agent.reader.source() == Some(Source::Claude)
+        aside: support::of_source(agent.reader.source()).just_ask.yes()
             && agent.reader.rows.len() > 0
             && agent.launched.as_ref().is_some_and(|launched| launched.session_id.is_some()),
     };
@@ -405,7 +406,7 @@ pub(crate) fn draw(
     {
         reader.view.begin_edit_held(id);
     }
-    let has_receipts = reader.source() == Some(Source::Claude);
+    let has_receipts = support::of_source(reader.source()).receipts.yes();
     if let Some(text) = dev.take_not_seen() {
         if has_receipts {
             reader.rows.track(&text, now_ms(), None);
@@ -621,7 +622,7 @@ pub(crate) fn apply(
                     toast = Some(ALWAYS_TOO_LATE.to_owned());
                     continue;
                 }
-                if source == Some(Source::Claude) {
+                if support::of_source(source).approvals.yes() {
                     eprintln!(
                         "tidewatch: no held permission request, {} goes as keys",
                         answer.label()
@@ -681,7 +682,7 @@ fn type_reply(
     }
     if let Some(agent) = tabs.agent_mut(tab) {
         let source = agent.reader.source();
-        let has_receipt = source == Some(Source::Claude) && !runs_in_the_cli(text);
+        let has_receipt = support::of_source(source).receipts.yes() && !runs_in_the_cli(text);
         if !is_command(text) && !has_receipt {
             agent.reader.queue_user(text);
         }
@@ -706,13 +707,13 @@ fn offer_reply(
     if prompt_of(status).is_some() {
         return Offer::Wait;
     }
-    let claude = tabs
+    let mid_turn = tabs
         .get(tab)
         .and_then(|found| found.pane.agent.as_ref())
-        .is_some_and(|agent| agent.reader.source() == Some(Source::Claude));
-    let send = if claude { Send::reply(text).mid_turn() } else { Send::reply(text) };
+        .is_some_and(|agent| support::of_source(agent.reader.source()).mid_turn.yes());
+    let send = if mid_turn { Send::reply(text).mid_turn() } else { Send::reply(text) };
     let screen = match tabs.get(tab) {
-        Some(_) if !claude || *status != AgentStatus::Working => Screen::Free,
+        Some(_) if !mid_turn || *status != AgentStatus::Working => Screen::Free,
         Some(_) if flow.enter_pending(tab) => Screen::Typed,
         Some(found) => flow_glue::screen_of(found, Some(status), true),
         None => Screen::Free,
@@ -915,7 +916,7 @@ fn send_now(
 ) -> Option<String> {
     let agent = tabs.agent_mut(tab)?;
     let held = agent.reader.view.line.delete(id)?;
-    let takes_it_mid_turn = agent.reader.source() == Some(Source::Claude);
+    let takes_it_mid_turn = support::of_source(agent.reader.source()).mid_turn.yes();
     if takes_it_mid_turn || !interrupts(agent.run.status()) {
         if type_reply(tabs, flow, tab, &held.text, (ctx, now)) {
             return None;
