@@ -73,3 +73,46 @@ fn no_removed_tool_is_offered() {
         assert!(!offered.contains(tool.name), "{} is offered", tool.name);
     }
 }
+
+#[test]
+fn a_call_to_a_removed_tool_is_answered_with_the_tool_that_took_its_place() {
+    use crate::mcp::tool_definitions;
+    let cases = [
+        ("list_notes", "`notes`", "action \"list\""),
+        ("reply_to_note", "`notes`", "action \"reply\", id, text"),
+        ("set_name", "`update_progress`", "name"),
+        ("set_avatar", "`update_progress`", "icon and color, or svg, and reason"),
+        ("list_services", "`service`", "action \"list\""),
+        ("add_service", "`service`", "action \"add\", name, command, autostart, shared"),
+        ("restart_service", "`service`", "action \"restart\", name"),
+        ("stop_service", "`service`", "action \"stop\", name"),
+        ("service_log", "`service`", "action \"log\", name, lines"),
+        ("stage_done", "`update_progress`", "stages"),
+        ("get_workflow", "launch text", "This repo's workflow"),
+        ("meeseeks_done", "no longer exists", "Nothing took its place"),
+    ];
+    for (tool, place, args) in cases {
+        let said = answer(tool).unwrap();
+        assert!(said.contains(place) && said.contains(args), "{tool}: {said}");
+    }
+    assert_eq!(answer("update_progress"), None);
+    assert_eq!(answer("no_such_tool"), None);
+    let offered = tool_definitions().to_string();
+    for tool in REMOVED {
+        if let Instead::Tool { name, .. } = tool.instead {
+            assert!(offered.contains(&format!("\"name\":\"{name}\"")), "{name} is offered");
+        }
+    }
+}
+
+#[test]
+fn only_an_agent_launched_with_an_old_name_is_told_what_moved() {
+    let told = changes_for("Call `set_name` and `set_avatar` once.\n").unwrap();
+    for tool in REMOVED.iter().filter(|tool| tool.since == "2026-12-12") {
+        assert!(told.contains(&format!("`{}`", tool.name)), "{}: {told}", tool.name);
+    }
+    assert!(told.contains("`reply_to_note` is now `notes` (action \"reply\", id, text)"), "{told}");
+    assert!(!told.contains("stage_done"), "an earlier change is old news: {told}");
+    assert_eq!(told.lines().count(), 1);
+    assert_eq!(changes_for("Send `name` and `icon` with the first report.\n"), None);
+}

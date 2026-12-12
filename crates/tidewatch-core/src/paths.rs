@@ -29,6 +29,12 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
+/// The launch text of the tab's agent, from the tab's `notes.json` path.
+#[must_use]
+pub fn house_style_file_beside(notes_file: &Path) -> PathBuf {
+    notes_file.with_file_name(HOUSE_STYLE_FILE)
+}
+
 /// The ledger file that sits next to a tab's `notes.json`.
 #[must_use]
 pub fn progress_file_beside(notes_file: &Path) -> PathBuf {
@@ -541,6 +547,10 @@ mod tests {
         assert_eq!(feed.parent(), notes.parent());
         assert!(feed.ends_with("brave-otter/progress-feed.jsonl"));
         assert_eq!(progress_feed_file_beside(&notes), feed);
+        assert_eq!(
+            house_style_file_beside(&notes),
+            paths.tab_house_style_file(repo, "brave-otter")
+        );
         assert!(jobs_file_beside(&notes).ends_with("brave-otter/jobs.json"));
         assert!(links_file_beside(&notes).ends_with("brave-otter/links.json"));
         assert_eq!(links_file_beside(&progress_file_beside(&notes)), links_file_beside(&notes));

@@ -377,7 +377,7 @@ fn write_agent_style(input: &PrepareInput, shared: &Path) -> std::io::Result<Pat
         input.presence,
     );
     let seen = services::visible_to(&services::services_for(paths, input.repo), Some(input.dir));
-    if let Some(block) = services_mcp::house_block(&seen) {
+    if let Some(block) = services_mcp::house_block(&seen, input.spec.level) {
         text.push('\n');
         text.push_str(&block);
     }
@@ -813,8 +813,12 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("`api`"), "another tab's service is not this tab's business");
-        assert!(text.contains("`service_log`") && text.contains("`restart_service`"));
+        assert!(text.contains("`service` tool") && text.contains("`restart`"), "{text}");
         assert!(text.find("## Report") < text.find("## Services"));
+        fx.run("claude", &profile("claude", Level::Plan), true, "", None).unwrap();
+        let reads = agent_style(&fx);
+        assert!(reads.contains("- `db` (shared)"), "{reads}");
+        assert!(!reads.contains("`restart`") && !reads.contains("`add`"), "{reads}");
     }
 
     #[test]

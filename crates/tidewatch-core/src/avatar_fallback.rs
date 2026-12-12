@@ -1,5 +1,5 @@
 //! The icon Tidewatch picks from the goal, or else the owner's first message, when the agent sets
-//! none within 30 seconds of the ask; a later `set_avatar` replaces it.
+//! none within 30 seconds of the ask; the agent's own icon replaces it.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -48,7 +48,7 @@ pub const KEYWORDS: &[(&[&str], &str)] = &[
 ];
 
 /// The icon and color for a goal: the first keyword group one of its words names, else
-/// [`GENERIC`]; the color is a stable pick from the `set_avatar` list by a hash of the goal.
+/// [`GENERIC`]; the color is a stable pick from the icon color list by a hash of the goal.
 #[must_use]
 pub fn pick(goal: &str) -> (&'static str, &'static str) {
     let lower = goal.to_lowercase();
@@ -68,7 +68,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     })
 }
 
-/// The picked icon drawn and checked like a `set_avatar` one.
+/// The picked icon drawn and checked like the agent's own.
 #[must_use]
 pub fn face(goal: &str) -> Option<Avatar> {
     let (icon, color) = pick(goal);

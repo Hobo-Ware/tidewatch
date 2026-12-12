@@ -3,13 +3,12 @@
 //!
 //! [`handle_post`] takes the raw request body of an authenticated `/mcp` POST and returns the reply.
 //! It speaks `initialize`, `ping`, `tools/list` and `tools/call` and swallows notifications. The
-//! tools are `report_finding`, `list_notes`, `reply_to_note`, `ask_user`, `update_progress`,
-//! `get_progress`, `get_workflow`, `report_job`, `set_avatar` and `set_name`, plus
-//! the repo service tools of `services_mcp.rs`. A tab is offered the ones its [`Offer`] allows
-//! (`ask_user` only to a CLI without a question tool Tidewatch reads); a call to one it is not
-//! offered is answered with a tool error that says where it works. `set_avatar` is listed and works
-//! whenever it is called. Calls that matter to the app become [`TabEvent`]s through `emit`; the note tools
-//! read and write the tab's `notes.json` through `notes.rs`. `ask_user` holds its reply until the user
+//! tools are `update_progress`, `get_progress`, `report_job`, `show_preview`, `report_finding`,
+//! `add_worktree`, `service` and `notes`, plus `ask_user` for a CLI without a question tool
+//! Tidewatch reads. A tab is offered the ones its [`Offer`] allows; a call to one it is not offered
+//! is answered with a tool error that says where it works, and a call to a removed tool with the one
+//! that took its place (`dead_tools.rs`). Calls that matter to the app become [`TabEvent`]s through
+//! `emit`; `notes` reads and writes the tab's `notes.json` through `notes.rs`. `ask_user` holds its reply until the user
 //! answers (or [`AskWait::timeout`] runs out, or the client hangs up): the listener serves each
 //! connection on its own thread, so a held call blocks nothing else.
 //!
@@ -29,7 +28,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::agents::{Level, asks_by_itself};
-use crate::avatar_mcp;
+use crate::dead_tools;
 use crate::events::TabEvent;
 use crate::extra_worktree;
 use crate::job_mcp;
@@ -39,10 +38,7 @@ use crate::preview_mcp;
 use crate::progress_mcp;
 use crate::question::{self, AskReply, Question, Reply};
 use crate::question_words;
-use crate::services_mcp;
-use crate::tab_name;
-use crate::workflow_mcp;
-use crate::workflow_profile::Workflow;
+use crate::services_mcp::{self, Action};
 
 /// The protocol revision Tidewatch answers with when the client asks for one it does not know.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -72,16 +68,32 @@ pub struct AskWait<'a> {
 
 /// The Tidewatch tools that only report or look something up: they change nothing in the work, so
 /// the Reader does not count them as a break in what the agent says.
-pub const REPORT_TOOLS: [&str; 8] = [
+const REPORT_TOOLS: [&str; 6] = [
     progress_mcp::UPDATE_TOOL,
     progress_mcp::GET_TOOL,
-    workflow_mcp::GET_TOOL,
     job_mcp::REPORT_TOOL,
-    avatar_mcp::SET_TOOL,
     preview_mcp::SHOW_TOOL,
-    "report_finding",
-    "reply_to_note",
+    FINDING_TOOL,
+    NOTES_TOOL,
 ];
+
+/// The report tools older versions had: a transcript from then still holds calls to them.
+const REMOVED_REPORT_TOOLS: [&str; 3] = ["get_workflow", "set_avatar", "reply_to_note"];
+
+/// Whether `label` names a call to a report tool of this server, however the CLI spells the server
+/// and the tool together: `tidewatch:update_progress`, `mcp_tidewatch_update_progress`.
+#[must_use]
+pub fn is_report_call(label: &str) -> bool {
+    let label = label.to_ascii_lowercase();
+    label.rsplit_once(MCP_SERVER_NAME).is_some_and(|(_, rest)| {
+        let tool = rest.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        rest != tool && REPORT_TOOLS.iter().chain(&REMOVED_REPORT_TOOLS).any(|name| *name == tool)
+    })
+}
+
+const FINDING_TOOL: &str = "report_finding";
+const NOTES_TOOL: &str = "notes";
+const READ_ONLY: &str = "This tab is Read only, so it cannot start or stop a service. The user can start it from the Services menu or raise the tab's permission level.";
 
 /// What decides the tools `tools/list` offers a tab, and which calls are refused.
 #[derive(Clone, Copy, Debug)]
@@ -91,18 +103,11 @@ pub struct Offer<'a> {
 }
 
 impl Offer<'_> {
-    /// Why the tab may not call `tool`, or `None` when it may. A Read only agent runs no command,
-    /// so it gets no service tool that starts or stops one.
+    /// Why the tab may not call `tool`, or `None` when it may.
     fn refusal(self, tool: &str) -> Option<&'static str> {
-        match tool {
-            question::TOOL_NAME if asks_by_itself(self.agent) => Some(
-                "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.",
-            ),
-            _ if self.level == Level::Plan && services_mcp::changes_a_service(tool) => Some(
-                "This tab is Read only, so it cannot start or stop a service. The user can start it from the Services menu or raise the tab's permission level.",
-            ),
-            _ => None,
-        }
+        (tool == question::TOOL_NAME && asks_by_itself(self.agent)).then_some(
+            "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.",
+        )
     }
 
     /// Whether the owner says yes to each new command before it runs as a service.
@@ -131,8 +136,6 @@ pub struct ToolCtx<'a> {
     /// The tab's `progress.json`, where `update_progress` saves the ledger.
     pub progress_file: &'a Path,
     pub ask: AskWait<'a>,
-    /// The repo's workflow profile, read only when an agent asks for it.
-    pub workflow: &'a dyn Fn() -> Workflow,
 }
 
 impl ToolCtx<'_> {
@@ -240,13 +243,13 @@ fn initialize_result(params: Option<&Value>) -> Value {
         "protocolVersion": version,
         "capabilities": { "tools": { "listChanged": true } },
         "serverInfo": { "name": MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Tidewatch tools for the task in this worktree: report review findings, read and answer the notes the user left on your changes, report jobs that run over a minute, and read the repo's workflow.",
+        "instructions": "Tidewatch tools for the task in this worktree: report your progress, review findings and jobs that run over a minute, read and answer the notes the user left on your changes, and use the repo's services.",
     })
 }
 
 #[must_use]
 pub fn tool_definitions_for(offer: Offer<'_>) -> Value {
-    let offered: Vec<Value> = tool_definitions()
+    let offered: Vec<Value> = definitions_at(offer.level)
         .as_array()
         .into_iter()
         .flatten()
@@ -259,10 +262,18 @@ pub fn tool_definitions_for(offer: Offer<'_>) -> Value {
 /// Every tool the server has.
 #[must_use]
 pub fn tool_definitions() -> Value {
+    definitions_at(Level::Yolo)
+}
+
+fn definitions_at(level: Level) -> Value {
     let [update_progress, get_progress] = progress_mcp::tool_definitions();
-    let mut tools = json!([
+    json!([
+        update_progress,
+        get_progress,
+        job_mcp::tool_definition(),
+        preview_mcp::tool_definition(),
         {
-            "name": "report_finding",
+            "name": FINDING_TOOL,
             "description": "Report one problem you found in the code under review. It appears as a note on that line in the user's diff.",
             "inputSchema": {
                 "type": "object",
@@ -276,44 +287,25 @@ pub fn tool_definitions() -> Value {
                 "additionalProperties": false,
             },
         },
+        extra_worktree::tool_definition(),
+        services_mcp::tool_definition(level),
         {
-            "name": "list_notes",
-            "description": "List the review notes the user left on your changes, with every comment so far. Only open notes unless include_resolved is true.",
+            "name": NOTES_TOOL,
+            "description": "The review notes the user left on your changes. list: every open note with its comments so far. reply: answer one note by its id; the reply appears in the note's thread.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "include_resolved": { "type": "boolean", "description": "Also list resolved notes." }
+                    "action": { "type": "string", "enum": ["list", "reply"] },
+                    "include_resolved": { "type": "boolean", "description": "For list: also the resolved notes." },
+                    "id": { "type": "integer", "minimum": 1, "description": "For reply: the note id, as list gives it." },
+                    "text": { "type": "string", "description": "For reply: your answer." },
                 },
-                "additionalProperties": false,
-            },
-        },
-        {
-            "name": "reply_to_note",
-            "description": "Answer one review note by its id. The reply appears in the note's thread.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "integer", "minimum": 1, "description": "The note id from list_notes." },
-                    "text": { "type": "string", "description": "Your reply." },
-                },
-                "required": ["id", "text"],
+                "required": ["action"],
                 "additionalProperties": false,
             },
         },
         question::tool_definition(),
-        update_progress,
-        get_progress,
-        workflow_mcp::tool_definition(),
-        job_mcp::tool_definition(),
-        avatar_mcp::tool_definition(),
-        preview_mcp::tool_definition(),
-        tab_name::tool_definition(),
-        extra_worktree::tool_definition(),
-    ]);
-    if let Some(list) = tools.as_array_mut() {
-        list.extend(services_mcp::tool_definitions());
-    }
-    tools
+    ])
 }
 
 fn call_tool(
@@ -334,6 +326,9 @@ fn call_tool(
         Some(Value::Object(args)) => args,
         Some(_) => return Err(RpcError::params("arguments must be an object")),
     };
+    if let Some(moved) = dead_tools::answer(name) {
+        return Ok(tool_result(&moved, true));
+    }
     if let Some(reason) = ctx.offer().refusal(name) {
         return Ok(tool_result(reason, true));
     }
@@ -345,24 +340,12 @@ fn call_tool(
         let (text, is_error) = progress_mcp::get(ctx.progress_file);
         return Ok(tool_result(&text, is_error));
     }
-    if name == workflow_mcp::GET_TOOL {
-        let (text, is_error) = workflow_mcp::get((ctx.workflow)());
-        return Ok(tool_result(&text, is_error));
-    }
-    if name == avatar_mcp::SET_TOOL {
-        let (text, is_error) = avatar_mcp::set(args, ctx.notes_file, emit);
-        return Ok(tool_result(&text, is_error));
-    }
     if name == preview_mcp::SHOW_TOOL {
         let (text, is_error) = preview_mcp::show(args, emit);
         return Ok(tool_result(&text, is_error));
     }
     if name == extra_worktree::TOOL {
         let (text, is_error) = extra_worktree::add(args, ctx.notes_file);
-        return Ok(tool_result(&text, is_error));
-    }
-    if name == tab_name::SET_TOOL {
-        let (text, is_error) = tab_name::set(args, emit);
         return Ok(tool_result(&text, is_error));
     }
     if name == job_mcp::REPORT_TOOL {
@@ -374,17 +357,16 @@ fn call_tool(
         let (text, is_error) = ask_user(args, &ctx.ask, emit);
         return Ok(tool_result(&text, is_error));
     }
-    if services_mcp::is_tool(name) {
-        if let Some(refused) = unapproved_service(name, args, ctx, emit) {
+    if name == services_mcp::TOOL {
+        if let Some(refused) = refused_service(args, ctx, emit) {
             return Ok(tool_result(&refused, true));
         }
-        let (text, is_error) = services_mcp::call(name, args, emit);
+        let (text, is_error) = services_mcp::call(args, emit);
         return Ok(tool_result(&text, is_error));
     }
     let text = match name {
-        "report_finding" => report_finding(args, emit)?,
-        "list_notes" => list_notes(args, ctx),
-        "reply_to_note" => reply_to_note(args, ctx, emit)?,
+        FINDING_TOOL => report_finding(args, emit)?,
+        NOTES_TOOL => notes(args, ctx, emit)?,
         other => return Err(RpcError::params(format!("unknown tool: {other}"))),
     };
     Ok(tool_result(&text, false))
@@ -461,10 +443,22 @@ fn hold(questions: &[Question], wait: &AskWait<'_>, emit: &dyn Fn(TabEvent)) -> 
     outcome
 }
 
+/// Why a service call goes no further: the tab is Read only, or the owner did not say yes.
+fn refused_service(
+    args: &Map<String, Value>,
+    ctx: &ToolCtx<'_>,
+    emit: &dyn Fn(TabEvent),
+) -> Option<String> {
+    let action = Action::of(args)?;
+    if !Action::offered(ctx.level).contains(&action) {
+        return Some(READ_ONLY.to_owned());
+    }
+    unapproved_service(args, ctx, emit)
+}
+
 /// Asks the owner before a new service runs its command, at the levels where the agent's own
 /// commands need a yes. `None` means go ahead; bad arguments go ahead too, to their own error.
 fn unapproved_service(
-    tool: &str,
     args: &Map<String, Value>,
     ctx: &ToolCtx<'_>,
     emit: &dyn Fn(TabEvent),
@@ -472,7 +466,7 @@ fn unapproved_service(
     if !ctx.offer().asks_before_a_command() {
         return None;
     }
-    let Ok(services_mcp::Call::Add { service, shared }) = services_mcp::parse(tool, args) else {
+    let Ok(services_mcp::Call::Add { service, shared }) = services_mcp::parse(args) else {
         return None;
     };
     let question = services_mcp::approval(&service, shared);
@@ -516,6 +510,18 @@ fn report_finding(args: &Map<String, Value>, emit: &dyn Fn(TabEvent)) -> Result<
     Ok(message)
 }
 
+fn notes(
+    args: &Map<String, Value>,
+    ctx: &ToolCtx<'_>,
+    emit: &dyn Fn(TabEvent),
+) -> Result<String, RpcError> {
+    match args.get("action").and_then(Value::as_str) {
+        Some("list") => Ok(list_notes(args, ctx)),
+        Some("reply") => reply_to_note(args, ctx, emit),
+        _ => Err(RpcError::params("action must be list or reply")),
+    }
+}
+
 fn list_notes(args: &Map<String, Value>, ctx: &ToolCtx<'_>) -> String {
     let include_resolved = args.get("include_resolved").and_then(Value::as_bool).unwrap_or(false);
     let notes = {
@@ -547,7 +553,7 @@ fn reply_to_note(
     let id = args
         .get("id")
         .and_then(Value::as_u64)
-        .ok_or_else(|| RpcError::params("id must be a positive integer"))?;
+        .ok_or_else(|| RpcError::params("id must be a positive integer (action reply)"))?;
     let text = text_arg(args, "text")?;
     {
         let _guard = ctx.notes_lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -616,7 +622,6 @@ mod tests {
         events: RefCell<Vec<TabEvent>>,
         agent: &'static str,
         level: Level,
-        workflow: Workflow,
     }
 
     impl Harness {
@@ -627,7 +632,6 @@ mod tests {
                 events: RefCell::new(vec![]),
                 agent: "claude",
                 level: Level::Auto,
-                workflow: Workflow::default(),
             }
         }
 
@@ -651,7 +655,6 @@ mod tests {
             let notes_file = self.notes_file();
             let alive = || true;
             let progress_file = self.progress_file();
-            let workflow = || self.workflow;
             let ctx = ToolCtx {
                 agent: self.agent,
                 level: self.level,
@@ -659,7 +662,6 @@ mod tests {
                 notes_lock: &self.lock,
                 progress_file: &progress_file,
                 ask: test_wait(&alive),
-                workflow: &workflow,
             };
             handle_post(body.as_bytes(), &ctx, &|event| self.events.borrow_mut().push(event))
         }
@@ -743,60 +745,30 @@ mod tests {
     }
 
     #[test]
-    fn the_server_has_seventeen_tools_with_object_schemas_and_required_fields() {
+    fn the_server_has_eight_tools_and_ask_user_with_object_schemas_and_required_fields() {
         let all = tool_definitions();
         let tools = all.as_array().unwrap();
-        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(
-            names,
-            [
-                "report_finding",
-                "list_notes",
-                "reply_to_note",
-                "ask_user",
-                "update_progress",
-                "get_progress",
-                "get_workflow",
-                "report_job",
-                "set_avatar",
-                "show_preview",
-                "set_name",
-                "add_worktree",
-                "list_services",
-                "add_service",
-                "restart_service",
-                "stop_service",
-                "service_log"
-            ]
-        );
-        let required: Vec<Vec<&str>> = tools
+        let found: Vec<(&str, Vec<&str>)> = tools
             .iter()
             .map(|t| {
-                t["inputSchema"]["required"]
+                let required = t["inputSchema"]["required"]
                     .as_array()
-                    .map_or_default(|r| r.iter().map(|v| v.as_str().unwrap()).collect())
+                    .map_or_default(|r| r.iter().map(|v| v.as_str().unwrap()).collect());
+                (t["name"].as_str().unwrap(), required)
             })
             .collect();
         assert_eq!(
-            required,
+            found,
             [
-                vec!["file", "line", "blocking", "text"],
-                vec![],
-                vec!["id", "text"],
-                vec!["questions"],
-                vec!["state", "now", "stages"],
-                vec![],
-                vec![],
-                vec!["name"],
-                vec!["reason"],
-                vec!["target"],
-                vec!["name"],
-                vec!["repo", "branch"],
-                vec![],
-                vec!["name", "command"],
-                vec!["name"],
-                vec!["name"],
-                vec!["name"],
+                ("update_progress", vec!["state", "now", "stages"]),
+                ("get_progress", vec![]),
+                ("report_job", vec!["name"]),
+                ("show_preview", vec!["target"]),
+                ("report_finding", vec!["file", "line", "blocking", "text"]),
+                ("add_worktree", vec!["repo", "branch"]),
+                ("service", vec!["action"]),
+                ("notes", vec!["action"]),
+                ("ask_user", vec!["questions"]),
             ]
         );
         for tool in tools {
@@ -813,29 +785,33 @@ mod tests {
 
     #[test]
     fn a_tab_is_offered_every_tool_but_ask_user_on_a_cli_with_its_own_question_tool() {
-        let shared = [
-            "list_notes",
-            "reply_to_note",
-            "update_progress",
-            "get_progress",
-            "get_workflow",
-            "report_job",
-            "set_avatar",
-            "show_preview",
-            "set_name",
-            "add_worktree",
-            "list_services",
-            "add_service",
-            "restart_service",
-            "stop_service",
-            "service_log",
-        ];
-        let mut want: Vec<String> =
-            ["report_finding"].iter().chain(&shared).map(|s| (*s).to_owned()).collect();
-        want.sort();
-        let mut offered = offered_by(&Harness::new());
-        offered.sort();
-        assert_eq!(offered, want);
+        assert_eq!(
+            offered_by(&Harness::new()),
+            [
+                "update_progress",
+                "get_progress",
+                "report_job",
+                "show_preview",
+                "report_finding",
+                "add_worktree",
+                "service",
+                "notes",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_call_to_a_removed_tool_is_a_tool_error_that_names_its_place_at_every_level() {
+        for level in [Level::Plan, Level::Ask, Level::Auto] {
+            let h = Harness::new().at(level);
+            for tool in crate::dead_tools::REMOVED {
+                let reply = h.call(tool.name, &json!({"name": "web", "command": SERVICE}));
+                assert!(reply.get("error").is_none(), "{}: {reply}", tool.name);
+                assert_eq!(reply["result"]["isError"], true, "{}", tool.name);
+                assert_eq!(Some(text_of(&reply).to_owned()), crate::dead_tools::answer(tool.name));
+            }
+            assert!(h.events.borrow().is_empty(), "nothing is asked or started");
+        }
     }
 
     #[test]
@@ -861,35 +837,6 @@ mod tests {
             "{reply}"
         );
         assert_eq!(*h.events.borrow(), Vec::<TabEvent>::new());
-    }
-
-    #[test]
-    fn set_avatar_is_listed_and_a_fresh_tab_with_no_click_can_call_it() {
-        let args = json!({"svg": "<svg viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#2dd4bf\"/></svg>", "reason": "a dot"});
-        let h = Harness::new();
-        assert!(offered_by(&h).iter().any(|name| name == "set_avatar"));
-        assert_eq!(h.call("set_avatar", &args)["result"]["isError"], false);
-        assert_eq!(h.events.borrow().len(), 1);
-    }
-
-    #[test]
-    fn get_workflow_gives_back_the_repos_profile() {
-        use crate::workflow_profile::{CatchUp, Fixes, PullRequests};
-        let workflow = Workflow {
-            catch_up: CatchUp::Merge,
-            fixes: Fixes::NewCommits,
-            pull_requests: PullRequests::Ready,
-            ..Workflow::default()
-        };
-        let h = Harness { workflow, ..Harness::new() };
-        let reply = h.call("get_workflow", &json!({}));
-        assert_eq!(reply["result"]["isError"], false);
-        let profile: Value = serde_json::from_str(text_of(&reply)).unwrap();
-        assert_eq!(
-            (&profile["catch_up"], &profile["fixes"], &profile["pull_requests"]),
-            (&json!("merge"), &json!("new-commits"), &json!("ready"))
-        );
-        assert_eq!(profile["rules"], json!(workflow.launch_lines()));
     }
 
     const LEDGER: &str = "# Goal\nAdd search\n\n## Status\nphase: 2\nstate: working\nnote: wiring\n\n## Checklist\n### 1. Plan\n- [x] a\n### 2. Build\n- [x] b\n- [~] c\n- [ ] d\n\n## Scheduled\n- [ ] you -- Pick a name\n";
@@ -998,6 +945,8 @@ mod tests {
         let props = schema["properties"].as_object().unwrap();
         for key in [
             "goal",
+            "name",
+            "icon",
             "title",
             "state",
             "now",
@@ -1038,20 +987,28 @@ mod tests {
     }
 
     #[test]
-    fn set_avatar_over_rpc_saves_beside_the_notes_and_shows_it_without_the_script() {
+    fn an_icon_in_a_report_over_rpc_saves_beside_the_notes_and_shows_without_the_script() {
         let h = Harness::new();
         let svg = "<svg viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#2dd4bf\"/><script>1</script></svg>";
-        let reply = h.call("set_avatar", &json!({"svg": svg, "reason": "a teal dot"}));
+        let with_icon = |svg: &str| {
+            let mut report = typed();
+            report["icon"] = json!({"svg": svg, "reason": "a teal dot"});
+            h.call("update_progress", &report)
+        };
+        let reply = with_icon(svg);
         assert_eq!(reply["result"]["isError"], false, "{reply}");
         let events = h.events.borrow();
-        let [TabEvent::Avatar { avatar }] = events.as_slice() else { panic!("{events:?}") };
+        let [TabEvent::Progress { .. }, TabEvent::Avatar { avatar }] = events.as_slice() else {
+            panic!("{events:?}")
+        };
         assert!(avatar.svg.contains("<circle") && !avatar.svg.contains("script"));
         let saved = crate::avatar_store::load(&h.notes_file().with_file_name("avatar.json"));
         assert_eq!(saved.as_ref(), Some(avatar));
         drop(events);
-        let bad = h.call("set_avatar", &json!({"svg": "<svg><script/></svg>", "reason": "x"}));
-        assert_eq!(bad["result"]["isError"], true);
-        assert_eq!(h.events.borrow().len(), 1);
+        let bad = with_icon("<svg><script/></svg>");
+        assert_eq!(bad["result"]["isError"], false, "a bad icon never blocks the report: {bad}");
+        assert!(text_of(&bad).contains("the icon was not set"), "{bad}");
+        assert_eq!(h.events.borrow().len(), 3);
     }
 
     #[test]
@@ -1081,7 +1038,6 @@ mod tests {
             notes_lock: &h.lock,
             progress_file: &progress_file,
             ask: test_wait(&alive),
-            workflow: &Workflow::default,
         };
         let asked = RefCell::new(Vec::new());
         let emit = |event: TabEvent| {
@@ -1097,28 +1053,33 @@ mod tests {
             };
             serde_json::from_str::<Value>(&text).unwrap()
         };
-        let reply = post("stop_service", json!({"name": "db"}));
+        let reply = post("service", json!({"action": "stop", "name": "db"}));
         assert_eq!(reply["result"]["isError"], false, "{reply}");
         assert_eq!(text_of(&reply), "Stopped db.");
-        let bad = post("stop_service", json!({}));
+        let bad = post("service", json!({"action": "stop"}));
         assert_eq!(bad["result"]["isError"], true);
-        assert!(text_of(&bad).contains("name is required"), "{bad}");
+        assert!(text_of(&bad).contains("name is required (action stop)"), "{bad}");
         assert_eq!(*asked.borrow(), [services_mcp::Call::Stop("db".into())]);
     }
 
     #[test]
-    fn set_name_over_rpc_tells_the_tab_and_a_bad_name_is_a_tool_error() {
+    fn a_name_in_a_report_over_rpc_tells_the_tab_and_a_bad_one_is_a_warning() {
         let h = Harness::new();
-        let reply = h.call("set_name", &json!({"name": "fix-https-validation"}));
-        assert_eq!(reply["result"]["isError"], false, "{reply}");
-        let events = h.events.borrow();
-        assert_eq!(*events, [TabEvent::TabName { name: "fix-https-validation".into() }]);
-        drop(events);
-        for bad in [json!({}), json!({"name": "Fix Login"}), json!({"name": "login"})] {
-            let reply = h.call("set_name", &bad);
-            assert_eq!(reply["result"]["isError"], true, "{bad}");
+        let named = |name: Value| {
+            let mut report = typed();
+            report["name"] = name;
+            h.call("update_progress", &report)
+        };
+        named(json!("fix-https-validation"));
+        let name = TabEvent::TabName { name: "fix-https-validation".into() };
+        assert_eq!(h.events.borrow().iter().filter(|event| **event == name).count(), 1);
+        h.events.borrow_mut().clear();
+        for bad in [json!(4), json!("Fix Login"), json!("login")] {
+            let reply = named(bad.clone());
+            assert_eq!(reply["result"]["isError"], false, "{bad}");
+            assert!(text_of(&reply).contains("the name was not set"), "{bad}: {reply}");
         }
-        assert_eq!(h.events.borrow().len(), 1);
+        assert_eq!(h.events.borrow().len(), 3, "three reports and no name");
     }
 
     #[test]
@@ -1220,7 +1181,6 @@ mod tests {
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
             ask: AskWait { away, ..test_wait(alive) },
-            workflow: &Workflow::default,
         };
         let shown = RefCell::new(Vec::new());
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -1344,7 +1304,6 @@ mod tests {
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
             ask: test_wait(&alive),
-            workflow: &Workflow::default,
         };
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "ask_user", "arguments": questions_args()}});
@@ -1411,9 +1370,11 @@ mod tests {
             ("report_finding", json!({"file": "a", "line": 3, "text": "t"})),
             ("report_finding", json!({"file": "", "line": 3, "blocking": false, "text": "t"})),
             ("report_finding", json!({"file": "a", "line": 3, "blocking": false})),
-            ("reply_to_note", json!({"id": "1", "text": "t"})),
-            ("reply_to_note", json!({"id": 1})),
-            ("reply_to_note", json!({"id": 404, "text": "t"})),
+            ("notes", json!({})),
+            ("notes", json!({"action": "delete", "id": 1})),
+            ("notes", json!({"action": "reply", "id": "1", "text": "t"})),
+            ("notes", json!({"action": "reply", "id": 1})),
+            ("notes", json!({"action": "reply", "id": 404, "text": "t"})),
             ("no_such_tool", json!({})),
         ];
         for (tool, args) in cases {
@@ -1442,7 +1403,6 @@ mod tests {
             notes_lock: &h.lock,
             progress_file: &progress_file,
             ask: AskWait { away: &away, ..test_wait(&alive) },
-            workflow: &Workflow::default,
         };
         let (asked, started) = (RefCell::new(None), RefCell::new(0));
         let emit = |event: TabEvent| match event {
@@ -1457,7 +1417,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
-            {"name": "add_service", "arguments": {"name": "web", "command": SERVICE}}});
+            {"name": "service", "arguments": {"action": "add", "name": "web", "command": SERVICE}}});
         let McpReply::Json(text) = handle_post(body.to_string().as_bytes(), &ctx, &emit) else {
             panic!("a JSON reply")
         };
@@ -1471,15 +1431,15 @@ mod tests {
     #[test]
     fn a_read_only_tab_gets_no_tool_that_runs_a_command() {
         let h = Harness::new().at(Level::Plan);
-        let offered = offered_by(&h);
-        for tool in ["add_service", "restart_service", "stop_service"] {
-            assert!(!offered.iter().any(|name| name == tool), "{tool} is listed");
-            let reply = h.call(tool, &json!({"name": "web", "command": SERVICE}));
-            assert_eq!(reply["result"]["isError"], true, "{tool}");
+        let reply = h.json(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+        let tools = reply["result"]["tools"].as_array().unwrap();
+        let service = tools.iter().find(|tool| tool["name"] == "service").expect("it reads");
+        assert_eq!(service["inputSchema"]["properties"]["action"]["enum"], json!(["list", "log"]));
+        for action in ["add", "restart", "stop"] {
+            let args = json!({"action": action, "name": "web", "command": SERVICE});
+            let reply = h.call("service", &args);
+            assert_eq!(reply["result"]["isError"], true, "{action}");
             assert!(text_of(&reply).contains("Read only"), "{reply}");
-        }
-        for tool in ["list_services", "service_log"] {
-            assert!(offered.iter().any(|name| name == tool), "{tool} only reads");
         }
         assert!(h.events.borrow().is_empty(), "nothing reached the app");
     }
@@ -1533,8 +1493,8 @@ mod tests {
             json!([]),
             json!({}),
             json!({"name": 4}),
-            json!({"name": "list_notes", "arguments": "x"}),
-            json!({"name": "list_notes", "arguments": [1]}),
+            json!({"name": "notes", "arguments": "x"}),
+            json!({"name": "notes", "arguments": [1]}),
         ] {
             let reply = h.json(
                 &json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params}),
@@ -1548,7 +1508,7 @@ mod tests {
     #[test]
     fn list_notes_is_empty_without_a_file_and_never_creates_one() {
         let h = Harness::new();
-        let reply = h.call("list_notes", &json!({}));
+        let reply = h.call("notes", &json!({"action": "list"}));
         assert_eq!(reply["result"]["content"][0]["text"], "[]");
         assert!(!h.notes_file().exists());
     }
@@ -1558,7 +1518,7 @@ mod tests {
         let h = Harness::new();
         let first = h.seed_note("use formatDate");
         let second = h.seed_note("rename this");
-        let listed = h.call("list_notes", &json!({}));
+        let listed = h.call("notes", &json!({"action": "list"}));
         let text = listed["result"]["content"][0]["text"].as_str().unwrap();
         let threads: Value = serde_json::from_str(text).unwrap();
         assert_eq!(
@@ -1571,7 +1531,8 @@ mod tests {
             ])
         );
 
-        let reply = h.call("reply_to_note", &json!({"id": first, "text": "done, see commit"}));
+        let reply =
+            h.call("notes", &json!({"action": "reply", "id": first, "text": "done, see commit"}));
         assert_eq!(reply["result"]["content"][0]["text"], format!("Reply added to note {first}."));
         assert_eq!(
             h.events.borrow().clone(),
@@ -1595,16 +1556,16 @@ mod tests {
         notes.set_resolved(id, true);
         notes.save(&h.notes_file()).unwrap();
         let ids = |args: Value| -> Vec<u64> {
-            let reply = h.call("list_notes", &args);
+            let reply = h.call("notes", &args);
             let threads: Vec<Value> =
                 serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap())
                     .unwrap();
             threads.iter().map(|t| t["id"].as_u64().unwrap()).collect()
         };
-        assert_eq!(ids(json!({})), Vec::<u64>::new());
-        assert_eq!(ids(json!({"include_resolved": true})), vec![id]);
-        h.call("reply_to_note", &json!({"id": id, "text": "actually still open"}));
-        assert_eq!(ids(json!({})), vec![id]);
+        assert_eq!(ids(json!({"action": "list"})), Vec::<u64>::new());
+        assert_eq!(ids(json!({"action": "list", "include_resolved": true})), vec![id]);
+        h.call("notes", &json!({"action": "reply", "id": id, "text": "actually still open"}));
+        assert_eq!(ids(json!({"action": "list"})), vec![id]);
     }
 
     #[test]
@@ -1612,8 +1573,11 @@ mod tests {
         let h = Harness::new();
         std::fs::create_dir_all(h.notes_file().parent().unwrap()).unwrap();
         std::fs::write(h.notes_file(), "{ nope").unwrap();
-        assert_eq!(h.call("list_notes", &json!({}))["result"]["content"][0]["text"], "[]");
-        let reply = h.call("reply_to_note", &json!({"id": 1, "text": "x"}));
+        assert_eq!(
+            h.call("notes", &json!({"action": "list"}))["result"]["content"][0]["text"],
+            "[]"
+        );
+        let reply = h.call("notes", &json!({"action": "reply", "id": 1, "text": "x"}));
         assert_eq!(error_code(&reply), INVALID_PARAMS);
         assert_eq!(std::fs::read_to_string(h.notes_file()).unwrap(), "{ nope");
     }
@@ -1665,7 +1629,6 @@ mod tests {
                 notes_lock: &h.lock,
                 progress_file: Path::new("/none/progress.json"),
                 ask: test_wait(&|| true),
-                workflow: &Workflow::default,
             },
             &|_| {},
         );
@@ -1708,10 +1671,9 @@ mod tests {
                         notes_lock: lock,
                         progress_file: Path::new("/none/progress.json"),
                         ask: test_wait(&alive),
-                        workflow: &Workflow::default,
-                    };
+                                };
                     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                        "params": {"name": "reply_to_note", "arguments": {"id": id, "text": format!("reply {n}")}}});
+                        "params": {"name": "notes", "arguments": {"action": "reply", "id": id, "text": format!("reply {n}")}}});
                     handle_post(body.to_string().as_bytes(), &ctx, &|_| {});
                 });
             }

@@ -4,8 +4,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use tidewatch_core::launch::MCP_SERVER_NAME;
-use tidewatch_core::mcp::REPORT_TOOLS;
+use tidewatch_core::mcp::is_report_call;
 use tidewatch_core::note_paste;
 use tidewatch_core::question::{AskReply, Question};
 use tidewatch_core::transcript::{AskPart, Entry, Role, ToolPhase};
@@ -123,12 +122,10 @@ pub(crate) struct Tool {
 }
 
 impl Tool {
-    /// A call to one of Tidewatch's own report tools, however the CLI spells the server and tool
-    /// together: `tidewatch:update_progress`, `mcp_tidewatch_update_progress`.
+    /// A call to one of Tidewatch's own report tools.
     pub(crate) fn reports(&self) -> bool {
         let name = self.label.split_once("  ").map_or(self.label.as_str(), |(name, _)| name);
-        let name = name.to_ascii_lowercase();
-        name.contains(MCP_SERVER_NAME) && REPORT_TOOLS.iter().any(|tool| name.ends_with(tool))
+        is_report_call(name)
     }
 }
 
@@ -765,6 +762,10 @@ mod tests {
             ("tidewatch:report_job", true),
             ("tidewatch:set_avatar", true),
             ("tidewatch:report_finding", true),
+            ("tidewatch:notes", true),
+            ("mcp__tidewatch__notes", true),
+            ("tidewatch:service", false),
+            ("tidewatch:release_notes", false),
             ("tidewatch:reply_to_note", true),
             ("mcp_tidewatch_update_progress", true),
             ("tidewatch-update_progress", true),

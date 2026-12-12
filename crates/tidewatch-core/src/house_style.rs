@@ -29,7 +29,7 @@ Tidewatch shows your replies as markdown.
 
 ## Review notes
 
-Answer a review note with `reply_to_note` (`list_notes` shows them), not only in chat.
+Answer a review note with `notes` (action `reply`), not only in chat.
 ";
 
 const INTRO: &str = "\
@@ -139,8 +139,7 @@ pub fn ensure(paths: &TidewatchPaths) -> std::io::Result<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             let text = std::fs::read_to_string(&file)?;
             let kept = without_retired_sections(&text).unwrap_or_else(|| text.clone());
-            let (old, new) = RETIRED_ANSWERS_LINE;
-            let kept = kept.replace(old, new);
+            let kept = with_todays_lines(&kept);
             if kept != text {
                 write_atomic(&file, &kept)?;
             }
@@ -150,12 +149,31 @@ pub fn ensure(paths: &TidewatchPaths) -> std::io::Result<PathBuf> {
     Ok(file)
 }
 
-/// The answers rule older defaults wrote, and the line that replaces it: headings made every chat
-/// reply look like a report.
-const RETIRED_ANSWERS_LINE: (&str, &str) = (
-    "- Start with a one or two line summary, then details under short headings.",
-    "- Answer first, in one or two sentences; add detail only when it helps. Headings only for long write-ups.",
-);
+/// Lines older defaults wrote and the ones that replace them: headings made every chat reply look
+/// like a report, and the two note tools became one.
+const RETIRED_LINES: [(&str, &str); 2] = [
+    (
+        "- Start with a one or two line summary, then details under short headings.",
+        "- Answer first, in one or two sentences; add detail only when it helps. Headings only for long write-ups.",
+    ),
+    (
+        "Answer a review note with `reply_to_note` (`list_notes` shows them), not only in chat.",
+        "Answer a review note with `notes` (action `reply`), not only in chat.",
+    ),
+];
+
+/// The text with each whole line of [`RETIRED_LINES`] replaced. A line the owner changed stays.
+fn with_todays_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| {
+            let words = line.trim_end_matches(['\n', '\r']);
+            RETIRED_LINES
+                .iter()
+                .find(|(old, _)| *old == words)
+                .map_or_else(|| line.to_owned(), |(old, new)| line.replace(old, new))
+        })
+        .collect()
+}
 
 /// Sections older defaults wrote into the owner's file: the forced end-of-turn block and the list of
 /// tools that no longer exist. They belong to Tidewatch, not the owner, so they are dropped.
@@ -250,7 +268,7 @@ mod tests {
 
     #[test]
     fn default_text_asks_for_the_d13_contract() {
-        for needle in ["markdown", "path:line", "reply_to_note"] {
+        for needle in ["markdown", "path:line", "`notes`"] {
             assert!(DEFAULT_HOUSE_STYLE.contains(needle), "missing {needle}");
         }
         for needle in ["**Done**", "**Needs you**", "**Next**", "End of every turn"] {
@@ -320,18 +338,20 @@ mod tests {
     }
 
     #[test]
-    fn ensure_swaps_the_old_headings_rule_and_keeps_the_owners_other_lines() {
-        let (_home, paths) = paths();
-        let (old, new) = RETIRED_ANSWERS_LINE;
-        std::fs::create_dir_all(paths.config_dir()).unwrap();
-        std::fs::write(paths.house_style_file(), format!("## Answers\n\n{old}\n- Mine.\n"))
-            .unwrap();
-        ensure(&paths).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(paths.house_style_file()).unwrap(),
-            format!("## Answers\n\n{new}\n- Mine.\n")
-        );
-        assert!(DEFAULT_HOUSE_STYLE.contains(new) && !DEFAULT_HOUSE_STYLE.contains(old));
+    fn ensure_swaps_each_retired_line_and_keeps_the_owners_other_lines() {
+        for (old, new) in RETIRED_LINES {
+            let (_home, paths) = paths();
+            std::fs::create_dir_all(paths.config_dir()).unwrap();
+            let edited = format!("{old} And sign it.");
+            let file = paths.house_style_file();
+            std::fs::write(&file, format!("## Answers\n\n{old}\r\n- Mine.\n{edited}\n")).unwrap();
+            ensure(&paths).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap(),
+                format!("## Answers\n\n{new}\r\n- Mine.\n{edited}\n")
+            );
+            assert!(DEFAULT_HOUSE_STYLE.contains(new) && !DEFAULT_HOUSE_STYLE.contains(old));
+        }
     }
 
     #[test]
@@ -554,18 +574,12 @@ mod tests {
     fn every_role_picks_its_face_and_a_reply_has_no_set_place() {
         for role in ROLES {
             let text = compose_for("be brief", Some("- [ ] only this\n"), role);
-            assert!(!text.contains("call `set_avatar` once"), "{role:?}");
             assert!(!text.contains("one message at the end of the turn"), "{role:?}");
             assert!(!text.contains("Never put the answer before tool calls"), "{role:?}");
-            let told = text.contains(
-                "Call `set_name` and `set_avatar` once, with your first progress report.",
-            );
+            let told = text.contains("Give the first report a `name` and an `icon` for your tab.");
             assert!(told, "{role:?}");
-            assert_eq!(
-                text.matches("`set_avatar`").count(),
-                1,
-                "{role:?}: each tool is named once"
-            );
+            assert_eq!(text.matches("`icon`").count(), 1, "{role:?}: it is asked for once");
+            assert_eq!(crate::dead_tools::scan(&text), [], "{role:?}");
         }
     }
 
@@ -679,7 +693,7 @@ mod tests {
         for needle in [
             "report_job",
             "TIDEWATCH_PROGRESS",
-            "set_avatar",
+            "`icon`",
             "update_progress",
             "get_progress",
             "ask_user",

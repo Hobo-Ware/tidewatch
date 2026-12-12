@@ -108,7 +108,7 @@ pub struct SavedAgentTab {
     /// The repo the owner picked in the panel of a tab that runs in a folder holding several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_repo: Option<PathBuf>,
-    /// What the agent called its tab with `set_name`.
+    /// What the agent called its tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_name: Option<String>,
     /// The state folder of a tab with no worktree (its notes, report and links), so a restart

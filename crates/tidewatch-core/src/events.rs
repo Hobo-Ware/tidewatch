@@ -20,13 +20,13 @@ pub enum TabEvent {
     Hook(HookEvent),
     /// The agent called `report_finding`. The app turns it into a note in the diff.
     Finding { file: String, line: u32, blocking: bool, text: String },
-    /// The agent called `reply_to_note` and the reply is already saved in the tab's `notes.json`.
+    /// The agent answered a note and the reply is already saved in the tab's `notes.json`.
     NoteReply { note_id: u64, text: String },
     /// The agent called `update_progress`; the ledger is already saved in the tab's `progress.json`.
     Progress { ledger: Box<Ledger> },
     /// The agent called `update_progress` with links; they are already saved in the tab's `links.json`.
     Links { links: Vec<Link> },
-    /// The agent called `set_avatar`; the cleaned avatar is already saved in the tab's state folder.
+    /// The agent sent an icon; the cleaned avatar is already saved in the tab's state folder.
     Avatar { avatar: Avatar },
     /// The agent called `report_job`.
     Job { report: Report },
@@ -36,7 +36,7 @@ pub enum TabEvent {
     Scheduled(Scheduled),
     /// The agent called `show_preview`; the file is there or the address is on this machine.
     Preview { source: crate::preview_target::Source },
-    /// The agent called `set_name`; the name is already checked.
+    /// The agent named its tab; the name is already checked.
     TabName { name: String },
     /// The agent called `ask_user` and its call is held until `reply` is used.
     Ask { questions: Vec<Question>, reply: AskReply },

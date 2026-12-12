@@ -1,5 +1,5 @@
 //! The app's side of agent avatars: each agent tab's avatar is read from `avatar.json` when the tab
-//! appears, replaced when the agent calls `set_avatar`, and cleared by Use letter.
+//! appears, replaced when the agent sends its own, and cleared by Use letter.
 //!
 //! An avatar that fails the readability check when it loads (see `avatar_check.rs`) shows the letter,
 //! its file is removed and the tab is queued once for a Redraw ask.
@@ -262,7 +262,7 @@ impl Host {
         std::mem::take(&mut self.unreadable)
     }
 
-    /// The agent called `set_avatar`; the file is saved already.
+    /// The agent sent an icon; the file is saved already.
     pub(crate) fn arrived(&mut self, tab: u64, avatar: Avatar) {
         if self.tabs.contains_key(&tab) {
             self.tabs.insert(tab, Slot::Known(Some(Arc::new(avatar))));

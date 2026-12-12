@@ -471,7 +471,7 @@ pub fn mcp_config_json(wiring: Wiring, listener: &HookListener) -> Option<String
     });
     match wiring {
         // Claude 2.1.310 hides MCP tools behind its ToolSearch tool unless the server asks to be
-        // always loaded, and an agent that never searches never sees `set_avatar`.
+        // always loaded, and an agent that never searches never sends a report.
         Wiring::Claude => server["alwaysLoad"] = json!(true),
         Wiring::Copilot => {
             server["tools"] = json!(["*"]);

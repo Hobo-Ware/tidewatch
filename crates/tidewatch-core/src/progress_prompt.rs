@@ -8,7 +8,7 @@ use crate::agents::Wiring;
 const REPORT_FORMAT: &str = "\
 ## Report
 
-Call `update_progress` once real work starts and again before your final reply. The tool tells you what it needs. Steps are the user's checklist for the whole goal: done and left, each later one with a `when`. {turn_end} Call `set_name` and `set_avatar` once, with your first progress report.
+Call `update_progress` once real work starts and again before your final reply. The tool tells you what it needs. Steps are the user's checklist for the whole goal: done and left, each later one with a `when`. {turn_end} Give the first report a `name` and an `icon` for your tab.
 After a context reset, call `get_progress` first. If `update_progress` is missing, look for `mcp__tidewatch__update_progress` with tool search once. If it is still missing, tell the user that Tidewatch reporting is down.
 ";
 
@@ -174,9 +174,7 @@ mod tests {
     fn an_agent_is_told_once_to_name_its_tab_and_pick_an_icon() {
         let picks = section(None, TurnEnd::SentBack);
         assert_eq!(
-            picks
-                .matches("Call `set_name` and `set_avatar` once, with your first progress report.")
-                .count(),
+            picks.matches("Give the first report a `name` and an `icon` for your tab.").count(),
             1
         );
         assert!(picks.split_whitespace().count() <= 100, "{picks}");

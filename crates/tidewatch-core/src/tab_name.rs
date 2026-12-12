@@ -1,32 +1,22 @@
-//! The `set_name` tool of the Tidewatch MCP server: an agent names its tab with a short kebab-case
-//! name for its task. The name is what every tab label shows; the worktree and branch keep theirs.
+//! The tab's name, the `name` argument of `update_progress`: an agent names its tab with a short
+//! kebab-case name for its task. The name is what every tab label shows; the worktree and branch
+//! keep theirs.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::branch_name;
-use crate::events::TabEvent;
-use crate::mcp::problems_error;
 
-pub const SET_TOOL: &str = "set_name";
 pub const MAX_CHARS: usize = 30;
 pub const MIN_WORDS: usize = 2;
 pub const MAX_WORDS: usize = 4;
 
-const RULE: &str = "2 to 4 lowercase words joined by single hyphens (letters and digits only), at most 30 characters, for example `fix-https-validation` or `my-super-feature`";
+const RULE: &str = "2 to 4 lowercase words joined by single hyphens (letters and digits only), at most 30 characters, for example `fix-https-validation`";
 
 #[must_use]
-pub fn tool_definition() -> Value {
+pub fn schema() -> Value {
     json!({
-        "name": SET_TOOL,
-        "description": "Call this once, with your first progress report, to name your tab after your task, and again only if the task changes. The name is what Tidewatch shows on your tab.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": { "type": "string", "description": format!("A short kebab-case name for your task: {RULE}.") },
-            },
-            "required": ["name"],
-            "additionalProperties": false,
-        },
+        "type": "string",
+        "description": format!("Your tab's name, needed once, with the first report; again only if the task changes: {RULE}."),
     })
 }
 
@@ -59,48 +49,25 @@ pub fn problems(name: &str) -> Vec<String> {
     problems
 }
 
-fn refused(problems: &[String]) -> (String, bool) {
-    problems_error(
-        &format!("Not recorded. Fix this and call {SET_TOOL} again. The rule: {RULE}."),
-        problems,
-    )
-}
-
-pub fn set(args: &Map<String, Value>, emit: &dyn Fn(TabEvent)) -> (String, bool) {
-    let mut found: Vec<String> = args
-        .keys()
-        .filter(|key| key.as_str() != "name")
-        .map(|key| format!("{key} is not an argument; the only one is name"))
-        .collect();
-    let name = if let Some(Value::String(text)) = args.get("name") {
-        let name = text.trim();
-        found.extend(problems(name));
-        name
-    } else {
-        found.push("name must be a string".to_owned());
-        ""
+/// The trimmed name, or one line that says what to fix and the rule.
+pub fn check(given: &Value) -> Result<String, String> {
+    let Some(name) = given.as_str().map(str::trim) else {
+        return Err(format!("name must be a string: {RULE}"));
     };
-    if !found.is_empty() {
-        return refused(&found);
+    let found = problems(name);
+    if found.is_empty() {
+        Ok(name.to_owned())
+    } else {
+        Err(format!("{}: {RULE}", found.join("; ")))
     }
-    emit(TabEvent::TabName { name: name.to_owned() });
-    (format!("Recorded. This tab is now called {name}."), false)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
     use super::*;
 
-    fn call(value: &Value) -> ((String, bool), Vec<TabEvent>) {
-        let seen = RefCell::new(Vec::new());
-        let result = set(value.as_object().unwrap(), &|event| seen.borrow_mut().push(event));
-        (result, seen.into_inner())
-    }
-
     #[test]
-    fn a_good_name_emits_once_and_a_trimmed_one_is_kept_trimmed() {
+    fn a_good_name_passes_and_is_kept_trimmed() {
         let good = [
             "fix-https-validation",
             "my-super-feature",
@@ -110,37 +77,32 @@ mod tests {
             "abcdefghijklmnopqrstuvwxyz-abc",
         ];
         for name in good {
-            let ((text, is_error), events) = call(&json!({"name": format!("  {name} ")}));
-            assert!(!is_error, "{name}: {text}");
-            assert_eq!(events, [TabEvent::TabName { name: name.into() }], "{name}");
+            assert_eq!(check(&json!(format!("  {name} "))), Ok(name.to_owned()));
         }
     }
 
     #[test]
-    fn every_bad_name_is_a_tool_error_that_lists_the_rule_and_emits_nothing() {
+    fn every_bad_name_is_one_line_with_the_problem_and_the_rule() {
         let cases = [
-            (json!({}), "name must be a string"),
-            (json!({"name": 4}), "name must be a string"),
-            (json!({"name": "   "}), "name must not be empty"),
-            (json!({"name": "feature"}), "2 to 4 words, not 1"),
-            (json!({"name": "one-two-three-four-five"}), "2 to 4 words, not 5"),
-            (json!({"name": "Fix-Login"}), "lowercase ascii letters, digits and hyphens"),
-            (json!({"name": "fix login"}), "lowercase ascii letters, digits and hyphens"),
-            (json!({"name": "fix_login"}), "lowercase ascii letters, digits and hyphens"),
-            (json!({"name": "fix/login"}), "lowercase ascii letters, digits and hyphens"),
-            (json!({"name": "caf\u{e9}-login"}), "lowercase ascii letters, digits and hyphens"),
-            (json!({"name": "-fix-login"}), "start or end with a hyphen"),
-            (json!({"name": "fix-login-"}), "start or end with a hyphen"),
-            (json!({"name": "fix--login"}), "two in a row"),
-            (json!({"name": "abcdefghijklmnopqrstuvwxyz-abcd"}), "at most 30 characters"),
-            (json!({"name": "fix-login", "why": "x"}), "why is not an argument"),
+            (json!(4), "name must be a string"),
+            (json!("   "), "name must not be empty"),
+            (json!("feature"), "2 to 4 words, not 1"),
+            (json!("one-two-three-four-five"), "2 to 4 words, not 5"),
+            (json!("Fix-Login"), "lowercase ascii letters, digits and hyphens"),
+            (json!("fix login"), "lowercase ascii letters, digits and hyphens"),
+            (json!("fix_login"), "lowercase ascii letters, digits and hyphens"),
+            (json!("fix/login"), "lowercase ascii letters, digits and hyphens"),
+            (json!("caf\u{e9}-login"), "lowercase ascii letters, digits and hyphens"),
+            (json!("-fix-login"), "start or end with a hyphen"),
+            (json!("fix-login-"), "start or end with a hyphen"),
+            (json!("fix--login"), "two in a row"),
+            (json!("abcdefghijklmnopqrstuvwxyz-abcd"), "at most 30 characters"),
         ];
         for (value, want) in cases {
-            let ((text, is_error), events) = call(&value);
-            assert!(is_error && text.contains(want), "{value}: {text}");
-            assert!(text.contains("call set_name again"), "{value}: {text}");
-            assert!(text.contains("`fix-https-validation`"), "{value}: {text}");
-            assert_eq!(events, [], "{value}");
+            let said = check(&value).unwrap_err();
+            assert!(said.contains(want), "{value}: {said}");
+            assert!(said.contains("`fix-https-validation`"), "{value}: {said}");
+            assert_eq!(said.lines().count(), 1, "{value}: {said}");
         }
     }
 
@@ -150,13 +112,5 @@ mod tests {
             assert_eq!(problems(name), Vec::<String>::new(), "{name}");
             assert_eq!(branch_name::check(name), Ok(()), "{name}");
         }
-    }
-
-    #[test]
-    fn the_schema_requires_the_name_and_allows_nothing_else() {
-        let definition = tool_definition();
-        assert_eq!(definition["name"], "set_name");
-        assert_eq!(definition["inputSchema"]["required"], json!(["name"]));
-        assert_eq!(definition["inputSchema"]["additionalProperties"], json!(false));
     }
 }

@@ -319,7 +319,7 @@ fn mcp_over_http_runs_the_handshake_and_the_event_tools() {
     assert_eq!((note.status, note.body.as_str()), (202, ""));
 
     let list = client.request("POST", "/mcp", token, &rpc(2, "tools/list", &json!({})));
-    assert_eq!(list.json()["result"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(list.json()["result"]["tools"].as_array().unwrap().len(), 8);
 
     let finding = client.request(
         "POST",
@@ -372,35 +372,59 @@ fn mcp_over_http_runs_the_handshake_and_the_event_tools() {
 }
 
 #[test]
-fn set_avatar_saves_for_a_fresh_tab_with_no_click() {
+fn a_report_with_an_icon_saves_it_for_a_fresh_tab_with_no_click() {
     let h = Harness::start();
     let hook = h.register(5, "tab-p");
-    let mut client = h.client();
-    let svg =
-        "<svg viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#2dd4bf\"/></svg>";
-    let args = json!({"svg": svg, "reason": "a dot"});
-    let list = client.request("POST", "/mcp", Some(&hook.token), &rpc(1, "tools/list", &json!({})));
-    let listed = list.json()["result"]["tools"].as_array().unwrap().clone();
-    assert!(listed.iter().any(|tool| tool["name"] == "set_avatar"));
-    let reply = client.request("POST", "/mcp", Some(&hook.token), &call(2, "set_avatar", &args));
+    let report = json!({
+        "goal": "Draw a dot",
+        "state": "working",
+        "now": "Drawing",
+        "stages": [
+            { "name": "Build", "kind": "build", "status": "active" },
+            { "name": "Ship", "kind": "ship", "status": "todo" }
+        ],
+        "name": "draw-a-dot",
+        "icon": {"icon": "circle", "color": "teal", "reason": "a dot"},
+    });
+    let reply =
+        h.client().request("POST", "/mcp", Some(&hook.token), &call(2, "update_progress", &report));
     assert_eq!(reply.json()["result"]["isError"], false, "{}", reply.body);
     assert!(h.notes_file("tab-p").with_file_name("avatar.json").exists());
 }
 
 #[test]
-fn get_workflow_reads_the_repos_profile_over_http() {
+fn a_removed_tool_answers_over_http_with_the_one_that_took_its_place() {
     let h = Harness::start();
     let hook = h.register(5, "tab-p");
-    let mut client = h.client();
-    let reply =
-        client.request("POST", "/mcp", Some(&hook.token), &call(3, "get_workflow", &json!({})));
-    assert_eq!(reply.status, 200);
-    let profile: Value =
-        serde_json::from_str(reply.json()["result"]["content"][0]["text"].as_str().unwrap())
-            .unwrap();
-    for key in ["catch_up", "fixes", "pull_requests", "rules"] {
-        assert!(profile.get(key).is_some(), "{key} in {profile}");
-    }
+    let body = call(3, "reply_to_note", &json!({"id": 1, "text": "ok"}));
+    let reply = h.client().request("POST", "/mcp", Some(&hook.token), &body).json();
+    assert_eq!(reply["result"]["isError"], true);
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("`notes` took its place") && text.contains("action \"reply\""), "{text}");
+}
+
+fn prompt_context(h: &Harness, token: &str) -> String {
+    let body = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": "hi"});
+    let reply = h.client().request("POST", "/hook/claude", Some(token), &body.to_string());
+    reply.json()["hookSpecificOutput"]["additionalContext"].as_str().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn an_agent_that_ran_through_an_update_hears_once_what_changed_and_a_fresh_one_never() {
+    let h = Harness::start();
+    let fresh = h.register(1, "fresh");
+    assert_eq!(prompt_context(&h, &fresh.token), "");
+
+    let token = taken_over(&h, 2);
+    let told = prompt_context(&h, &token);
+    assert!(told.starts_with("Tidewatch was updated to "), "{told}");
+    assert!(told.contains("`reply_to_note` is now `notes`"), "{told}");
+    assert_eq!(prompt_context(&h, &token), "");
+
+    let handed_on = h.listener.credential_of(2).unwrap();
+    assert!(handed_on.is_outdated());
+    h.listener.adopt_tab(2, &handed_on);
+    assert_eq!(prompt_context(&h, &token), "", "a restart of the same version is no news");
 }
 
 #[test]
@@ -427,7 +451,7 @@ fn a_report_is_saved_in_the_tab_folder_reaches_the_app_and_is_read_back_by_a_new
     let text = reply.json()["result"]["content"][0]["text"].as_str().unwrap().to_owned();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines[0], "saved: phase 1 Plan, 0/2 done");
-    assert!(lines[1..].iter().all(|line| line.contains("call set_")), "{text}");
+    assert_eq!(lines.len(), 1, "{text}");
     let message = h.next_event();
     assert_eq!((message.tab_id, message.generation), (5, 0));
     let TabEvent::Progress { ledger: sent } = message.event else { panic!("not a ledger") };
@@ -484,7 +508,8 @@ fn notes_round_trip_over_http_through_the_temp_home() {
 
     let mut client = h.client();
     let token = Some(hook.token.as_str());
-    let listed = client.request("POST", "/mcp", token, &call(1, "list_notes", &json!({})));
+    let listed =
+        client.request("POST", "/mcp", token, &call(1, "notes", &json!({"action": "list"})));
     let text = listed.json()["result"]["content"][0]["text"].as_str().unwrap().to_owned();
     let threads: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(threads[0]["comments"][0]["body"], "rename");
@@ -493,7 +518,7 @@ fn notes_round_trip_over_http_through_the_temp_home() {
         "POST",
         "/mcp",
         token,
-        &call(2, "reply_to_note", &json!({"id": id, "text": "renamed"})),
+        &call(2, "notes", &json!({"action": "reply", "id": id, "text": "renamed"})),
     );
     assert_eq!(reply.json()["result"]["isError"], false);
     assert_eq!(
@@ -512,7 +537,7 @@ fn notes_round_trip_over_http_through_the_temp_home() {
         "POST",
         "/mcp",
         token,
-        &call(3, "reply_to_note", &json!({"id": 99, "text": "x"})),
+        &call(3, "notes", &json!({"action": "reply", "id": 99, "text": "x"})),
     );
     assert_eq!(missing.json()["error"]["code"], -32602);
 }
@@ -780,6 +805,7 @@ fn adopting_a_credential_replaces_the_tabs_earlier_token() {
         level: Level::Auto,
         tools: String::new(),
         launched_by: String::new(),
+        told_by: String::new(),
     };
     h.listener.adopt_tab(1, &credential);
     let status = |token: &str| h.client().request("POST", "/hook/claude", Some(token), "{}").status;
@@ -832,6 +858,7 @@ fn taken_over(h: &Harness, tab_id: u64) -> String {
     let older = tidewatch_core::listener::Credential {
         tools: String::new(),
         launched_by: String::new(),
+        told_by: String::new(),
         ..older
     };
     assert!(older.is_outdated());

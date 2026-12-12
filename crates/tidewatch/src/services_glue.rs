@@ -431,9 +431,7 @@ impl Host {
             .map(|run| run.service.name.as_str())
             .collect();
         if known.is_empty() {
-            format!(
-                "There is no service called `{name}`: none is shared and your tab has none. Use add_service to save one."
-            )
+            format!("There is no service called `{name}`: none is shared and your tab has none.")
         } else {
             format!(
                 "There is no service called `{name}`. You can use: {}.",
