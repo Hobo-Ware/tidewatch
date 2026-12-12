@@ -66,7 +66,9 @@ fn the_file_is_rewritten_only_when_the_line_still_matches() {
 #[test]
 fn no_removed_tool_is_offered() {
     use crate::mcp::{Offer, tool_definitions_for};
-    let offered = tool_definitions_for(Offer { agent: "gemini" }).to_string();
+    let offered =
+        tool_definitions_for(Offer { agent: "gemini", level: crate::agents::Level::Auto })
+            .to_string();
     for tool in REMOVED {
         assert!(!offered.contains(tool.name), "{} is offered", tool.name);
     }

@@ -168,6 +168,7 @@ pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
             agent: spec.agent.id.clone(),
             repo: spec.repo.clone(),
             tab: tab_key.clone(),
+            level: spec.spec.level,
             generation: 0,
         })
     });

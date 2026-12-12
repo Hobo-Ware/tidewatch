@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::events::TabEvent;
 use crate::mcp::problems_error;
+use crate::question::{Question, QuestionOption, Select};
 use crate::service_supervisor::Word;
 use crate::services::Service;
 
@@ -30,6 +31,33 @@ pub const REPLY_WAIT: Duration = Duration::from_secs(15);
 #[must_use]
 pub fn is_tool(name: &str) -> bool {
     TOOLS.contains(&name)
+}
+
+/// Whether the tool starts or stops a process, not only reads what runs.
+#[must_use]
+pub fn changes_a_service(name: &str) -> bool {
+    [ADD_TOOL, RESTART_TOOL, STOP_TOOL].contains(&name)
+}
+
+/// The index of the yes option in [`approval`].
+pub const APPROVED: usize = 0;
+
+/// The question the owner answers before an agent's new service runs its command.
+#[must_use]
+pub fn approval(service: &Service, shared: bool) -> Question {
+    let place = if shared {
+        "It runs in the repo's main checkout, stays after this tab closes and is shared with every tab."
+    } else {
+        "It runs in this tab's folder and stops when the tab closes."
+    };
+    let later = if service.autostart { " It starts again whenever the repo opens." } else { "" };
+    Question {
+        text: format!("Start `{}` as the service {}?", service.command, service.name),
+        header: Some("Service".into()),
+        decision: Some(format!("{place}{later}")),
+        select: Select::Single,
+        options: vec![QuestionOption::new("Start it"), QuestionOption::new("Don't start it")],
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

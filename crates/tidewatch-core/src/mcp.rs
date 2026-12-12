@@ -26,8 +26,9 @@ use std::time::{Duration, Instant};
 
 use kelp_core::review::Comment;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
-use crate::agents::asks_by_itself;
+use crate::agents::{Level, asks_by_itself};
 use crate::avatar_mcp;
 use crate::events::TabEvent;
 use crate::extra_worktree;
@@ -36,7 +37,7 @@ use crate::launch::MCP_SERVER_NAME;
 use crate::notes::Notes;
 use crate::preview_mcp;
 use crate::progress_mcp;
-use crate::question::{self, AskReply, Reply};
+use crate::question::{self, AskReply, Question, Reply};
 use crate::question_words;
 use crate::services_mcp;
 use crate::tab_name;
@@ -46,6 +47,8 @@ use crate::workflow_profile::Workflow;
 /// The protocol revision Tidewatch answers with when the client asks for one it does not know.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_VERSIONS: [&str; 3] = [PROTOCOL_VERSION, "2025-03-26", "2024-11-05"];
+/// The notification that makes a client load the tool list again.
+pub const TOOLS_CHANGED: &str = r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}"#;
 /// Longest text argument accepted, in characters.
 pub const MAX_TEXT_CHARS: usize = 20_000;
 
@@ -84,24 +87,44 @@ pub const REPORT_TOOLS: [&str; 8] = [
 #[derive(Clone, Copy, Debug)]
 pub struct Offer<'a> {
     pub agent: &'a str,
+    pub level: Level,
 }
 
 impl Offer<'_> {
-    fn offers(self, tool: &str) -> bool {
+    /// Why the tab may not call `tool`, or `None` when it may. A Read only agent runs no command,
+    /// so it gets no service tool that starts or stops one.
+    fn refusal(self, tool: &str) -> Option<&'static str> {
         match tool {
-            question::TOOL_NAME => !asks_by_itself(self.agent),
-            _ => true,
+            question::TOOL_NAME if asks_by_itself(self.agent) => Some(
+                "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.",
+            ),
+            _ if self.level == Level::Plan && services_mcp::changes_a_service(tool) => Some(
+                "This tab is Read only, so it cannot start or stop a service. The user can start it from the Services menu or raise the tab's permission level.",
+            ),
+            _ => None,
         }
     }
 
-    const REFUSAL: &'static str =
-        "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.";
+    /// Whether the owner says yes to each new command before it runs as a service.
+    fn asks_before_a_command(self) -> bool {
+        self.level < Level::Auto
+    }
+
+    /// Names the tool list this tab gets, so a list an agent loaded from an older version is told
+    /// apart from today's.
+    #[must_use]
+    pub fn fingerprint(self) -> String {
+        let digest = Sha256::digest(tool_definitions_for(self).to_string());
+        crate::github_hook::hex(&digest[..8])
+    }
 }
 
 /// What one tab's tools act on.
 pub struct ToolCtx<'a> {
     /// The agent id (`claude`, `gemini`, ...). It signs replies in the notes.
     pub agent: &'a str,
+    /// The permission level the tab was started with.
+    pub level: Level,
     pub notes_file: &'a Path,
     /// Serializes read-modify-write of `notes_file` between concurrent calls.
     pub notes_lock: &'a Mutex<()>,
@@ -114,7 +137,7 @@ pub struct ToolCtx<'a> {
 
 impl ToolCtx<'_> {
     fn offer(&self) -> Offer<'_> {
-        Offer { agent: self.agent }
+        Offer { agent: self.agent, level: self.level }
     }
 }
 
@@ -215,7 +238,7 @@ fn initialize_result(params: Option<&Value>) -> Value {
     let version = asked.filter(|v| SUPPORTED_VERSIONS.contains(v)).unwrap_or(PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": { "tools": { "listChanged": true } },
         "serverInfo": { "name": MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
         "instructions": "Tidewatch tools for the task in this worktree: report review findings, read and answer the notes the user left on your changes, report jobs that run over a minute, and read the repo's workflow.",
     })
@@ -227,7 +250,7 @@ pub fn tool_definitions_for(offer: Offer<'_>) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|tool| tool["name"].as_str().is_some_and(|name| offer.offers(name)))
+        .filter(|tool| tool["name"].as_str().is_some_and(|name| offer.refusal(name).is_none()))
         .cloned()
         .collect();
     Value::Array(offered)
@@ -311,8 +334,8 @@ fn call_tool(
         Some(Value::Object(args)) => args,
         Some(_) => return Err(RpcError::params("arguments must be an object")),
     };
-    if !ctx.offer().offers(name) {
-        return Ok(tool_result(Offer::REFUSAL, true));
+    if let Some(reason) = ctx.offer().refusal(name) {
+        return Ok(tool_result(reason, true));
     }
     if name == progress_mcp::UPDATE_TOOL {
         let (text, is_error) = progress_mcp::update(args, ctx.progress_file, emit);
@@ -352,6 +375,9 @@ fn call_tool(
         return Ok(tool_result(&text, is_error));
     }
     if services_mcp::is_tool(name) {
+        if let Some(refused) = unapproved_service(name, args, ctx, emit) {
+            return Ok(tool_result(&refused, true));
+        }
         let (text, is_error) = services_mcp::call(name, args, emit);
         return Ok(tool_result(&text, is_error));
     }
@@ -391,32 +417,86 @@ fn ask_user(
             );
         }
     };
+    let text = match hold(&questions, wait, emit) {
+        Outcome::Replied(Reply::Answered(given)) => question::answer_text(&questions, &given),
+        Outcome::Replied(Reply::Skipped) => question_words::SKIPPED.to_owned(),
+        Outcome::Replied(Reply::Chat(text)) => text,
+        Outcome::Closed => question::CLOSED_TEXT.to_owned(),
+        Outcome::Away => question::AWAY_TEXT.to_owned(),
+        Outcome::TimedOut => question::TIMED_OUT_TEXT.to_owned(),
+    };
+    (text, false)
+}
+
+enum Outcome {
+    Replied(Reply),
+    Closed,
+    Away,
+    TimedOut,
+}
+
+fn hold(questions: &[Question], wait: &AskWait<'_>, emit: &dyn Fn(TabEvent)) -> Outcome {
     if (wait.away)() {
-        return (question::AWAY_TEXT.to_owned(), false);
+        return Outcome::Away;
     }
     let (sender, receiver) = channel();
     let reply = AskReply::new(sender);
     let end = reply.end_mark();
-    emit(TabEvent::Ask { questions: questions.clone(), reply });
+    emit(TabEvent::Ask { questions: questions.to_vec(), reply });
     let started = Instant::now();
-    let text = loop {
+    let outcome = loop {
         match receiver.recv_timeout(wait.poll) {
-            Ok(Reply::Answered(given)) => break question::answer_text(&questions, &given),
-            Ok(Reply::Skipped) => break question_words::SKIPPED.to_owned(),
-            Ok(Reply::Chat(text)) => break text,
-            Err(RecvTimeoutError::Disconnected) => break question::CLOSED_TEXT.to_owned(),
-            Err(RecvTimeoutError::Timeout) => {
-                if (wait.away)() {
-                    break question::AWAY_TEXT.to_owned();
-                }
-                if started.elapsed() >= wait.timeout || !(wait.alive)() {
-                    break question::TIMED_OUT_TEXT.to_owned();
-                }
+            Ok(reply) => break Outcome::Replied(reply),
+            Err(RecvTimeoutError::Disconnected) => break Outcome::Closed,
+            Err(RecvTimeoutError::Timeout) if (wait.away)() => break Outcome::Away,
+            Err(RecvTimeoutError::Timeout)
+                if started.elapsed() >= wait.timeout || !(wait.alive)() =>
+            {
+                break Outcome::TimedOut;
             }
+            Err(RecvTimeoutError::Timeout) => {}
         }
     };
     end.mark();
-    (text, false)
+    outcome
+}
+
+/// Asks the owner before a new service runs its command, at the levels where the agent's own
+/// commands need a yes. `None` means go ahead; bad arguments go ahead too, to their own error.
+fn unapproved_service(
+    tool: &str,
+    args: &Map<String, Value>,
+    ctx: &ToolCtx<'_>,
+    emit: &dyn Fn(TabEvent),
+) -> Option<String> {
+    if !ctx.offer().asks_before_a_command() {
+        return None;
+    }
+    let Ok(services_mcp::Call::Add { service, shared }) = services_mcp::parse(tool, args) else {
+        return None;
+    };
+    let question = services_mcp::approval(&service, shared);
+    let refusal = match hold(&[question], &ctx.ask, emit) {
+        Outcome::Replied(Reply::Answered(given)) => {
+            let given = given.into_iter().next().unwrap_or_default();
+            match given.other.filter(|words| !words.trim().is_empty()) {
+                Some(words) => format!("The service was not started. The user answered: {words}"),
+                None if given.picked == [services_mcp::APPROVED] => return None,
+                None => "The user said no, so the service was not started.".to_owned(),
+            }
+        }
+        Outcome::Replied(Reply::Chat(words)) => {
+            format!("The service was not started. The user answered: {words}")
+        }
+        Outcome::Away => {
+            "The service was not started: this tab's level needs the user's yes, and they are away."
+                .to_owned()
+        }
+        Outcome::Replied(Reply::Skipped) | Outcome::Closed | Outcome::TimedOut => {
+            "The service was not started: the user has not said yes.".to_owned()
+        }
+    };
+    Some(refusal)
 }
 
 fn report_finding(args: &Map<String, Value>, emit: &dyn Fn(TabEvent)) -> Result<String, RpcError> {
@@ -535,6 +615,7 @@ mod tests {
         lock: Mutex<()>,
         events: RefCell<Vec<TabEvent>>,
         agent: &'static str,
+        level: Level,
         workflow: Workflow,
     }
 
@@ -545,12 +626,17 @@ mod tests {
                 lock: Mutex::new(()),
                 events: RefCell::new(vec![]),
                 agent: "claude",
+                level: Level::Auto,
                 workflow: Workflow::default(),
             }
         }
 
         fn running(self, agent: &'static str) -> Self {
             Self { agent, ..self }
+        }
+
+        fn at(self, level: Level) -> Self {
+            Self { level, ..self }
         }
 
         fn notes_file(&self) -> std::path::PathBuf {
@@ -568,6 +654,7 @@ mod tests {
             let workflow = || self.workflow;
             let ctx = ToolCtx {
                 agent: self.agent,
+                level: self.level,
                 notes_file: &notes_file,
                 notes_lock: &self.lock,
                 progress_file: &progress_file,
@@ -629,7 +716,7 @@ mod tests {
             assert_eq!(reply["id"], 1, "{asked}");
             assert_eq!(reply["result"]["protocolVersion"], want, "{asked}");
             assert_eq!(reply["result"]["serverInfo"]["name"], "tidewatch");
-            assert_eq!(reply["result"]["capabilities"]["tools"]["listChanged"], false);
+            assert_eq!(reply["result"]["capabilities"]["tools"]["listChanged"], true);
         }
         let bare = h.json(&json!({"jsonrpc": "2.0", "id": "a", "method": "initialize"}));
         assert_eq!(bare["id"], "a");
@@ -989,6 +1076,7 @@ mod tests {
         let alive = || true;
         let ctx = ToolCtx {
             agent: "claude",
+            level: Level::Auto,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: &progress_file,
@@ -1127,6 +1215,7 @@ mod tests {
         let notes_file = h.notes_file();
         let ctx = ToolCtx {
             agent: "codex",
+            level: Level::Auto,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
@@ -1250,6 +1339,7 @@ mod tests {
         let alive = || true;
         let ctx = ToolCtx {
             agent: "codex",
+            level: Level::Auto,
             notes_file: &notes_file,
             notes_lock: &h.lock,
             progress_file: Path::new("/none/progress.json"),
@@ -1333,6 +1423,106 @@ mod tests {
         }
         assert_eq!(h.events.borrow().len(), 0);
         assert!(!h.notes_file().exists());
+    }
+
+    const SERVICE: &str = "npm run dev -- --port 5173";
+
+    /// Adds a service at `level` while the owner gives `answer`, and returns the reply, the
+    /// question shown and how many calls reached the app.
+    fn add_service_at(level: Level, answer: Option<&Reply>) -> (Value, Option<Question>, usize) {
+        let h = Harness::new().at(level);
+        let notes_file = h.notes_file();
+        let progress_file = h.progress_file();
+        let alive = || true;
+        let away = || answer.is_none();
+        let ctx = ToolCtx {
+            agent: "claude",
+            level,
+            notes_file: &notes_file,
+            notes_lock: &h.lock,
+            progress_file: &progress_file,
+            ask: AskWait { away: &away, ..test_wait(&alive) },
+            workflow: &Workflow::default,
+        };
+        let (asked, started) = (RefCell::new(None), RefCell::new(0));
+        let emit = |event: TabEvent| match event {
+            TabEvent::Ask { questions, reply } => {
+                *asked.borrow_mut() = questions.into_iter().next();
+                assert!(reply.send(answer.cloned().expect("an answer while the owner is here")));
+            }
+            TabEvent::Services(call) => {
+                *started.borrow_mut() += 1;
+                assert!(call.reply.send(Ok("Saved and started.".into())));
+            }
+            other => panic!("{other:?}"),
+        };
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params":
+            {"name": "add_service", "arguments": {"name": "web", "command": SERVICE}}});
+        let McpReply::Json(text) = handle_post(body.to_string().as_bytes(), &ctx, &emit) else {
+            panic!("a JSON reply")
+        };
+        (serde_json::from_str(&text).unwrap(), asked.into_inner(), started.into_inner())
+    }
+
+    fn picked(index: usize) -> Reply {
+        Reply::Answered(vec![question::Given { picked: vec![index], other: None }])
+    }
+
+    #[test]
+    fn a_read_only_tab_gets_no_tool_that_runs_a_command() {
+        let h = Harness::new().at(Level::Plan);
+        let offered = offered_by(&h);
+        for tool in ["add_service", "restart_service", "stop_service"] {
+            assert!(!offered.iter().any(|name| name == tool), "{tool} is listed");
+            let reply = h.call(tool, &json!({"name": "web", "command": SERVICE}));
+            assert_eq!(reply["result"]["isError"], true, "{tool}");
+            assert!(text_of(&reply).contains("Read only"), "{reply}");
+        }
+        for tool in ["list_services", "service_log"] {
+            assert!(offered.iter().any(|name| name == tool), "{tool} only reads");
+        }
+        assert!(h.events.borrow().is_empty(), "nothing reached the app");
+    }
+
+    #[test]
+    fn a_new_service_waits_for_the_owners_yes_where_commands_need_one() {
+        for level in [Level::Ask, Level::Edits] {
+            let (reply, asked, started) = add_service_at(level, Some(&picked(0)));
+            assert_eq!((text_of(&reply), started), ("Saved and started.", 1), "{level:?}");
+            let asked = asked.expect("the owner was asked");
+            assert!(asked.text.contains(SERVICE), "the whole command shows: {}", asked.text);
+
+            for refusal in [
+                picked(1),
+                Reply::Skipped,
+                Reply::Chat("use port 3000".into()),
+                Reply::Answered(vec![question::Given {
+                    picked: vec![0],
+                    other: Some("use port 3000".into()),
+                }]),
+            ] {
+                let (reply, _, started) = add_service_at(level, Some(&refusal));
+                assert_eq!(
+                    (&reply["result"]["isError"], started),
+                    (&json!(true), 0),
+                    "{refusal:?}"
+                );
+            }
+            let (reply, asked, started) = add_service_at(level, None);
+            assert!(asked.is_none() && started == 0, "an away owner approves nothing: {reply}");
+        }
+        for level in [Level::Auto, Level::Yolo] {
+            let (_, asked, started) = add_service_at(level, Some(&picked(1)));
+            assert!(asked.is_none() && started == 1, "{level:?} runs commands by itself");
+        }
+    }
+
+    #[test]
+    fn the_fingerprint_changes_only_when_the_tool_list_does() {
+        let of = |agent, level| Offer { agent, level }.fingerprint();
+        assert_eq!(of("claude", Level::Auto), of("claude", Level::Ask));
+        assert_ne!(of("claude", Level::Auto), of("claude", Level::Plan));
+        assert_ne!(of("claude", Level::Auto), of("codex", Level::Auto));
     }
 
     #[test]
@@ -1470,6 +1660,7 @@ mod tests {
             b"\xff\xfe\x00",
             &ToolCtx {
                 agent: "a",
+                level: Level::Auto,
                 notes_file: Path::new("/none"),
                 notes_lock: &h.lock,
                 progress_file: Path::new("/none/progress.json"),
@@ -1512,6 +1703,7 @@ mod tests {
                     let alive = || true;
                     let ctx = ToolCtx {
                         agent: "claude",
+                                    level: Level::Auto,
                                     notes_file,
                         notes_lock: lock,
                         progress_file: Path::new("/none/progress.json"),

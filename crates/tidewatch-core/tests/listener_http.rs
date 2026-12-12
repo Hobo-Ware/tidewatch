@@ -10,6 +10,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tidewatch_core::agents::Level;
 use tidewatch_core::events::{TabEvent, TabMessage};
 use tidewatch_core::house_style::Presence;
 use tidewatch_core::launch::HookListener;
@@ -156,6 +157,7 @@ impl Harness {
             agent: agent.into(),
             repo: PathBuf::from(REPO),
             tab: tab.into(),
+            level: Level::Auto,
             generation,
         })
     }
@@ -775,11 +777,110 @@ fn adopting_a_credential_replaces_the_tabs_earlier_token() {
         agent: "claude".into(),
         notes_file: h.notes_file("a"),
         repo: PathBuf::new(),
+        level: Level::Auto,
+        tools: String::new(),
+        launched_by: String::new(),
     };
     h.listener.adopt_tab(1, &credential);
     let status = |token: &str| h.client().request("POST", "/hook/claude", Some(token), "{}").status;
     assert_eq!(status(&first.token), 401);
     assert_eq!(status("feedface"), 200);
+}
+
+fn read_until(client: &mut Client, wanted: &str) -> String {
+    let mut seen = std::mem::take(&mut client.carry);
+    let mut chunk = [0u8; 1024];
+    while !String::from_utf8_lossy(&seen).contains(wanted) {
+        let read = client.stream.read(&mut chunk).expect("more of the event stream");
+        assert!(read > 0, "closed after {}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&chunk[..read]);
+    }
+    String::from_utf8(seen).unwrap()
+}
+
+fn open_event_stream(h: &Harness, token: &str) -> Client {
+    let mut client = h.client();
+    client.send_raw(
+        format!(
+            "GET /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    client
+}
+
+fn call_reading_events(h: &Harness, token: &str) -> Reply {
+    let body = call(1, "get_progress", &json!({}));
+    let mut client = h.client();
+    client.send_raw(
+        format!(
+            "POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    );
+    client.read_reply().expect("a reply")
+}
+
+const CHANGED: &str = "notifications/tools/list_changed";
+
+/// An agent that ran through an update: its credential carries another version's tool list.
+fn taken_over(h: &Harness, tab_id: u64) -> String {
+    let token = h.register(tab_id, &format!("tab-{tab_id}")).token;
+    let older = h.listener.credential_of(tab_id).unwrap();
+    assert!(!older.is_outdated());
+    let older = tidewatch_core::listener::Credential {
+        tools: String::new(),
+        launched_by: String::new(),
+        ..older
+    };
+    assert!(older.is_outdated());
+    h.listener.adopt_tab(tab_id, &older);
+    token
+}
+
+#[test]
+fn an_agent_that_ran_through_an_update_is_told_once_on_its_event_stream() {
+    let h = Harness::start();
+    let token = taken_over(&h, 1);
+    let mut stream = open_event_stream(&h, &token);
+    let news = read_until(&mut stream, CHANGED);
+    assert!(news.starts_with("HTTP/1.1 200"), "{news}");
+    assert!(news.contains("Content-Type: text/event-stream"), "{news}");
+
+    let mut again = open_event_stream(&h, &token);
+    assert!(!read_until(&mut again, ": ready\n\n").contains(CHANGED));
+    assert_eq!(call_reading_events(&h, &token).header("content-type"), Some("application/json"));
+}
+
+#[test]
+fn an_agent_without_an_event_stream_is_told_in_its_next_tool_reply() {
+    let h = Harness::start();
+    let token = taken_over(&h, 1);
+    let told = call_reading_events(&h, &token);
+    assert_eq!(told.header("content-type"), Some("text/event-stream"));
+    let events: Vec<Value> = told
+        .body
+        .split("\n\n")
+        .filter_map(|event| event.strip_prefix("data: "))
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect();
+    assert_eq!(events[0]["method"], CHANGED);
+    assert_eq!(events[1]["id"], 1, "the answer itself still arrives");
+    let next = call_reading_events(&h, &token);
+    assert_eq!(
+        (next.header("content-type"), &next.json()["id"]),
+        (Some("application/json"), &json!(1))
+    );
+}
+
+#[test]
+fn a_freshly_started_agent_hears_of_no_tool_change() {
+    let h = Harness::start();
+    let token = h.register(1, "a").token;
+    let mut stream = open_event_stream(&h, &token);
+    assert!(!read_until(&mut stream, ": ready\n\n").contains(CHANGED));
+    assert_eq!(call_reading_events(&h, &token).header("content-type"), Some("application/json"));
 }
 
 const STOP_HOOK: &str =
