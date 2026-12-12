@@ -1,8 +1,7 @@
-//! Opening, closing and answering tabs: the new-tab draft, worktree jobs and the close flow.
+//! Opening, closing and answering tabs: the New agent sheet, worktree jobs and the close flow.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 
-use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::strays;
 use tidewatch_core::worktree::{BranchOutcome, Terms, Why};
 use tidewatch_core::worktree_safety::Owner;
@@ -12,7 +11,7 @@ use crate::close_dialog::{self, Answer, Choice, Closing};
 use crate::dev_worktree::DevWorktree;
 use crate::new_tab::{Group, NewTab, Request};
 use crate::pane::{
-    Body, CREATING_TITLE, ClosePolicy, Pane, STARTING_TITLE, agent_tabs_in_folder, finish_open,
+    CREATING_TITLE, ClosePolicy, Pane, STARTING_TITLE, agent_tabs_in_folder, finish_open,
 };
 use crate::pty::{spawn_agent, spawn_shell};
 use crate::repo::Workspace;
@@ -24,7 +23,7 @@ fn random_seed() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-fn remove_staged(dir: &std::path::Path) {
+pub(super) fn remove_staged(dir: &std::path::Path) {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -33,8 +32,8 @@ fn remove_staged(dir: &std::path::Path) {
 }
 
 impl Tidewatch {
-    /// Opens a draft tab: the new-tab form, with nothing made until Start. Without a home
-    /// directory there are no agents to pick from, so the tab opens as a plain shell.
+    /// Opens the New agent sheet, with nothing made until Start. Without a home directory there are
+    /// no agents to pick from, so a plain shell opens instead.
     fn new_tab(&mut self, ctx: &egui::Context) {
         self.new_tab_on(ctx, None);
     }
@@ -48,16 +47,8 @@ impl Tidewatch {
             self.open_tab(ctx, Request::Shell);
             return;
         }
-        let state = self.draft_state(preselect);
-        self.open_draft(ctx, state);
-    }
-
-    pub(super) fn open_draft(&mut self, ctx: &egui::Context, state: NewTab) -> u64 {
-        if state.makes_a_worktree() {
-            self.bases.refresh(ctx, state.repo(), self.paths.as_ref());
-        }
-        let title = state.title().to_owned();
-        self.tabs.push(title, Pane::draft(state))
+        let state = self.start_state(preselect);
+        self.open_start_sheet(ctx, state);
     }
 
     pub(super) fn draft_state(&self, preselect: Option<&str>) -> NewTab {
@@ -76,47 +67,9 @@ impl Tidewatch {
         state
     }
 
-    /// Turns the tab `tab` into what the draft asked for.
-    pub(super) fn start_draft(&mut self, ctx: &egui::Context, tab: u64, request: Request) {
-        match &request {
-            Request::Agent(agent) => self.last_agent = Some(agent.agent.id.clone()),
-            Request::Shell => self.discard_draft_files(tab),
-        }
-        self.open_tab_in(ctx, request, Some(tab));
-    }
-
-    /// Removes the files a draft's message box staged. A started draft keeps them: its first
-    /// message names their paths.
-    fn discard_draft_files(&mut self, tab: u64) {
-        let Some(paths) = self.paths.as_ref() else { return };
-        let Some(Body::Draft(form)) = self.tabs.get_mut(tab).map(|tab| &mut tab.pane.body) else {
-            return;
-        };
-        remove_staged(&paths.draft_dir(form.draft_key()));
-    }
-
-    pub(super) fn open_tab(&mut self, ctx: &egui::Context, request: Request) {
-        self.open_tab_in(ctx, request, None);
-    }
-
-    /// The tab a new tab's pane goes into: the draft that asked for it, else one at the end.
-    fn claim_tab(&mut self, into: Option<u64>, title: &str, pane: Pane<PtyTerm>) -> u64 {
-        match into.and_then(|id| self.tabs.get_mut(id)) {
-            Some(found) => {
-                title.clone_into(&mut found.title);
-                found.pane = pane;
-                let id = found.id;
-                self.tabs.select_id(id);
-                id
-            }
-            None => self.tabs.push(title.to_owned(), pane),
-        }
-    }
-
     /// In a git repo a new tab is a fresh worktree; in the Other group it is a plain shell, or an
-    /// agent in the folder itself. An agent tab is prepared on a job thread first. `into` is the
-    /// draft tab the new tab takes the place of.
-    fn open_tab_in(&mut self, ctx: &egui::Context, request: Request, into: Option<u64>) {
+    /// agent in the folder itself. An agent tab is prepared on a job thread first.
+    pub(super) fn open_tab(&mut self, ctx: &egui::Context, request: Request) {
         let agent = match request {
             Request::Shell => None,
             Request::Agent(agent) => Some(agent),
@@ -135,7 +88,7 @@ impl Tidewatch {
         match (&self.workspaces[group], &self.paths) {
             (Workspace::Repo(repo), Some(paths)) => {
                 let (repo, paths) = (repo.root.clone(), paths.clone());
-                let tab = self.claim_tab(into, CREATING_TITLE, pane);
+                let tab = self.tabs.push(CREATING_TITLE.to_owned(), pane);
                 let target = Target::Worktree { repo, placement };
                 let path_var = self.catalog.path.clone();
                 let spec = OpenSpec { paths, target, agent, path_var, tab, listener, trust };
@@ -144,7 +97,7 @@ impl Tidewatch {
             (workspace, Some(paths)) if agent.is_some() => {
                 let dir = workspace.dir().to_path_buf();
                 let paths = paths.clone();
-                let tab = self.claim_tab(into, STARTING_TITLE, pane);
+                let tab = self.tabs.push(STARTING_TITLE.to_owned(), pane);
                 let target = Target::Folder { dir };
                 let path_var = self.catalog.path.clone();
                 let spec = OpenSpec { paths, target, agent, path_var, tab, listener, trust };
@@ -152,10 +105,6 @@ impl Tidewatch {
             }
             _ => {
                 let dir = self.workspace().dir().to_path_buf();
-                if let Some(draft) = into {
-                    self.tabs.remove_id(draft);
-                    self.forget_tab(draft);
-                }
                 self.tabs.apply(Action::New, || Pane::shell(spawn_shell(ctx, &dir)));
             }
         }
@@ -170,7 +119,6 @@ impl Tidewatch {
         match tab.pane.close_policy() {
             ClosePolicy::Now => {
                 self.note_folder_tab(id, ctx);
-                self.discard_draft_files(id);
                 self.tabs.apply(Action::Close(index), || unreachable!());
                 self.close_tab_for_good(id);
             }
@@ -323,7 +271,9 @@ impl Tidewatch {
             _ => {}
         }
         self.settings = None;
-        self.overview = false;
+        if action != Action::New {
+            self.overview = false;
+        }
         match action {
             Action::New if self.welcome.is_some() => {
                 self.run_repo_command(super::repos::RepoCommand::Open, ctx);

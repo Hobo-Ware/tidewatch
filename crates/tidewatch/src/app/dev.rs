@@ -59,14 +59,17 @@ impl Tidewatch {
         if dev.change {
             state.open_details();
         }
+        if let Some(side) = dev.side {
+            state.show_side(side);
+        }
         match dev.mode {
             DevMode::Settings | DevMode::Palette => {}
             DevMode::Dialog => {
                 let request = state.start_request(&self.catalog, self.bases.facts(state.repo()));
-                let tab = self.open_draft(ctx, state);
+                self.open_start_sheet(ctx, state);
                 if dev.start {
                     match request {
-                        Ok(request) => self.dev_form_start = Some((tab, request)),
+                        Ok(request) => self.dev_form_start = Some(request),
                         Err(reason) => eprintln!("tidewatch: dev form not started: {reason}"),
                     }
                 }
@@ -84,10 +87,8 @@ impl Tidewatch {
     }
 
     pub(super) fn drive_dev_form_start(&mut self, ctx: &egui::Context) {
-        if self.dev_form_start.as_ref().is_some_and(|(tab, _)| self.views.contains_key(tab))
-            && let Some((tab, request)) = self.dev_form_start.take()
-        {
-            self.start_draft(ctx, tab, request);
+        if let Some(request) = self.dev_form_start.take() {
+            self.start_from_sheet(ctx, request);
         }
     }
 

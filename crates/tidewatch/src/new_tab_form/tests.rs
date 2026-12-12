@@ -36,7 +36,7 @@ impl Harness {
         Self::sized(group, 900.0, 800.0)
     }
 
-    /// The form with the keyboard out of the message box and the fields behind Change open.
+    /// The form with the keyboard out of the message box and the fields behind More options open.
     fn sized(group: Group, width: f32, height: f32) -> Self {
         let mut harness = Self::as_it_opens(group, width, height);
         assert_eq!(harness.press(Key::Escape), None);
@@ -207,17 +207,18 @@ fn started(out: Option<Out>) -> Request {
 }
 
 #[test]
-fn the_form_opens_in_the_message_box_with_the_other_fields_folded_behind_change() {
+fn the_form_opens_in_the_message_box_with_the_other_fields_folded_behind_more_options() {
     let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
     assert!(harness.typing());
     let placed = harness.placed();
     for folded in [placed.lane, placed.model, placed.effort, placed.name, placed.base] {
         assert_eq!(folded, None);
     }
-    let order = [placed.message, placed.tiles[0], placed.summary, placed.start].map(Option::unwrap);
+    let order =
+        [placed.sides[0], placed.message, placed.tiles[0], placed.start].map(Option::unwrap);
     assert!(order.windows(2).all(|pair| pair[0].bottom() < pair[1].top()), "{order:?}");
     let texts = painted(&harness);
-    for want in ["What should it do?", "How much may it do alone?", "Change"] {
+    for want in ["New agent in web", "Blank", "PR", "Issue", "Branch", "More options", "Start"] {
         assert!(texts.iter().any(|text| text == want), "{want} in {texts:?}");
     }
     for level in Level::ALL {
@@ -231,28 +232,25 @@ fn the_form_opens_in_the_message_box_with_the_other_fields_folded_behind_change(
 }
 
 #[test]
-fn the_summary_follows_the_message_as_it_is_typed() {
+fn the_summary_says_the_agent_and_where_it_starts() {
     let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
     harness.facts = Some(dup_facts());
     harness.type_text("Add saved searches");
     harness.frame(Vec::new());
-    let want =
-        "Claude Code \u{b7} opus \u{b7} medium effort \u{b7} agent/add-saved-searches from main";
+    let want = "Claude Code \u{b7} opus \u{b7} medium effort \u{b7} from main";
     let texts = painted(&harness);
     assert!(texts.iter().any(|text| text == want), "{texts:?}");
 }
 
 #[test]
-fn a_long_name_gives_way_so_the_start_branch_stays_on_the_line() {
-    let mut harness = Harness::as_it_opens(Group::Repo, 560.0, 800.0);
-    harness.facts = Some(dup_facts());
-    harness.type_text("Add dark mode toggle settings page everywhere");
+fn a_long_summary_stops_before_the_buttons() {
+    let mut harness = Harness::as_it_opens(Group::Repo, 600.0, 800.0);
+    let branch = "a-branch-with-a-very-long-name-that-cannot-fit-beside-the-buttons";
+    harness.facts = Some(RepoFacts { checked_out: Some(branch.into()), ..dup_facts() });
     harness.frame(Vec::new());
-    let texts = painted(&harness);
-    let line = texts.iter().find(|text| text.contains("agent/add")).expect("the line");
-    assert!(line.ends_with("\u{2026} from main"), "{line}");
     let placed = harness.placed();
     assert!(placed.summary.unwrap().right() < placed.change.unwrap().left());
+    assert!(placed.change.unwrap().right() < placed.start.unwrap().left());
 }
 
 #[test]
@@ -263,7 +261,8 @@ fn change_opens_every_other_field_in_place_and_less_folds_them() {
     harness.frame(Vec::new());
     let open = harness.placed();
     for shown in [open.lane, open.model, open.effort, open.name, open.base] {
-        assert!(shown.unwrap().top() > open.summary.unwrap().bottom());
+        assert!(shown.unwrap().top() > open.tiles[0].unwrap().bottom());
+        assert!(shown.unwrap().bottom() < open.start.unwrap().top());
     }
     assert_eq!((before.message, before.tiles), (open.message, open.tiles), "nothing above moves");
     harness.click(open.change.unwrap().center());
@@ -272,7 +271,7 @@ fn change_opens_every_other_field_in_place_and_less_folds_them() {
 }
 
 #[test]
-fn a_key_for_a_field_behind_change_opens_it_first() {
+fn a_key_for_a_field_behind_more_options_opens_it_first() {
     for (pressed, menu) in
         [(Key::M, Some(model_menu_id())), (Key::E, Some(effort_menu_id())), (Key::Num4, None)]
     {
@@ -296,7 +295,7 @@ fn a_key_for_a_field_behind_change_opens_it_first() {
 }
 
 #[test]
-fn a_field_with_an_error_opens_change_by_itself_and_cannot_be_folded_away() {
+fn a_field_with_an_error_opens_more_options_by_itself_and_cannot_be_folded_away() {
     let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
     harness.facts = Some(dup_facts());
     harness.type_text("dup");
@@ -329,7 +328,7 @@ fn the_folded_form_fits_a_short_and_a_narrow_window_without_scrolling() {
             let harness = Harness::as_it_opens(group, width, height);
             let placed = harness.placed();
             let what = format!("{width}x{height} {group:?}");
-            assert!(placed.summary.unwrap().bottom() < placed.start.unwrap().top(), "{what}");
+            assert!(placed.tiles[0].unwrap().bottom() < placed.start.unwrap().top(), "{what}");
             nothing_meets(&harness, &what);
         }
     }
@@ -448,7 +447,7 @@ fn keys_are_never_taken_from_a_focused_text_field() {
 }
 
 #[test]
-fn esc_leaves_the_message_box_without_closing_and_the_next_one_closes_the_draft() {
+fn esc_leaves_the_message_box_without_closing_and_the_next_one_closes_the_sheet() {
     let mut harness = Harness::in_the_box(Group::Repo);
     assert_eq!(harness.press(Key::Escape), None);
     assert!(!harness.typing());
@@ -467,7 +466,7 @@ fn esc_leaves_the_name_field_too() {
 }
 
 #[test]
-fn esc_closes_the_branch_dropdown_and_lets_go_of_it_before_the_next_one_closes_the_draft() {
+fn esc_closes_the_branch_dropdown_and_lets_go_of_it_before_the_next_one_closes_the_sheet() {
     let mut harness = Harness::new(Group::Repo);
     let at = harness.placed().base.expect("the start branch field").center();
     harness.click(at);
@@ -479,7 +478,7 @@ fn esc_closes_the_branch_dropdown_and_lets_go_of_it_before_the_next_one_closes_t
 }
 
 #[test]
-fn esc_lets_go_of_a_focused_button_before_it_closes_the_draft() {
+fn esc_lets_go_of_a_focused_button_before_it_closes_the_sheet() {
     let mut harness = Harness::new(Group::Repo);
     harness.press(Key::Tab);
     assert!(harness.ctx.memory(|memory| memory.focused().is_some()) && !harness.typing());
@@ -577,12 +576,6 @@ fn nothing_is_read_while_a_dialog_is_over_the_window() {
 }
 
 #[test]
-fn the_start_label_names_the_agent() {
-    let harness = Harness::new(Group::Repo);
-    assert_eq!(start_label(&harness.state, &harness.catalog), "Start Claude Code");
-}
-
-#[test]
 fn the_form_draws_with_no_providers_loaded() {
     let mut harness = Harness::new(Group::Repo);
     harness.catalog = Catalog::new(OsString::from("/usr/bin"));
@@ -593,8 +586,6 @@ fn the_form_draws_with_no_providers_loaded() {
 fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
     let body = placed.body.expect("the form has a body");
     let scrolled = [
-        ("summary", placed.summary),
-        ("change", placed.change),
         ("lane", placed.lane),
         ("model", placed.model),
         ("effort", placed.effort),
@@ -603,8 +594,15 @@ fn parts(placed: &Placed) -> Vec<(&'static str, Rect)> {
         ("name", placed.name),
         ("base", placed.base),
         ("message", placed.message),
+        ("list", placed.list),
+        ("hints", placed.hints),
     ];
-    let pinned = [("hints", placed.hints), ("start", placed.start)];
+    let pinned = [
+        ("title sides", placed.sides[0]),
+        ("summary", placed.summary),
+        ("change", placed.change),
+        ("start", placed.start),
+    ];
     scrolled
         .into_iter()
         .filter_map(|(name, rect)| Some((name, rect?.intersect(body))))
@@ -634,13 +632,6 @@ fn dup_facts() -> RepoFacts {
 }
 
 #[test]
-fn the_hint_under_the_message_box_is_one_short_sentence_the_placeholder_does_not_repeat() {
-    let harness = Harness::new(Group::Repo);
-    let hint = message_hint(&harness.state);
-    assert_eq!(hint, "The worktree name follows your message until you edit it.");
-}
-
-#[test]
 fn the_form_labels_are_sentence_case_semibold_soft_text() {
     let harness = Harness::new(Group::Repo);
     let labels: Vec<(String, egui::FontId, egui::Color32)> = harness
@@ -654,7 +645,7 @@ fn the_form_labels_are_sentence_case_semibold_soft_text() {
             _ => None,
         })
         .collect();
-    for name in ["How much may it do alone?", "Worktree name", "Start from", "What should it do?"] {
+    for name in ["Worktree name", "Start from", "Model", "Effort"] {
         let found = labels.iter().find(|(text, ..)| text == name);
         assert_eq!(
             found.map(|(_, font, ink)| (font.clone(), *ink)),
@@ -696,10 +687,11 @@ fn start_stands_right_under_the_last_block_at_the_right_edge() {
     let placed = harness.placed();
     let start = placed.start.unwrap();
     assert_eq!(start.height(), crate::screen_kit::Size::Regular.height());
-    assert_eq!(start.right(), harness.area.right() - layout::SIDE_PAD);
-    let gap = start.top() - placed.lane.unwrap().bottom();
+    let sheet = placed.sheet.unwrap();
+    assert_eq!(start.right(), sheet.right() - layout::PAD);
+    assert_eq!(start.bottom(), sheet.bottom() - layout::PAD);
+    let gap = start.top() - placed.hints.unwrap().bottom();
     assert!((0.0..24.0).contains(&gap), "{gap}");
-    assert!(start.bottom() <= harness.area.bottom() - 14.0);
 }
 
 #[test]
@@ -707,7 +699,8 @@ fn a_pane_too_short_for_the_message_scrolls_and_the_footer_stays_pinned() {
     let tall = Harness::sized(Group::Repo, 980.0, 560.0).placed().start.unwrap();
     let short = Harness::sized(Group::Repo, 980.0, 330.0);
     let start = short.placed().start.unwrap();
-    assert_eq!(start.bottom(), short.area.bottom() - 14.0);
+    assert_eq!(start.bottom(), short.placed().sheet.unwrap().bottom() - layout::PAD);
+    assert!(short.area.contains_rect(short.placed().sheet.unwrap()));
     assert_eq!(start.size(), tall.size());
     assert!(
         short.placed().base.unwrap().bottom() > start.top(),
@@ -925,12 +918,20 @@ fn the_box_keeps_the_edges_of_the_fields_under_it_and_the_height_the_layout_give
         .iter()
         .find_map(|clipped| match &clipped.shape {
             egui::Shape::Vec(inner) => inner.iter().find_map(|shape| match shape {
-                egui::Shape::Rect(r) if r.fill == brand::card() && r.corner_radius.nw == 14 => {
+                egui::Shape::Rect(r)
+                    if r.fill == brand::card()
+                        && r.corner_radius.nw == 14
+                        && r.rect.top() >= message.top() - 2.0 =>
+                {
                     Some(r.rect)
                 }
                 _ => None,
             }),
-            egui::Shape::Rect(r) if r.fill == brand::card() && r.corner_radius.nw == 14 => {
+            egui::Shape::Rect(r)
+                if r.fill == brand::card()
+                    && r.corner_radius.nw == 14
+                    && r.rect.top() >= message.top() - 2.0 =>
+            {
                 Some(r.rect)
             }
             _ => None,
@@ -944,7 +945,7 @@ fn the_box_keeps_the_edges_of_the_fields_under_it_and_the_height_the_layout_give
 }
 
 #[test]
-fn esc_in_a_box_with_the_command_list_open_closes_the_list_and_not_the_draft() {
+fn esc_in_a_box_with_the_command_list_open_closes_the_list_and_not_the_sheet() {
     let mut harness = Harness::in_the_box(Group::Repo);
     harness.state.commands = std::sync::Arc::new(crate::slash::builtins());
     harness.type_text("/");
@@ -1178,4 +1179,99 @@ fn the_effort_dropdown_lists_the_six_with_the_real_default_and_a_pick_goes_into_
         panic!("agent request")
     };
     assert_eq!(request.spec.effort.as_deref(), Some("max"));
+}
+
+fn listed(number: u64, title: &str, branch: Option<&str>) -> tidewatch_core::start_from::Listed {
+    tidewatch_core::start_from::Listed {
+        number,
+        title: title.to_owned(),
+        url: format!("https://github.com/acme/web/pull/{number}"),
+        branch: branch.map(str::to_owned),
+    }
+}
+
+fn with_pulls() -> Harness {
+    let mut harness = Harness::as_it_opens(Group::Repo, 900.0, 800.0);
+    harness.press(Key::Escape);
+    harness.press(Key::P);
+    harness.state.source.listing =
+        std::sync::Arc::new(crate::new_tab::source::Listing::Ready(vec![
+            listed(9, "Totals", Some("totals")),
+            listed(8, "Typo", None),
+        ]));
+    harness.frame(Vec::new());
+    harness.frame(Vec::new());
+    harness
+}
+
+#[test]
+fn p_lists_the_pull_requests_and_enter_fills_the_message_from_the_picked_one() {
+    let mut harness = with_pulls();
+    assert!(harness.typing(), "the find field has the keyboard");
+    nothing_meets(&harness, "with the list open");
+    harness.press(Key::ArrowDown);
+    assert_eq!(harness.press(Key::Enter), None);
+    harness.frame(Vec::new());
+    assert!(harness.state.text().starts_with("Work on PR #8: Typo"), "{}", harness.state.text());
+    assert_eq!(harness.placed().list, None);
+    harness.type_text("Only the tests.");
+    let sent = crate::tokens::sendable(harness.state.text());
+    assert!(sent.ends_with("pull/8\nOnly the tests."), "{sent}");
+    harness.press(Key::Escape);
+    harness.press(Key::A);
+    assert_eq!(harness.state.text(), "Only the tests.", "Blank takes back only the filled line");
+}
+
+#[test]
+fn a_click_on_a_row_picks_it_and_a_click_on_its_side_opens_the_list_again() {
+    let mut harness = with_pulls();
+    let at = text_center(&harness, "Totals");
+    harness.click(at);
+    harness.frame(Vec::new());
+    assert_eq!(harness.state.base(None).as_deref(), Some("origin/totals"));
+    assert_eq!(harness.placed().list, None);
+    harness.click(harness.placed().sides[1].unwrap().center());
+    harness.frame(Vec::new());
+    assert!(harness.placed().list.is_some());
+}
+
+#[test]
+fn esc_folds_the_list_before_it_closes_the_sheet() {
+    let mut harness = with_pulls();
+    assert_eq!(harness.press(Key::Escape), None);
+    harness.frame(Vec::new());
+    assert_eq!(harness.placed().list, None);
+    assert_eq!(harness.press(Key::Escape), None, "this one leaves the message box");
+    assert_eq!(harness.press(Key::Escape), Some(Out::Close));
+}
+
+#[test]
+fn letters_typed_in_the_find_field_search_and_start_nothing() {
+    let mut harness = with_pulls();
+    harness.frame(vec![Event::Text("ty".into()), key(Key::S), key(Key::R)]);
+    harness.frame(Vec::new());
+    assert_eq!(harness.state.kind(), Kind::Agent);
+    let texts = painted(&harness);
+    assert!(texts.iter().any(|text| text == "Typo") && !texts.iter().any(|text| text == "Totals"));
+}
+
+#[test]
+fn a_folder_outside_git_shows_no_pull_requests_and_the_kinds_wait_behind_more_options() {
+    let mut harness = Harness::as_it_opens(Group::Other, 900.0, 800.0);
+    assert_eq!(harness.placed().sides, [None; 4]);
+    assert_eq!(harness.placed().kinds, [None; 3]);
+    harness.press(Key::Escape);
+    harness.press(Key::P);
+    harness.frame(Vec::new());
+    assert_eq!(harness.placed().list, None);
+}
+
+#[test]
+fn the_sheet_is_as_tall_as_its_content_and_never_taller_than_the_window() {
+    let folded = Harness::as_it_opens(Group::Repo, 1200.0, 900.0).placed().sheet.unwrap();
+    let open = Harness::sized(Group::Repo, 1200.0, 900.0).placed().sheet.unwrap();
+    assert_eq!(folded.min, open.min, "it grows downward only");
+    assert!(folded.height() < open.height() && open.bottom() < 900.0);
+    let short = Harness::sized(Group::Repo, 640.0, 420.0);
+    assert!(short.area.contains_rect(short.placed().sheet.unwrap()));
 }

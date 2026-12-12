@@ -1,12 +1,13 @@
-//! Draws the new-tab form in the left column of a draft tab and reads its keys: the message, what the
-//! agent may do alone, one line of what starts, and the other fields behind Change.
+//! Draws the New agent sheet over whatever the window shows and reads its keys: what it starts from,
+//! the message, what the agent may do alone, one line of what starts, and the other fields behind
+//! More options.
 
 use std::sync::Arc;
 
 use egui::epaint::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Align2, Color32, Galley, Id, Key, Layout, Modifiers, Rect, ScrollArea, Sense, Stroke,
-    Ui, UiBuilder, pos2, vec2,
+    Align, Color32, Galley, Id, Key, Layout, Modifiers, Rect, ScrollArea, Sense, Stroke, Ui,
+    UiBuilder, pos2, vec2,
 };
 use tidewatch_core::agents::Level;
 
@@ -15,23 +16,29 @@ use crate::catalog::Catalog;
 use crate::closed_state::Row as ClosedRow;
 use crate::closed_view::{self, Picked};
 use crate::level_tiles;
+use crate::light::{self, Lift};
+use crate::new_tab::source::{Rows, Side};
 use crate::new_tab::{Kind, NameCheck, NewTab, Picker, Request, level_refusal};
 use crate::new_tab_fields::{self, NameEdit, text_box};
 use crate::new_tab_lane;
 use crate::new_tab_layout::{self as layout, Blocks, LABEL_GAP, LABEL_H, SECTION_GAP};
 use crate::new_tab_pickers::{self, ModelEdit};
+use crate::new_tab_source_view;
 use crate::repo_base::RepoFacts;
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::{
-    Size, body, confirm_key, esc_left_a_widget, field_label, heading, keyed_button_width, mono,
-    primary_button_keyed, quiet_button, remember_focus,
+    Size, body, confirm_key, esc_left_a_widget, field_label, heading, mono, primary_button_keyed,
+    quiet_button, remember_focus,
 };
 use crate::segmented;
 
 const PLACED: &str = "new-tab-placed";
 const CAPTION_GAP: f32 = 8.0;
 const NOTE_GAP: f32 = 4.0;
-const HINT_GAP: f32 = 6.0;
+const HINTS_H: f32 = 16.0;
+const RESUME_HINT_H: f32 = 32.0;
+const BUTTON_GAP: f32 = 8.0;
+const MESSAGE_HINT: &str = "What should it do? Leave it empty to start it idle.";
 const WARNING_GAP: f32 = 2.0;
 const FOOTER_HINT_GAP: f32 = 14.0;
 
@@ -45,6 +52,9 @@ pub(crate) enum Out {
 /// Where the form put its main parts in the last frame, for a headless test to read.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Placed {
+    pub(crate) sheet: Option<Rect>,
+    pub(crate) sides: [Option<Rect>; Side::ALL.len()],
+    pub(crate) list: Option<Rect>,
     pub(crate) body: Option<Rect>,
     pub(crate) summary: Option<Rect>,
     pub(crate) change: Option<Rect>,
@@ -98,10 +108,12 @@ fn pick_agent(state: &mut NewTab, index: usize, catalog: &Catalog) {
     state.select(index, catalog);
 }
 
-/// The keys of the form. Cmd+Enter starts from anywhere in it; the bare keys (A, S, R, M, E, 1-9, Up, Down,
-/// Left, Right, Esc) are only read while no text field has the keyboard. Enter and `/` then hand
-/// the keyboard to the message box. A key for a field behind Change opens those fields first. Esc that closes a dropdown or takes the keyboard from a widget does
-/// only that, and an Esc with neither to do closes the draft.
+/// The keys of the sheet. Cmd+Enter starts from anywhere in it; the bare keys (A, S, R, P, I, B, M, E,
+/// 1-9, Up, Down, Left, Right, Esc) are only read while no text field has the keyboard. Enter and `/`
+/// then hand the keyboard to the message box. A key for a field behind More options opens those
+/// fields first. The open list of pull requests, issues or branches has the keys unless the message
+/// box has the keyboard. Esc that folds that list, closes a dropdown or takes the keyboard from a
+/// widget does only that, and an Esc with none of these to do closes the sheet.
 fn keys(
     ctx: &egui::Context,
     state: &mut NewTab,
@@ -110,6 +122,14 @@ fn keys(
 ) -> Option<Out> {
     if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter)) {
         return start(state, catalog, facts);
+    }
+    let in_the_message =
+        ctx.memory(|memory| memory.has_focus(new_tab_fields::text_id())) || state.focus_message;
+    if state.source.is_open()
+        && !in_the_message
+        && new_tab_source_view::keys(ctx, state, &state.source_rows(facts))
+    {
+        return None;
     }
     let keyboard_free = ctx.memory(|memory| memory.focused().is_none());
     if (keyboard_free && esc_left_a_widget(ctx, true)) || ctx.text_edit_focused() {
@@ -122,7 +142,14 @@ fn keys(
         return None;
     }
     if let Some(kind) = kind_key(ctx) {
+        if kind == Kind::Agent && state.source.side() != Side::Blank {
+            state.show_side(Side::Blank);
+        }
         return state.choose(kind).map(Out::Start);
+    }
+    if let Some((_, side)) = SIDE_KEYS.into_iter().find(|(key, _)| pressed(ctx, *key)) {
+        state.show_side(side);
+        return None;
     }
     for (index, key) in NUMBERS.into_iter().enumerate() {
         if pressed(ctx, key) {
@@ -160,12 +187,15 @@ fn keys(
 const KIND_KEYS: [(Key, Kind); 3] =
     [(Key::A, Kind::Agent), (Key::S, Kind::Shell), (Key::R, Kind::Resume)];
 
+const SIDE_KEYS: [(Key, Side); 3] =
+    [(Key::P, Side::Pull), (Key::I, Side::Issue), (Key::B, Side::Branch)];
+
 fn kind_key(ctx: &egui::Context) -> Option<Kind> {
     KIND_KEYS.into_iter().find(|(key, _)| pressed(ctx, *key)).map(|(_, kind)| kind)
 }
 
 /// The keys of the Resume list: a kind's letter, Up and Down move the pick, Enter resumes it and
-/// Esc closes the draft.
+/// Esc closes the sheet.
 fn resume_keys(ctx: &egui::Context, state: &mut NewTab, rows: &[ClosedRow]) -> Option<Out> {
     if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
         return None;
@@ -194,7 +224,7 @@ const RESUME_HINT: Hint = &[
     ("Enter", true),
     (" resume \u{b7} ", false),
     ("Esc", true),
-    (" closes the tab", false),
+    (" closes", false),
 ];
 
 fn hint_job(parts: &[(&str, bool)]) -> LayoutJob {
@@ -232,6 +262,8 @@ fn footer_hints(typing: bool) -> &'static [Hint] {
     }
     &[
         &[
+            ("P I B", true),
+            (" PR, issue, branch \u{b7} ", false),
             ("1-9 Up Down", true),
             (" agent \u{b7} ", false),
             ("Left Right", true),
@@ -239,7 +271,7 @@ fn footer_hints(typing: bool) -> &'static [Hint] {
             ("Enter", true),
             (" type \u{b7} ", false),
             ("Esc", true),
-            (" closes the tab", false),
+            (" closes", false),
         ],
         &[
             ("1-9", true),
@@ -266,23 +298,8 @@ fn empty_text(filter: &str, loaded: bool) -> String {
     }
 }
 
-fn start_label(state: &NewTab, catalog: &Catalog) -> String {
-    match state.kind() {
-        Kind::Agent | Kind::Shell | Kind::Resume => state
-            .selected_agent(catalog)
-            .map_or_else(|| "Start".to_owned(), |agent| format!("Start {}", agent.name)),
-    }
-}
-
 fn wrapped(ui: &Ui, text: &str, size: f32, color: Color32, width: f32) -> Arc<Galley> {
     ui.painter().layout(text.to_owned(), body(size), color, width.max(1.0))
-}
-
-fn message_hint(state: &NewTab) -> &'static str {
-    match (state.makes_a_worktree(), state.kind()) {
-        (true, _) => "The worktree name follows your message until you edit it.",
-        (false, _) => "Leave the message empty to start the agent idle.",
-    }
 }
 
 fn any_level_refused(state: &NewTab, catalog: &Catalog) -> bool {
@@ -313,9 +330,10 @@ struct Content {
     level_note: Option<String>,
     level_room: NoteRoom,
     has_permission: bool,
-    /// How many agents the list behind Change has, while those fields show.
+    /// How many agents the list behind More options has, while those fields show.
     details: Option<usize>,
     name_problem: bool,
+    rows: Option<Rows>,
 }
 
 impl Content {
@@ -331,6 +349,7 @@ impl Content {
             has_permission: state.selected_agent(catalog).is_some(),
             details: state.shows_details(catalog, facts).then(|| state.visible(catalog).len()),
             name_problem: !state.name_check(facts).is_fine(),
+            rows: state.source.is_open().then(|| state.source_rows(facts)),
         }
     }
 
@@ -352,9 +371,7 @@ impl Content {
     fn blocks(&self, ui: &Ui, state: &NewTab, catalog: &Catalog, width: f32) -> Blocks {
         let permission = if self.has_permission {
             let reserved = self.level_room == NoteRoom::OneLine;
-            LABEL_H
-                + CAPTION_GAP
-                + level_tiles::height(ui, width)
+            level_tiles::height(ui, width)
                 + note_height(ui, self.level_note.as_deref(), reserved, width)
         } else {
             0.0
@@ -371,19 +388,25 @@ impl Content {
             layout::details_heights(self.fields_height(ui, state, catalog, fields), agents)
         });
         Blocks {
-            hint: HINT_GAP + wrapped(ui, message_hint(state), 12.0, brand::faint(), width).size().y,
+            list: if self.rows.is_some() { layout::LIST_H } else { 0.0 },
             message: new_tab_fields::whole_text_height(ui, state, width),
             permission,
             warnings,
-            summary: Size::Compact.height(),
+            hints: if self.details.is_some() { HINTS_H } else { 0.0 },
             details,
         }
     }
 }
 
+/// Where the sheet's top left corner goes in `window`, which no content moves.
+pub(crate) fn corner(window: Rect) -> egui::Pos2 {
+    layout::sheet_room(window).min
+}
+
+/// Draws the sheet over `window` from [`corner`] down, as tall as what it holds.
 pub(crate) fn show(
     ui: &mut Ui,
-    area: Rect,
+    window: Rect,
     state: &mut NewTab,
     catalog: &Catalog,
     facts: Option<&RepoFacts>,
@@ -392,34 +415,50 @@ pub(crate) fn show(
 ) -> Option<Out> {
     state.settle(catalog);
     let ctx = ui.ctx().clone();
-    let resuming = state.kind() == Kind::Resume;
-    let mut out = match (keys_free, resuming) {
+    let mut out = match (keys_free, state.kind()) {
         (false, _) => None,
-        (true, true) => resume_keys(&ctx, state, resumable),
-        (true, false) => keys(&ctx, state, catalog, facts),
+        (true, Kind::Resume) => resume_keys(&ctx, state, resumable),
+        (true, _) => keys(&ctx, state, catalog, facts),
     };
-    let (header_rect, body) = layout::header_and_body(layout::form_rect(area));
-    let mut header_ui = ui.new_child(UiBuilder::new().max_rect(header_rect));
-    let mut placed = Placed::default();
-    out = out.or(header(&mut header_ui, state, resumable.len(), &mut placed));
-    if state.kind() == Kind::Resume {
-        out = out.or(resume_list(ui, body, state, resumable));
-        ctx.data_mut(|data| data.insert_temp(placed_id(), placed));
-        remember_focus(&ctx);
-        return out;
-    }
     if state.open_picker.is_some() {
         state.open_details();
     }
-    out = out.or(pane(ui, body, state, catalog, facts, &mut placed));
+    let resuming = state.kind() == Kind::Resume;
+    let room = layout::sheet_room(window);
+    let (title, sides_row, body) = layout::header_and_body(room, state.has_sources());
+    let content = Content::gather(state, catalog, facts);
+    let plan = layout::pane(body, |width| content.blocks(ui, state, catalog, width));
+    let bottom = if resuming {
+        let list = (closed_view::height(resumable.len()) + RESUME_HINT_H).min(layout::RESUME_H);
+        body.bottom().min(body.top() + list)
+    } else {
+        plan.footer.bottom()
+    };
+    let sheet = Rect::from_min_max(room.min, pos2(room.right(), bottom + layout::PAD));
+    ui.allocate_rect(sheet, Sense::hover());
+    let ground = (brand::card(), brand::card_line());
+    light::raised(ui.painter(), sheet, layout::RADIUS, ground, Lift::Sheet);
+    ui.painter().add(light::lit(sheet, f32::from(layout::RADIUS)));
+    let mut placed = Placed { sheet: Some(sheet), ..Placed::default() };
+    let more = resuming || content.details.is_some();
+    out = out.or(title_row(ui, title, state, (resumable.len(), more), &mut placed));
+    if let Some(row) = sides_row {
+        sides(ui, row, state, &mut placed);
+    }
+    let shown = if resuming {
+        let list = Rect::from_min_max(body.min, pos2(body.right(), bottom));
+        resume_list(ui, list, state, resumable)
+    } else {
+        pane(ui, body, &plan, &content, state, catalog, facts, &mut placed)
+    };
+    out = out.or(shown);
     ctx.data_mut(|data| data.insert_temp(placed_id(), placed));
     remember_focus(&ctx);
     out
 }
 
 fn resume_list(ui: &mut Ui, body: Rect, state: &mut NewTab, rows: &[ClosedRow]) -> Option<Out> {
-    let hint_h = 24.0;
-    let list = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - hint_h));
+    let list = Rect::from_min_max(body.min, pos2(body.right(), body.bottom() - RESUME_HINT_H));
     let picked = closed_view::show(ui, list, rows, state.selected());
     let galley = ui.painter().layout_job(hint_job(RESUME_HINT));
     let at = pos2(body.left(), body.bottom() - galley.size().y);
@@ -447,67 +486,79 @@ fn lane(ui: &mut Ui, rect: Rect, state: &mut NewTab, catalog: &Catalog) -> Optio
     out.selected
 }
 
-fn header(ui: &mut Ui, state: &mut NewTab, resumable: usize, placed: &mut Placed) -> Option<Out> {
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width(), layout::HEADER_H), Sense::hover());
-    let painter = ui.painter();
-    painter.text(
-        rect.left_top(),
-        Align2::LEFT_TOP,
-        "New tab",
-        heading(crate::screen_kit::TEXT_PAGE),
-        brand::text(),
-    );
-    let mut job = LayoutJob::default();
-    let faint = |color: Color32| TextFormat::simple(body(13.0), color);
-    job.append("in ", 0.0, faint(brand::muted()));
-    job.append(state.label(), 0.0, faint(brand::teal_text()));
-    let tail = if state.kind() == Kind::Resume {
-        ", a closed session back where it ran"
-    } else if state.makes_a_worktree() {
-        ", a fresh worktree"
-    } else {
-        ", no worktree, runs in the folder itself"
-    };
-    job.append(tail, 0.0, faint(brand::muted()));
-    painter.galley(rect.left_top() + vec2(0.0, 27.0), painter.layout_job(job), brand::muted());
+/// The repo the agent works in and, while more than the basics shows, whether it is an agent, a plain
+/// shell or a closed session brought back.
+fn title_row(
+    ui: &mut Ui,
+    rect: Rect,
+    state: &mut NewTab,
+    (resumable, more): (usize, bool),
+    placed: &mut Placed,
+) -> Option<Out> {
+    let title = format!("{} in {}", state.title(), state.label());
     let resume = resume_label(resumable);
     let choices: [(&str, &str, Kind); 3] = [
         ("Agent", "A", Kind::Agent),
         ("Shell", "S", Kind::Shell),
         (resume.as_str(), "R", Kind::Resume),
     ];
-    let labels: Vec<(&str, &str)> = choices.iter().map(|(label, key, _)| (*label, *key)).collect();
-    let active = choices.iter().position(|(_, _, kind)| *kind == state.kind()).unwrap_or(0);
-    let shown = segmented::show_keyed(
-        ui,
-        Id::new("new-tab-kind"),
-        rect.right(),
-        rect.center().y,
-        &labels,
-        active,
-    );
-    for (slot, rect) in placed.kinds.iter_mut().zip(&shown.segments) {
+    let mut left = rect.right();
+    let mut clicked = None;
+    if more {
+        let labels: Vec<(&str, &str)> =
+            choices.iter().map(|(label, key, _)| (*label, *key)).collect();
+        let active = choices.iter().position(|(_, _, kind)| *kind == state.kind()).unwrap_or(0);
+        let id = Id::new("new-tab-kind");
+        let shown = segmented::show_keyed(ui, id, rect.right(), rect.center().y, &labels, active);
+        for (slot, rect) in placed.kinds.iter_mut().zip(&shown.segments) {
+            *slot = Some(*rect);
+        }
+        left = shown.left - FOOTER_HINT_GAP;
+        clicked = shown.clicked.map(|index| choices[index].2);
+    }
+    let room = (left - rect.left()).max(1.0);
+    let font = heading(crate::screen_kit::TEXT_PAGE);
+    let galley = crate::reader_view::ellipsized(ui.painter(), &title, font, brand::text(), room);
+    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, brand::text());
+    state.choose(clicked?).map(Out::Start)
+}
+
+/// Blank, PR, Issue and Branch. A click on the one that is on opens its list again.
+fn sides(ui: &mut Ui, rect: Rect, state: &mut NewTab, placed: &mut Placed) {
+    let labels = Side::ALL.map(Side::label);
+    let active = Side::ALL.iter().position(|side| *side == state.source.side()).unwrap_or(0);
+    let right = rect.left() + segmented::inline_width(ui, &labels);
+    let id = Id::new("new-tab-sides");
+    let shown = segmented::show(ui, id, right, rect.center().y, &labels, active);
+    for (slot, rect) in placed.sides.iter_mut().zip(&shown.segments) {
         *slot = Some(*rect);
     }
-    let kind = shown.clicked.map(|index| choices[index].2)?;
-    state.choose(kind).map(Out::Start)
+    let again = shown.segments.get(active).is_some_and(|on| {
+        !state.source.is_open()
+            && active > 0
+            && ui.interact(*on, id.with("again"), Sense::click()).clicked()
+    });
+    if let Some(index) = shown.clicked.or(again.then_some(active)) {
+        state.show_side(Side::ALL[index]);
+    }
 }
 
 fn resume_label(count: usize) -> String {
     if count == 0 { "Resume".to_owned() } else { format!("Resume {count}") }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one call site; each is read by a different block")]
 fn pane(
     ui: &mut Ui,
     rect: Rect,
+    plan: &layout::Pane,
+    content: &Content,
     state: &mut NewTab,
     catalog: &Catalog,
     facts: Option<&RepoFacts>,
     placed: &mut Placed,
 ) -> Option<Out> {
-    let content = Content::gather(state, catalog, facts);
-    let plan = layout::pane(rect, |width| content.blocks(ui, state, catalog, width));
     placed.body = Some(plan.body);
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(plan.body));
     ScrollArea::vertical().id_salt("new-tab-pane").auto_shrink([false, false]).show(
@@ -515,20 +566,24 @@ fn pane(
         |ui| {
             ui.set_width(plan.content_w);
             ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            placed.message = Some(message(ui, state, plan.message_h));
-            ui.add_space(SECTION_GAP);
-            if content.has_permission {
-                permission(ui, state, catalog, &content, placed);
+            if let Some(rows) = &content.rows {
+                placed.list = Some(new_tab_source_view::show(ui, state, rows));
                 ui.add_space(SECTION_GAP);
+            }
+            placed.message = Some(message(ui, state, plan.message_h));
+            if content.has_permission {
+                ui.add_space(SECTION_GAP);
+                permission(ui, state, catalog, content, placed);
             }
             if !content.warnings.is_empty() {
-                warnings(ui, &content.warnings);
                 ui.add_space(SECTION_GAP);
+                warnings(ui, &content.warnings);
             }
-            summary(ui, state, catalog, facts, placed);
             if content.details.is_some() {
                 ui.add_space(SECTION_GAP);
                 details(ui, plan.details_h, state, catalog, facts, placed);
+                ui.add_space(SECTION_GAP);
+                placed.hints = Some(hints(ui));
             }
             if plan.scrolls {
                 ui.add_space(SECTION_GAP);
@@ -545,6 +600,24 @@ fn pane(
     footer(ui, plan.footer, state, catalog, facts, placed)
 }
 
+/// The keys of the sheet, for the person who opened every field.
+fn hints(ui: &mut Ui) -> Rect {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, HINTS_H), Sense::hover());
+    let hints = footer_hints(ui.ctx().text_edit_focused());
+    let painter = ui.painter();
+    let mut job = hints
+        .iter()
+        .map(|parts| hint_job(parts))
+        .find(|job| painter.layout_job(job.clone()).size().x <= width)
+        .unwrap_or_else(|| hint_job(hints[hints.len() - 1]));
+    job.wrap = TextWrapping::truncate_at_width(width.max(1.0));
+    let galley = painter.layout_job(job);
+    let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    painter.galley(at, galley, brand::faint());
+    rect
+}
+
 fn warnings(ui: &mut Ui, warnings: &[String]) {
     let width = ui.available_width();
     for warning in warnings {
@@ -555,77 +628,60 @@ fn warnings(ui: &mut Ui, warnings: &[String]) {
     }
 }
 
-/// The branch and where it starts in `room` points: the name gives way first, so the start stays.
-fn branch_text(ui: &Ui, name: &str, base: &str, room: f32) -> String {
-    let width = |text: String| {
-        ui.painter().layout_no_wrap(text, body(TEXT_SECONDARY), brand::soft()).size().x
-    };
-    let whole = format!("agent/{name} from {base}");
-    if width(whole.clone()) <= room {
-        return whole;
-    }
-    let mut kept: String = name.to_owned();
-    while kept.chars().count() > 6 {
-        kept.pop();
-        let short = format!("agent/{kept}\u{2026} from {base}");
-        if width(short.clone()) <= room {
-            return short;
-        }
-    }
-    whole
-}
-
-/// One line of what Start starts, and the button that opens the fields that change it.
+/// What Start starts in `room` points, with the worktree's name on hover.
 fn summary(
-    ui: &mut Ui,
-    state: &mut NewTab,
+    ui: &Ui,
+    rect: Rect,
+    state: &NewTab,
     catalog: &Catalog,
     facts: Option<&RepoFacts>,
-    placed: &mut Placed,
-) {
-    let open = state.shows_details(catalog, facts);
-    let problem = state.details_problem(catalog, facts);
-    let label = if open { "Less" } else { "Change" };
-    let height = Size::Compact.height();
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let mut right =
-        ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)));
-    let button = quiet_button(&mut right, label, problem.is_none(), Size::Compact);
-    placed.change = Some(button.rect);
-    let button = match problem {
-        Some(problem) => button.on_disabled_hover_text(problem),
-        None if open => button.on_hover_text("Fold the fields away"),
-        None => {
-            button.on_hover_text("Agent, model, effort, account, worktree name and start branch")
-        }
-    };
-    if button.clicked() {
-        if open { state.close_details() } else { state.open_details() }
-    }
+) -> Rect {
     let line = state.summary(catalog, facts);
-    let room = (button.rect.left() - FOOTER_HINT_GAP - rect.left()).max(1.0);
-    let head = match &line.branch {
-        Some(_) => format!("{} \u{b7} ", line.agent),
-        None => line.agent.clone(),
+    let (shown, whole) = if let Some((name, base)) = &line.branch {
+        (
+            format!("{} \u{b7} from {base}", line.agent),
+            format!("{} \u{b7} agent/{name} from {base}", line.agent),
+        )
+    } else {
+        let text = format!("{} \u{b7} in the folder itself", line.agent);
+        (text.clone(), text)
     };
     let font = body(TEXT_SECONDARY);
-    let head_w = ui.painter().layout_no_wrap(head.clone(), font.clone(), brand::soft()).size().x;
-    let (shown, whole) = match &line.branch {
-        Some((name, base)) => (
-            format!("{head}{}", branch_text(ui, name, base, room - head_w)),
-            format!("{head}agent/{name} from {base}"),
-        ),
-        None => (head.clone(), head),
-    };
+    let room = rect.width().max(1.0);
     let galley = crate::reader_view::ellipsized(ui.painter(), &shown, font, brand::soft(), room);
     let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
     let text = Rect::from_min_size(at, galley.size());
     ui.painter().galley(at, galley, brand::soft());
     ui.interact(text, Id::new("new-tab-summary"), Sense::hover()).on_hover_text(whole);
-    placed.summary = Some(text);
+    text
 }
 
-/// The fields behind Change: the agents at the left, model, effort, account, worktree name and start
+/// The button that opens and folds the fields behind More options.
+fn more_options(
+    ui: &mut Ui,
+    state: &mut NewTab,
+    catalog: &Catalog,
+    facts: Option<&RepoFacts>,
+) -> Rect {
+    let open = state.shows_details(catalog, facts);
+    let problem = state.details_problem(catalog, facts);
+    let label = if open { "Less" } else { "More options" };
+    let button = quiet_button(ui, label, problem.is_none(), Size::Regular);
+    let rect = button.rect;
+    let button = match problem {
+        Some(problem) => button.on_disabled_hover_text(problem),
+        None if open => button.on_hover_text("Fold the fields away"),
+        None => button.on_hover_text(
+            "Agent, model, effort, account, worktree name, start branch, Shell and Resume",
+        ),
+    };
+    if button.clicked() {
+        if open { state.close_details() } else { state.open_details() }
+    }
+    rect
+}
+
+/// The fields behind More options: the agents at the left, model, effort, account, worktree name and start
 /// branch at the right.
 fn details(
     ui: &mut Ui,
@@ -664,18 +720,10 @@ fn details(
 }
 
 fn message(ui: &mut Ui, state: &mut NewTab, height: f32) -> Rect {
-    let (title, hint) = ("What should it do?", "Optional. Leave it empty to start the agent idle.");
-    field_label(ui, title);
-    ui.add_space(LABEL_GAP);
-    let (rect, text) = text_box(ui, state, height, hint);
+    let (rect, text) = text_box(ui, state, height, MESSAGE_HINT);
     if let Some(text) = text {
         state.set_text(&text);
     }
-    ui.add_space(HINT_GAP);
-    let width = ui.available_width();
-    let galley = wrapped(ui, message_hint(state), 12.0, brand::faint(), width);
-    let (hint_rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
-    ui.painter().galley(hint_rect.min, galley, brand::faint());
     rect
 }
 
@@ -739,8 +787,6 @@ fn permission(
 ) {
     let Some(agent) = state.selected_agent(catalog) else { return };
     let width = ui.available_width();
-    field_label(ui, "How much may it do alone?");
-    ui.add_space(CAPTION_GAP);
     let refusals = Level::ALL.map(|level| level_refusal(state.group(), agent, level));
     let flags = agent.level_args(state.level()).map_or_default(|args| args.join(" "));
     let tip = if flags.is_empty() { flags } else { format!("Adds {flags}") };
@@ -803,38 +849,25 @@ fn footer(
     placed: &mut Placed,
 ) -> Option<Out> {
     let blocked = state.start_request(catalog, facts).err();
-    let label = start_label(state, catalog);
-    let key = confirm_key();
-    let button_w = keyed_button_width(ui, &label, key, Size::Regular);
-    let room = (rect.width() - button_w - FOOTER_HINT_GAP).max(0.0);
-    placed.hints = Some(Rect::from_min_size(rect.min, vec2(room, rect.height())));
-    let painter = ui.painter();
+    let mut right =
+        ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)));
+    right.spacing_mut().item_spacing.x = BUTTON_GAP;
+    let button =
+        primary_button_keyed(&mut right, "Start", confirm_key(), blocked.is_none(), Size::Regular);
+    placed.start = Some(button.rect);
+    let change = more_options(&mut right, state, catalog, facts);
+    placed.change = Some(change);
+    let text = Rect::from_min_max(rect.min, pos2(change.left() - FOOTER_HINT_GAP, rect.bottom()));
     if let Some(error) = &state.error {
-        let galley = crate::reader_view::ellipsized(
-            painter,
-            error,
-            body(TEXT_SECONDARY),
-            brand::red(),
-            room,
-        );
-        let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+        let font = body(TEXT_SECONDARY);
+        let room = text.width().max(1.0);
+        let painter = ui.painter();
+        let galley = crate::reader_view::ellipsized(painter, error, font, brand::red(), room);
+        let at = pos2(text.left(), text.center().y - galley.size().y / 2.0);
         painter.galley(at, galley, brand::red());
     } else {
-        let hints = footer_hints(ui.ctx().text_edit_focused());
-        let mut job = hints
-            .iter()
-            .map(|parts| hint_job(parts))
-            .find(|job| painter.layout_job(job.clone()).size().x <= room)
-            .unwrap_or_else(|| hint_job(hints[hints.len() - 1]));
-        job.wrap = TextWrapping::truncate_at_width(room.max(1.0));
-        let galley = painter.layout_job(job);
-        let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
-        painter.galley(at, galley, brand::faint());
+        placed.summary = Some(summary(ui, text, state, catalog, facts));
     }
-    let mut child =
-        ui.new_child(UiBuilder::new().max_rect(rect).layout(Layout::right_to_left(Align::Center)));
-    let button = primary_button_keyed(&mut child, &label, key, blocked.is_none(), Size::Regular);
-    placed.start = Some(button.rect);
     let button = match &blocked {
         Some(reason) => button.on_hover_text(reason),
         None => button,

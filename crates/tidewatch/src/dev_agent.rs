@@ -3,7 +3,7 @@
 //! - `TIDEWATCH_DEV_AGENT=<agent id>`: start that agent in a new tab, as Enter in the dialog would.
 //! - `TIDEWATCH_DEV_DIALOG=choose|agent|<agent id>` (or `1`): open the new-tab form on that kind or agent (with `TIDEWATCH_DEV_START=1`, then press Start).
 //! - `TIDEWATCH_DEV_FORM_MESSAGE=<text>`: typed into the form's first message box.
-//! - `TIDEWATCH_DEV_FORM_OPEN=model|effort`: open that dropdown of the form.
+//! - `TIDEWATCH_DEV_FORM_OPEN=model|effort|change|pr|issue|branch`: open that dropdown, the fields behind More options or that list of the sheet.
 //! - `TIDEWATCH_DEV_SETTINGS=1`: open the settings; `general`, `trust`, `shortcuts`, `house` or `worktree` open that page, `dirty` the providers with an unsaved edit.
 //! - `TIDEWATCH_DEV_PALETTE=<query>` (or `1`): open the command palette, filled with that query.
 //! - `TIDEWATCH_DEV_TRUST=yes|no|undo`: answer the folder trust question once the CLIs are known (see `trust_glue`).
@@ -17,6 +17,7 @@
 use tidewatch_core::agents::Level;
 
 use crate::new_tab::Picker;
+use crate::new_tab::source::Side;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -38,6 +39,7 @@ pub(crate) struct DevAgent {
     pub(crate) start: bool,
     pub(crate) open: Option<Picker>,
     pub(crate) change: bool,
+    pub(crate) side: Option<Side>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +117,12 @@ impl DevAgent {
                 _ => None,
             },
             change: vars.form_open == Some("change"),
+            side: match vars.form_open {
+                Some("pr") => Some(Side::Pull),
+                Some("issue") => Some(Side::Issue),
+                Some("branch") => Some(Side::Branch),
+                _ => None,
+            },
         })
     }
 }
@@ -153,6 +161,7 @@ mod tests {
                 start: true,
                 open: None,
                 change: false,
+                side: None,
             }
         );
     }
@@ -249,5 +258,20 @@ mod tests {
         let change =
             DevAgent::parse(Vars { dialog: Some("1"), form_open: Some("change"), ..vars() });
         assert!(change.is_some_and(|dev| dev.change && dev.open.is_none()));
+    }
+
+    #[test]
+    fn the_form_can_open_on_a_list_to_start_from() {
+        let cases = [
+            ("pr", Some(Side::Pull)),
+            ("issue", Some(Side::Issue)),
+            ("branch", Some(Side::Branch)),
+            ("change", None),
+        ];
+        for (open, want) in cases {
+            let dev = DevAgent::parse(Vars { dialog: Some("1"), form_open: Some(open), ..vars() })
+                .unwrap();
+            assert_eq!(dev.side, want, "{open}");
+        }
     }
 }

@@ -1,20 +1,15 @@
 use super::*;
 
-fn left_column(window: (f32, f32)) -> Rect {
-    let (width, height) = window;
-    Rect::from_min_size(pos2(0.0, 0.0), vec2((width * 0.58).round(), height - 78.0))
-}
-
 fn sized(width: f32, height: f32) -> Rect {
     Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))
 }
 
 fn areas() -> [(&'static str, Rect); 4] {
     [
-        ("1280x720", left_column((1280.0, 720.0))),
-        ("1440x900", left_column((1440.0, 900.0))),
-        ("1100x640", left_column((1100.0, 640.0))),
-        ("short 980x560 column", sized(980.0, 560.0)),
+        ("1280x720", sized(1280.0, 720.0)),
+        ("1440x900", sized(1440.0, 900.0)),
+        ("1100x640", sized(1100.0, 640.0)),
+        ("short 980x600", sized(980.0, 600.0)),
     ]
 }
 
@@ -27,18 +22,23 @@ fn disjoint(rects: &[(&str, Rect)]) {
 }
 
 #[test]
-fn the_header_and_the_body_share_the_form_without_meeting() {
-    for (name, area) in areas() {
-        let form = form_rect(area);
-        let (header, body) = header_and_body(form);
-        assert!(form.contains_rect(header) && form.contains_rect(body), "{name}");
-        assert_eq!(header.bottom() + HEADER_GAP, body.top(), "{name}");
-        assert_eq!((body.width(), body.bottom()), (form.width(), form.bottom()), "{name}");
+fn the_title_the_sides_and_the_body_share_the_sheet_without_meeting() {
+    for (name, window) in areas() {
+        let sheet = sheet_room(window);
+        let (title, sides, body) = header_and_body(sheet, true);
+        let sides = sides.unwrap();
+        disjoint(&[("title", title), ("sides", sides), ("body", body)]);
+        for part in [title, sides, body] {
+            assert!(sheet.shrink(PAD).expand(0.01).contains_rect(part), "{name}: {part:?}");
+        }
+        assert_eq!(sides.bottom() + HEADER_GAP, body.top(), "{name}");
+        let (_, none, body) = header_and_body(sheet, false);
+        assert_eq!((none, body.top()), (None, title.bottom() + HEADER_GAP), "{name}");
     }
 }
 
 #[test]
-fn behind_change_the_agents_and_the_fields_stand_side_by_side() {
+fn behind_more_options_the_agents_and_the_fields_stand_side_by_side() {
     for width in [400.0, 586.0, 783.0, 1100.0] {
         let area = Rect::from_min_size(pos2(5.0, 7.0), vec2(width, 200.0));
         let (lane, fields) = details_rects(area);
@@ -51,7 +51,7 @@ fn behind_change_the_agents_and_the_fields_stand_side_by_side() {
 }
 
 #[test]
-fn the_fields_behind_change_keep_room_for_two_agents_and_at_most_for_all() {
+fn the_fields_behind_more_options_keep_room_for_two_agents_and_at_most_for_all() {
     let (least, most) = details_heights(124.0, 9);
     let around = LABEL_H + LABEL_GAP + FILTER_H + LANE_LIST_GAP;
     assert_eq!(least, around + 2.0 * (ROW_H + ROW_GAP));
@@ -77,10 +77,18 @@ fn the_lane_is_tight_and_never_more_than_38_percent_of_the_form() {
 }
 
 #[test]
-fn the_form_stops_growing_on_a_very_wide_column() {
-    assert_eq!(form_rect(sized(3000.0, 800.0)).width(), COLUMN_MAX_W);
-    assert_eq!(form_rect(sized(300.0, 800.0)).width(), 300.0 - 2.0 * SIDE_PAD);
-    assert_eq!(form_rect(sized(40.0, 800.0)).width(), 0.0);
+fn the_sheet_is_centered_near_the_top_and_stays_inside_the_window() {
+    let wide = sheet_room(sized(3000.0, 1000.0));
+    assert_eq!((wide.width(), wide.center().x, wide.top()), (WIDTH, 1500.0, 110.0));
+    for (width, height) in [(3000.0, 1000.0), (600.0, 600.0), (300.0, 200.0), (20.0, 8.0)] {
+        let window = sized(width, height);
+        let sheet = sheet_room(window);
+        assert!(sheet.width() >= 0.0 && sheet.height() >= 0.0, "{width}x{height}");
+        assert!(sheet.right() <= width.max(sheet.left()), "{width}x{height}");
+        let (title, sides, body) = header_and_body(sheet, true);
+        assert!(title.width() >= 0.0 && sides.unwrap().width() >= 0.0 && body.height() >= 0.0);
+    }
+    assert_eq!(sheet_room(sized(600.0, 600.0)).width(), 600.0 - 2.0 * EDGE);
 }
 
 #[test]
@@ -145,25 +153,25 @@ fn a_taken_name_makes_its_block_taller_by_the_problem_line() {
 }
 
 #[test]
-fn what_stands_under_the_message_is_a_gap_and_each_block_present() {
-    assert_eq!(Blocks::default().under_the_message(), 0.0);
-    let some = Blocks { permission: 70.0, summary: 28.0, ..Blocks::default() };
-    assert_eq!(some.under_the_message(), 70.0 + 28.0 + 2.0 * SECTION_GAP);
-    let all = Blocks { warnings: 3.0, details: (100.0, 300.0), ..some };
-    assert_eq!(all.under_the_message(), 201.0 + 4.0 * SECTION_GAP);
+fn what_stands_around_the_message_is_a_gap_and_each_block_present() {
+    assert_eq!(Blocks::default().without_the_box(), 0.0);
+    let some = Blocks { permission: 70.0, list: 28.0, ..Blocks::default() };
+    assert_eq!(some.without_the_box(), 70.0 + 28.0 + 2.0 * SECTION_GAP);
+    let all = Blocks { warnings: 3.0, details: (100.0, 300.0), hints: 16.0, ..some };
+    assert_eq!(all.without_the_box(), 217.0 + 5.0 * SECTION_GAP);
 }
 
 const FOLDED: Blocks = Blocks {
-    hint: 21.0,
+    list: 0.0,
     message: 0.0,
     permission: 91.0,
     warnings: 0.0,
-    summary: 28.0,
+    hints: 0.0,
     details: (0.0, 0.0),
 };
 
 fn body_of(area: Rect) -> Rect {
-    header_and_body(form_rect(area)).1
+    header_and_body(sheet_room(area), true).2
 }
 
 #[test]
@@ -179,7 +187,7 @@ fn the_footer_stands_right_under_the_last_block_while_everything_fits() {
             assert!((content - plan.body.height()).abs() < 0.01, "{name}");
             assert_eq!(plan.footer.top(), plan.body.bottom() + FOOTER_GAP, "{name}");
             assert_eq!(plan.footer.height(), FOOTER_H, "{name}");
-            assert!(plan.footer.bottom() <= rect.bottom() - BOTTOM_PAD + 0.01, "{name}");
+            assert!(plan.footer.bottom() <= rect.bottom() + 0.01, "{name}");
         }
     }
 }
@@ -192,11 +200,11 @@ fn the_message_box_grows_with_its_text_up_to_the_room_there_is() {
     assert_eq!(height(200.0), 200.0);
     let full = pane(rect, |_| Blocks { message: 5000.0, ..FOLDED });
     assert!(!full.scrolls && full.message_h > 300.0);
-    assert!((full.footer.bottom() - (rect.bottom() - BOTTOM_PAD)).abs() < 0.01);
+    assert!((full.footer.bottom() - (rect.bottom())).abs() < 0.01);
 }
 
 #[test]
-fn the_fields_behind_change_never_move_what_stands_above_them_while_there_is_room() {
+fn the_fields_behind_more_options_never_move_what_stands_above_them_while_there_is_room() {
     let rect = body_of(sized(900.0, 800.0));
     let folded = pane(rect, |_| FOLDED);
     let open = pane(rect, |_| Blocks { details: (150.0, 340.0), ..FOLDED });
@@ -212,7 +220,7 @@ fn a_pane_too_short_for_the_minimum_box_scrolls_as_a_whole_and_keeps_its_footer(
     assert_eq!(plan.message_h, MESSAGE_MIN_H);
     assert_eq!(plan.content_w, rect.width() - SCROLL_GUTTER);
     assert!(plan.body.bottom() <= plan.footer.top());
-    assert_eq!(plan.footer.bottom(), rect.bottom() - BOTTOM_PAD);
+    assert_eq!(plan.footer.bottom(), rect.bottom());
     assert!(FOLDED.without_the_box() + MESSAGE_MIN_H > plan.body.height());
 }
 

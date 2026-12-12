@@ -16,6 +16,8 @@ use crate::repo_base::RepoFacts;
 use crate::slash::Entry as SlashEntry;
 use crate::tokens;
 
+pub(crate) mod source;
+
 const COPILOT_TRUST_HINT: &str = "Copilot asks to trust a new worktree on its first start. Trust ~/.tidewatch once to skip that.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,10 +108,10 @@ pub(crate) fn level_refusal(group: Group, agent: &Agent, level: Level) -> Option
 
 pub(crate) fn level_hint(level: Level) -> &'static str {
     match level {
-        Level::Plan => "Looks around and answers. Changes nothing.",
-        Level::Ask => "Asks before every edit and command.",
-        Level::Edits => "Edits files alone. Asks before commands.",
-        Level::Auto => "Edits and runs commands. Stops at risky ones.",
+        Level::Plan => "Changes nothing.",
+        Level::Ask => "Asks before every step.",
+        Level::Edits => "Edits alone, asks before commands.",
+        Level::Auto => "Stops at risky commands.",
         Level::Yolo => "Never asks.",
     }
 }
@@ -163,7 +165,7 @@ fn is_taken(facts: Option<&RepoFacts>, name: &str) -> bool {
     facts.is_some_and(|facts| facts.taken.contains(name))
 }
 
-/// The fields behind Change.
+/// The fields behind More options.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Details {
     Folded,
@@ -177,6 +179,14 @@ pub(crate) struct Summary {
     pub(crate) agent: String,
     /// The worktree name and the branch it starts from; none where no worktree is made.
     pub(crate) branch: Option<(String, String)>,
+}
+
+/// Where the cursor of the message box goes on the next draw.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Cursor {
+    #[default]
+    Stay,
+    End,
 }
 
 pub(crate) struct NewTab {
@@ -217,6 +227,8 @@ pub(crate) struct NewTab {
     /// Set by M or E to open that dropdown on the next draw.
     pub(crate) open_picker: Option<Picker>,
     details: Details,
+    pub(crate) source: source::Source,
+    pub(crate) cursor: Cursor,
 }
 
 impl NewTab {
@@ -256,17 +268,19 @@ impl NewTab {
             effort: None,
             open_picker: None,
             details: Details::Folded,
+            source: source::Source::default(),
+            cursor: Cursor::Stay,
         }
     }
 
-    /// Opens the fields behind Change, where the agent, model, effort, account and branch are picked.
+    /// Opens the fields behind More options, where the agent, model, effort, account and branch are picked.
     pub(crate) fn open_details(&mut self) {
         if self.details == Details::Folded {
             self.details = Details::JustOpened;
         }
     }
 
-    /// Whether the fields behind Change opened since the last call, so the view scrolls to them.
+    /// Whether the fields behind More options opened since the last call, so the view scrolls to them.
     pub(crate) fn take_just_opened(&mut self) -> bool {
         let just_opened = self.details == Details::JustOpened;
         if just_opened {
@@ -279,12 +293,12 @@ impl NewTab {
         self.details = Details::Folded;
     }
 
-    /// Whether the fields behind Change show: the person opened them, or one of them has a problem.
+    /// Whether the fields behind More options show: the person opened them, or one of them has a problem.
     pub(crate) fn shows_details(&self, catalog: &Catalog, facts: Option<&RepoFacts>) -> bool {
         self.details != Details::Folded || self.details_problem(catalog, facts).is_some()
     }
 
-    /// Why the fields behind Change cannot be folded away now.
+    /// Why the fields behind More options cannot be folded away now.
     pub(crate) fn details_problem(
         &self,
         catalog: &Catalog,
@@ -361,6 +375,14 @@ impl NewTab {
     }
 
     /// Names this draft's folder for the files its box stages, before any tab or worktree exists.
+    /// The sheet was closed and is back: its message and picks stand, the agents running here may not.
+    pub(crate) fn opened_again(&mut self, running_here: Vec<String>) {
+        self.running_here = running_here;
+        self.focus_message = true;
+        self.cursor = Cursor::End;
+        self.error = None;
+    }
+
     pub(crate) fn draft_key(&self) -> u64 {
         self.seed
     }
@@ -709,7 +731,7 @@ impl NewTab {
         match &self.name {
             Name::Typed(name) => name.clone(),
             Name::Follows => {
-                let slug = branch_name::slug(&tokens::plain(self.text()));
+                let slug = self.slug();
                 if slug.is_empty() {
                     names::pick(self.seed, |name| is_taken(facts, name))
                 } else {
@@ -721,7 +743,12 @@ impl NewTab {
 
     /// Whether the name is a slug of the text right now, which the field says.
     pub(crate) fn name_follows_text(&self) -> bool {
-        self.name == Name::Follows && !branch_name::slug(&tokens::plain(self.text())).is_empty()
+        self.name == Name::Follows && !self.slug().is_empty()
+    }
+
+    fn slug(&self) -> String {
+        let text = tokens::plain(self.text());
+        branch_name::slug(text.strip_prefix(source::LEAD).unwrap_or(&text))
     }
 
     pub(crate) fn type_name(&mut self, name: &str) {

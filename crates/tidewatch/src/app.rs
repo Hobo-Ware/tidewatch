@@ -18,7 +18,6 @@ mod chat_header;
 pub(crate) mod chat_list;
 mod closed;
 mod dev;
-mod draft;
 mod flow;
 mod frame;
 mod github_events;
@@ -46,6 +45,7 @@ mod services;
 mod settings;
 mod shells;
 mod slow;
+mod start_sheet;
 pub(crate) mod strip;
 mod subagents;
 mod tabs;
@@ -171,7 +171,8 @@ pub(crate) struct Tidewatch {
     dev: Option<DevWorktree>,
     dev_agent: Option<DevAgent>,
     dev_draft: Option<DevDraft>,
-    dev_form_start: Option<(u64, Request)>,
+    dev_form_start: Option<Request>,
+    starting: start_sheet::Starting,
     dev_panes: DevPanes,
     dev_fold: Option<usize>,
     dev_peek: Option<usize>,
@@ -454,6 +455,7 @@ impl Tidewatch {
             dev_agent: DevAgent::from_env(),
             dev_draft: None,
             dev_form_start: None,
+            starting: start_sheet::Starting::default(),
             dev_panes: DevPanes::from_env(),
             dev_left: std::env::var("TIDEWATCH_DEV_LEFT").ok().and_then(|text| text.parse().ok()),
             while_away: crate::while_away::WhileAway::default(),

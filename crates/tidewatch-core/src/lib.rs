@@ -128,6 +128,7 @@ pub mod settings_sync;
 pub mod setup_recipe;
 pub mod stages;
 pub mod start_base;
+pub mod start_from;
 pub mod status;
 pub mod statusline;
 pub mod statusline_run;

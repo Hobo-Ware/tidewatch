@@ -1,13 +1,22 @@
-//! The new-tab form's geometry as pure functions of the rect it gets: header, pane, fields and footer.
+//! The New agent sheet's geometry as pure functions of the window: the sheet, its header, pane,
+//! fields and footer.
 
 use crate::screen_kit::Size;
 use egui::{Rect, pos2, vec2};
 
-pub(crate) const SIDE_PAD: f32 = 26.0;
-pub(crate) const TOP_PAD: f32 = 8.0;
-const COLUMN_MAX_W: f32 = 1100.0;
-pub(crate) const HEADER_H: f32 = 46.0;
-const HEADER_GAP: f32 = 18.0;
+pub(crate) const PAD: f32 = 20.0;
+pub(crate) const RADIUS: u8 = 14;
+const WIDTH: f32 = 680.0;
+const EDGE: f32 = 12.0;
+const TOP_SHARE: f32 = 0.11;
+const TITLE_H: f32 = Size::Compact.height();
+const SIDES_GAP: f32 = 10.0;
+const HEADER_GAP: f32 = 12.0;
+/// The most the Resume list takes while the window has the room.
+pub(crate) const RESUME_H: f32 = 420.0;
+const LIST_ROWS: f32 = 5.0;
+pub(crate) const LIST_GAP: f32 = 6.0;
+pub(crate) const LIST_H: f32 = FIELD_H + LIST_GAP + LIST_ROWS * ROW_H;
 pub(crate) const COLUMN_GAP: f32 = 20.0;
 const LANE_TARGET_SHARE: f32 = 0.30;
 const LANE_MAX_SHARE: f32 = 0.38;
@@ -32,28 +41,31 @@ pub(crate) const MESSAGE_H: f32 = 112.0;
 const LANE_MIN_ROWS: f32 = 2.0;
 pub(crate) const FOOTER_H: f32 = Size::Regular.height();
 const FOOTER_GAP: f32 = 12.0;
-const BOTTOM_PAD: f32 = 14.0;
 pub(crate) const SCROLL_GUTTER: f32 = crate::brand::SCROLL_ROOM;
 
-pub(crate) fn form_rect(area: Rect) -> Rect {
-    let width = (area.width() - 2.0 * SIDE_PAD).clamp(0.0, COLUMN_MAX_W);
-    Rect::from_min_size(
-        pos2(area.left() + SIDE_PAD, area.top() + TOP_PAD),
-        vec2(width, (area.height() - TOP_PAD).max(0.0)),
-    )
+/// The most the sheet can take of `window`: centered, near the top, with a margin all around.
+pub(crate) fn sheet_room(window: Rect) -> Rect {
+    let width = (window.width() - 2.0 * EDGE).clamp(0.0, WIDTH);
+    let top = (window.top() + (window.height() * TOP_SHARE).max(EDGE)).round();
+    let left = (window.center().x - width / 2.0).round();
+    Rect::from_min_max(pos2(left, top), pos2(left + width, (window.bottom() - EDGE).max(top)))
 }
 
 fn lane_width(form_w: f32) -> f32 {
     (form_w * LANE_TARGET_SHARE).clamp(LANE_MIN_W, LANE_MAX_W).min(form_w * LANE_MAX_SHARE)
 }
 
-/// The header and the body under it.
-pub(crate) fn header_and_body(form: Rect) -> (Rect, Rect) {
-    let top = (form.top() + HEADER_H + HEADER_GAP).min(form.bottom());
-    (
-        Rect::from_min_size(form.min, vec2(form.width(), HEADER_H)),
-        Rect::from_min_max(pos2(form.left(), top), form.max),
-    )
+/// Inside the sheet's padding: the title row, the row that says what to start from when the sheet
+/// has one, and the body under them.
+pub(crate) fn header_and_body(sheet: Rect, has_sides: bool) -> (Rect, Option<Rect>, Rect) {
+    let inner = Rect::from_min_max(
+        sheet.min + vec2(PAD, PAD.min(sheet.height())),
+        (sheet.max - vec2(PAD, PAD)).max(sheet.min + vec2(PAD, PAD.min(sheet.height()))),
+    );
+    let title = Rect::from_min_size(inner.min, vec2(inner.width(), TITLE_H));
+    let sides = has_sides.then(|| title.translate(vec2(0.0, TITLE_H + SIDES_GAP)));
+    let top = (sides.unwrap_or(title).bottom() + HEADER_GAP).min(inner.bottom());
+    (title, sides, Rect::from_min_max(pos2(inner.left(), top), inner.max))
 }
 
 pub(crate) fn lane_parts(lane: Rect) -> (Rect, Rect) {
@@ -136,34 +148,32 @@ pub(crate) fn pair_rects(area: Rect) -> (Rect, Rect) {
 }
 
 /// The blocks of the pane under the message box, each as tall as it was measured, and how much the
-/// message box and the fields behind Change want.
+/// message box and the fields behind More options want.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Blocks {
-    pub(crate) hint: f32,
+    /// The list of pull requests, issues or branches over the message, while it is open.
+    pub(crate) list: f32,
     /// The height at which the whole message shows.
     pub(crate) message: f32,
     pub(crate) permission: f32,
     pub(crate) warnings: f32,
-    pub(crate) summary: f32,
-    /// The least and the most height of the fields behind Change; zero while they are folded.
+    /// The key hints under the fields behind More options.
+    pub(crate) hints: f32,
+    /// The least and the most height of the fields behind More options; zero while they are folded.
     pub(crate) details: (f32, f32),
 }
 
 impl Blocks {
-    fn under_the_message(&self) -> f32 {
-        [self.permission, self.warnings, self.summary, self.details.0]
+    fn without_the_box(&self) -> f32 {
+        [self.list, self.permission, self.warnings, self.details.0, self.hints]
             .into_iter()
             .filter(|height| *height > 0.0)
             .map(|height| height + SECTION_GAP)
             .sum()
     }
-
-    fn without_the_box(&self) -> f32 {
-        LABEL_H + LABEL_GAP + self.hint + self.under_the_message()
-    }
 }
 
-/// The least and the most height of the fields behind Change: the fields at the right, or the
+/// The least and the most height of the fields behind More options: the fields at the right, or the
 /// agents at the left when those need more.
 pub(crate) fn details_heights(fields_h: f32, agents: usize) -> (f32, f32) {
     let above = LABEL_H + LABEL_GAP + FILTER_H + LANE_LIST_GAP;
@@ -172,7 +182,7 @@ pub(crate) fn details_heights(fields_h: f32, agents: usize) -> (f32, f32) {
     (least, least.max(above + list))
 }
 
-/// The agents at the left of the fields behind Change, under their label, and the fields.
+/// The agents at the left of the fields behind More options, under their label, and the fields.
 pub(crate) fn details_rects(area: Rect) -> (Rect, Rect) {
     let lane_w = lane_width(area.width());
     let lane = Rect::from_min_max(area.min, pos2(area.left() + lane_w, area.bottom()));
@@ -183,13 +193,13 @@ pub(crate) fn details_rects(area: Rect) -> (Rect, Rect) {
     (lane, fields)
 }
 
-/// The width of the fields behind Change in a pane `width` wide.
+/// The width of the fields behind More options in a pane `width` wide.
 pub(crate) fn details_fields_width(width: f32) -> f32 {
     details_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 0.0))).1.width()
 }
 
 /// The pane under the header: the body, the footer right under it, and what the message box and the
-/// fields behind Change take.
+/// fields behind More options take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pane {
     pub(crate) body: Rect,
@@ -204,7 +214,7 @@ pub(crate) struct Pane {
 /// is, and gives room back down to its minimum; the list of agents takes what is left. When even that
 /// does not fit, the body scrolls as a whole and the footer stays at the bottom.
 pub(crate) fn pane(rect: Rect, measure: impl Fn(f32) -> Blocks) -> Pane {
-    let footer_bottom = rect.bottom() - BOTTOM_PAD.min(rect.height());
+    let footer_bottom = rect.bottom();
     let footer_top = (footer_bottom - FOOTER_H).max(rect.top());
     let most = (footer_top - FOOTER_GAP - rect.top()).max(0.0);
     let blocks = measure(rect.width());

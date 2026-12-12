@@ -4,12 +4,10 @@
 use std::path::PathBuf;
 
 use tidewatch_core::image_paste::{Target, ctrl_v};
-use tidewatch_core::paths::TidewatchPaths;
 
 use super::frame::FrameIntent;
 use super::{Tidewatch, wall_ms};
 use crate::image_paste::{Delivery, Done, dropped};
-use crate::new_tab::{Kind, NewTab};
 use crate::pane::{Body, Pane};
 use crate::reader::Shown;
 use crate::reader_glue;
@@ -26,20 +24,11 @@ fn composer_focused(ctx: &egui::Context) -> bool {
         || ctx.memory(|memory| memory.has_focus(crate::new_tab_fields::text_id()))
 }
 
-/// The draft of a new-tab form that shows a message box, if `pane` is one.
-fn draft_with_box(pane: &Pane<PtyTerm>) -> Option<&NewTab> {
-    match &pane.body {
-        Body::Draft(form) if form.kind() != Kind::Shell => Some(form),
-        _ => None,
-    }
-}
+/// The id files for the New agent sheet travel under, which no tab has.
+const SHEET: u64 = u64::MAX;
 
-/// Where the files a tab's message box stages go: its state folder, or for a draft the folder of
-/// that draft, which closing the draft without Start removes.
-fn staging_dir(pane: &Pane<PtyTerm>, paths: Option<&TidewatchPaths>) -> Option<PathBuf> {
-    if let (Body::Draft(form), Some(paths)) = (&pane.body, paths) {
-        return Some(paths.draft_dir(form.draft_key()));
-    }
+/// Where the files a tab's message box stages go: its state folder.
+fn staging_dir(pane: &Pane<PtyTerm>) -> Option<PathBuf> {
     pane.agent
         .as_ref()
         .and_then(|agent| agent.run.notes_file.as_deref())
@@ -86,6 +75,15 @@ fn dropped_text(paths: &[PathBuf]) -> Vec<String> {
 impl Tidewatch {
     pub(super) fn drive_file_drop(&mut self, ctx: &egui::Context, intent: &FrameIntent) {
         let mut paths = crate::file_drop::dropped(ctx);
+        if self.starting.with_box().is_some() {
+            if paths.is_empty() {
+                paths = self.image_paste.take_dev_drop();
+            }
+            if !paths.is_empty() {
+                self.attach_files(ctx, SHEET, paths);
+            }
+            return;
+        }
         let screen_free = !self.overview && self.settings.is_none() && self.welcome.is_none();
         if intent.keys.modal_open || !screen_free {
             return;
@@ -94,14 +92,13 @@ impl Tidewatch {
         let pane = self.tabs.active_pane_mut();
         let reader =
             matches!(reader_glue::shown(pane), Some(Shown::Reader)) && pane.agent.is_some();
-        let form = draft_with_box(pane).is_some();
-        if (reader || form) && paths.is_empty() {
+        if reader && paths.is_empty() {
             paths = self.image_paste.take_dev_drop();
         }
         if paths.is_empty() {
             return;
         }
-        if reader || form {
+        if reader {
             self.attach_files(ctx, intent.active_id, paths);
         } else if let Body::Shell(term) = &mut pane.body {
             if held {
@@ -130,16 +127,21 @@ impl Tidewatch {
     }
 
     fn start_picture_paste(&mut self, ctx: &egui::Context, intent: &FrameIntent) {
+        if self.starting.with_box().is_some() {
+            if let Some(dir) = self.tab_dir(SHEET).and_then(|dir| self.pastes_dir(Some(dir))) {
+                self.image_paste.start(ctx, (SHEET, Target::TextField), dir, wall_ms());
+            }
+            return;
+        }
         let screen_free = !self.overview && self.settings.is_none() && self.welcome.is_none();
         let typing = intent.keys.typing_in_a_panel;
         if !typing && (intent.keys.modal_open || !screen_free) {
             return;
         }
         let pane = self.tabs.active_pane_mut();
-        let reader_shown = matches!(reader_glue::shown(pane), Some(Shown::Reader))
-            || draft_with_box(pane).is_some();
+        let reader_shown = matches!(reader_glue::shown(pane), Some(Shown::Reader));
         let agent_id = pane.agent.as_ref().map(|agent| agent.run.agent_id.clone());
-        let tab_dir = staging_dir(pane, self.paths.as_ref());
+        let tab_dir = staging_dir(pane);
         let is_shell = matches!(pane.body, Body::Shell(_));
         let target = if typing || reader_shown {
             Target::TextField
@@ -161,9 +163,17 @@ impl Tidewatch {
         tab_dir.or(state).map(|dir| dir.join(crate::pictures::PASTES_DIR))
     }
 
+    /// The folder a box's files are staged in: the sheet's goes away when it closes blank.
+    fn tab_dir(&mut self, tab: u64) -> Option<PathBuf> {
+        if tab == SHEET {
+            let key = self.starting.with_box()?.draft_key();
+            return self.paths.as_ref().map(|paths| paths.draft_dir(key));
+        }
+        staging_dir(&self.tabs.get_mut(tab)?.pane)
+    }
+
     fn attach_files(&mut self, ctx: &egui::Context, tab: u64, paths: Vec<PathBuf>) {
-        let tab_dir =
-            self.tabs.get_mut(tab).and_then(|tab| staging_dir(&tab.pane, self.paths.as_ref()));
+        let tab_dir = self.tab_dir(tab);
         let copies = paths.iter().any(|path| !tidewatch_core::image_paste::is_image_file(path));
         match self.pastes_dir(tab_dir).filter(|_| copies) {
             Some(dir) => self.image_paste.stage(ctx, tab, dir, paths),
@@ -172,10 +182,11 @@ impl Tidewatch {
     }
 
     fn attach_to_box(&mut self, ctx: &egui::Context, tab: u64, paths: Vec<PathBuf>) {
-        let Some(pane) = self.tabs.get_mut(tab).map(|tab| &mut tab.pane) else { return };
-        if let Body::Draft(form) = &mut pane.body {
-            form.insert_files(ctx, paths);
-        } else if let Some(agent) = pane.agent.as_mut() {
+        if tab == SHEET {
+            if let Some(form) = self.starting.with_box() {
+                form.insert_files(ctx, paths);
+            }
+        } else if let Some(agent) = self.tabs.agent_mut(tab) {
             agent.reader.view.insert_files(ctx, paths);
         }
     }
@@ -217,7 +228,7 @@ impl Tidewatch {
     }
 
     fn insert_into_field(&mut self, ctx: &egui::Context, tab: u64, active_id: u64, text: String) {
-        if tab == active_id && ctx.text_edit_focused() {
+        if (tab == active_id || tab == SHEET) && ctx.text_edit_focused() {
             crate::image_paste::inject_paste(ctx, text);
             return;
         }
@@ -237,7 +248,7 @@ impl Tidewatch {
         paths: Vec<std::path::PathBuf>,
     ) {
         let other_field_focused =
-            tab == active_id && ctx.text_edit_focused() && !composer_focused(ctx);
+            (tab == active_id || tab == SHEET) && ctx.text_edit_focused() && !composer_focused(ctx);
         if other_field_focused {
             let text = if crate::composer::any_has_focus(ctx) {
                 let mut chips = String::new();

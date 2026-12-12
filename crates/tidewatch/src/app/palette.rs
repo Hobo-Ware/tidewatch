@@ -101,7 +101,6 @@ impl Tidewatch {
 
     fn open_new_tab_dialog(&mut self, ctx: &egui::Context, preselect: Option<&str>) {
         self.settings = None;
-        self.overview = false;
         self.new_tab_on(ctx, preselect);
     }
 }

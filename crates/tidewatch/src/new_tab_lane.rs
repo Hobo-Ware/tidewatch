@@ -136,7 +136,7 @@ pub(crate) fn show(
                 }
             }
         });
-    fade_edges(&child, &scroll, brand::ground());
+    fade_edges(&child, &scroll, brand::card());
     out
 }
 

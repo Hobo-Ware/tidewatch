@@ -3,6 +3,7 @@ use egui::{Event, PointerButton, RawInput, Rect, Shape, pos2, vec2};
 use std::sync::Arc;
 
 use super::*;
+use crate::pane::Body;
 use crate::test_support::painted_text_rects;
 
 const MORE: &str = crate::icons::Icon::More.glyph();
