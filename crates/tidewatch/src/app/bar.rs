@@ -25,10 +25,10 @@ impl Tidewatch {
         }
     }
 
-    /// The active agent tab's stage, lead job, pull request, review, tokens, branch and the note hint while
+    /// The active agent tab's lead job, review, stage, tokens, branch and the note hint while
     /// a file is open, most wanted first: a fact the strip has no room for is left out.
     pub(super) fn strip_facts(&self, active_id: u64) -> Vec<Fact> {
-        let pane = &self.tabs.items()[self.tabs.active()].pane;
+        let Some(pane) = self.tabs.get(active_id).map(|tab| &tab.pane) else { return Vec::new() };
         let branch = pane.agent.as_ref().and(pane.worktree.as_ref()).map(|worktree| Fact::Branch {
             name: worktree.branch.clone(),
             base: self.bases.get(self.workspace().dir()).map(str::to_owned),
@@ -43,10 +43,9 @@ impl Tidewatch {
             .ledger(active_id)
             .and_then(|known| crate::progress_model::step(&known.ledger, Kind::default()));
         [
-            stage.map(|step| Fact::Stage(step.text())),
             job.map(Fact::Job),
-            self.pr_bar_item(active_id).map(|(tone, text)| Fact::Pr(tone, text)),
             self.review_chip(active_id).map(Fact::Review),
+            stage.map(|step| Fact::Stage(step.text())),
             self.budget_mark(active_id).map(Fact::Tokens),
             branch,
             note.map(Fact::Hint),

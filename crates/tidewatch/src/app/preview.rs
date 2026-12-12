@@ -16,7 +16,11 @@ impl Tidewatch {
         let wanted = preview_glue::take_request(ctx).or_else(|| self.preview.take_dev_open());
         if let Some(source) = wanted {
             self.overview = false;
-            self.open_preview(active_id, source, ctx);
+            let tab = self.pointed_peek(ctx).unwrap_or(active_id);
+            if tab != active_id {
+                self.select_tab(tab, ctx);
+            }
+            self.open_preview(tab, source, ctx);
         }
         if self.preview.dev_hide_due(active_id, now) {
             self.preview.close(active_id);
@@ -37,6 +41,7 @@ impl Tidewatch {
     /// Shows `tab`'s Changes list in the right pane, as a click on its tab there does.
     pub(super) fn see_changes(&mut self, tab: u64, ctx: &egui::Context) {
         let pick = pane_tabs::pick(pane_tabs::PaneTab::Changes);
+        self.fold_panel(tab, false);
         pane_tabs::remember(self.progress_ui.tab(tab), pick);
         if let Some(view) = self.views.get_mut(&tab) {
             view.back_to_terminal();

@@ -1,5 +1,9 @@
 //! The terminal area of the active tab: shell grid, status messages and the exit notice.
 
+use super::moving_on;
+use crate::dev_reader::DevReader;
+use crate::reader_glue::Seated;
+use crate::reader_view::Seat;
 use egui::FontId;
 use stdusk_core::config::TerminalConfig;
 use stdusk_core::pane::Side;
@@ -169,22 +173,34 @@ impl TerminalGrid {
     }
 }
 
+/// Where a chat is drawn and whose it is.
+#[derive(Clone, Copy)]
+pub(super) struct ReaderAt {
+    pub(super) area: egui::Rect,
+    pub(super) tab: u64,
+    pub(super) seat: Seat,
+    /// No dialog is open, so the chat's cards may take keys.
+    pub(super) keys_free: bool,
+}
+
 impl Tidewatch {
     pub(super) fn show_terminal(
         &mut self,
         ui: &mut egui::Ui,
         grid: &TerminalGrid,
+        (active_id, leads): (u64, bool),
         agent_name: Option<&str>,
         reader_on: bool,
         frame: &FrameIntent,
     ) {
         let area = grid.rect;
-        let active_id = self.tabs.items()[self.tabs.active()].id;
         let now = ui.ctx().input(|i| i.time);
-        let dev_wheel = if reader_on { Vec::new() } else { self.take_dev_wheel(ui.ctx(), now) };
+        let dev_wheel =
+            if reader_on || !leads { Vec::new() } else { self.take_dev_wheel(ui.ctx(), now) };
         let mut copied = false;
         let mut mouse_pasted = None;
-        let Pane { body, agent, .. } = self.tabs.active_pane_mut();
+        let Some(found) = self.tabs.get_mut(active_id) else { return };
+        let Pane { body, agent, .. } = &mut found.pane;
         match body {
             Body::Shell(term) => {
                 let splits = self.main_splits.get_mut(&active_id);
@@ -192,7 +208,8 @@ impl Tidewatch {
                     term.resize(grid.cols, grid.rows);
                 }
                 if !reader_on {
-                    let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
+                    let keys_free =
+                        leads && !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
                     let in_agent_pane = splits.as_ref().is_none_or(|splits| splits.main_focused());
                     if keys_free && in_agent_pane {
                         let holding = self.flow.enter_pending(active_id);
@@ -205,6 +222,15 @@ impl Tidewatch {
                         Some(splits) => {
                             terminal_split::show(ui, splits, term, grid, config, gates, &dev_wheel)
                         }
+                        None if !leads => Some(show_shell_in(
+                            ui,
+                            term,
+                            grid,
+                            config,
+                            gates,
+                            (&[], Focus::Off),
+                            &dev_wheel,
+                        )),
                         None => Some(show_shell(
                             ui,
                             term,
@@ -309,10 +335,11 @@ impl Tidewatch {
         }
     }
 
-    fn offer_slash_commands(&mut self, ctx: &egui::Context) {
-        let dir = self.workspace().dir().to_path_buf();
+    fn offer_slash_commands(&mut self, ctx: &egui::Context, tab: u64) {
+        let dir = self.workspace_of_tab(tab).dir().to_path_buf();
         let claude_dir = self.paths.as_ref().map(|paths| paths.claude_dir().to_path_buf());
-        let pane = self.tabs.active_pane_mut();
+        let Some(found) = self.tabs.get_mut(tab) else { return };
+        let pane = &mut found.pane;
         let folder = pane.worktree.as_ref().map_or(dir, |worktree| worktree.path.clone());
         let Some(agent) = pane.agent.as_mut() else { return };
         if agent.reader.view.reply.contains('@') {
@@ -327,7 +354,7 @@ impl Tidewatch {
 
     /// What the tab has to open at the end of its newest turn.
     fn feed_finds(&mut self, ctx: &egui::Context, active_id: u64) {
-        let dir = self.workspace().dir().to_path_buf();
+        let dir = self.workspace_of_tab(active_id).dir().to_path_buf();
         let mut prs: Vec<Seen<PrLink>> =
             self.link_live.board(active_id).map_or_else(Vec::new, |board| {
                 board
@@ -341,7 +368,8 @@ impl Tidewatch {
         prs.sort_by_key(|seen| std::cmp::Reverse(seen.at_ms));
         prs.truncate(MOST_PRS);
         let previews = self.preview.seen(active_id).to_vec();
-        let pane = self.tabs.active_pane_mut();
+        let Some(found) = self.tabs.get_mut(active_id) else { return };
+        let pane = &mut found.pane;
         let folder =
             pane.worktree.as_ref().map_or_else(|| dir.clone(), |worktree| worktree.path.clone());
         let service = self.services.web(&dir, &folder);
@@ -355,23 +383,25 @@ impl Tidewatch {
     pub(super) fn show_reader(
         &mut self,
         ui: &mut egui::Ui,
-        terminal: egui::Rect,
+        at: ReaderAt,
         shown: Option<Shown>,
         ctx: &egui::Context,
         now: f64,
-        active_id: u64,
-        keys_free: bool,
     ) {
+        let ReaderAt { area: terminal, tab: active_id, seat, keys_free } = at;
         match shown {
             Some(Shown::Reader) => {
-                self.offer_slash_commands(ctx);
+                if seat.leads() {
+                    self.chat_on_screen = Some(active_id);
+                }
+                self.offer_slash_commands(ctx, active_id);
                 self.feed_finds(ctx, active_id);
+                let move_on = self.move_on_line(active_id, ctx, now);
                 let parts = self.review_parts(active_id);
                 let notes = self.views.get(&active_id).map(|view| &view.notes);
                 let review =
                     parts.as_ref().zip(notes).map(|(parts, notes)| parts.facts(notes, keys_free));
-                let profile =
-                    self.tabs.active_pane_mut().agent.as_ref().map(|a| a.agent_name.clone());
+                let profile = self.tabs.agent(active_id).map(|agent| agent.agent_name.clone());
                 let data = self.pr.data(
                     active_id,
                     profile.as_deref().unwrap_or_default(),
@@ -385,13 +415,16 @@ impl Tidewatch {
                 };
                 crate::reader_chat_view::set_chat_repo(ctx, repo);
                 let account = self.account_chip(active_id);
-                let pane = self.tabs.active_pane_mut();
+                let seated = Seated { seat, move_on: move_on.as_ref(), keys_free };
+                let mut quiet = DevReader::default();
+                let dev = if seat.leads() { &mut self.dev_reader } else { &mut quiet };
+                let Some(found) = self.tabs.get_mut(active_id) else { return };
                 let mut asked = reader_glue::draw(
                     ui,
                     terminal,
                     active_id,
-                    pane,
-                    &mut self.dev_reader,
+                    &mut found.pane,
+                    dev,
                     now,
                     review,
                     data,
@@ -399,12 +432,23 @@ impl Tidewatch {
                     avatar,
                     self.subagent_live.agents(active_id),
                     account.as_deref(),
+                    seated,
                 );
                 crate::reader_chat_view::set_chat_repo(ctx, None);
-                if reader_glue::take_see_changes(&mut asked) {
+                let said = asked.iter().find_map(moving_on::said);
+                let spoke = asked.iter().any(|action| matches!(action, Action::Reply(_)));
+                let moved = asked.iter().find_map(|action| match action {
+                    Action::MoveOn(click) => Some(*click),
+                    _ => None,
+                });
+                let sees_changes = reader_glue::take_see_changes(&mut asked);
+                let agent_reads = reader_glue::take_agent_reads(&mut asked);
+                if !seat.leads() && (sees_changes || !agent_reads.is_empty()) {
+                    self.select_tab(active_id, ctx);
+                }
+                if sees_changes {
                     self.see_changes(active_id, ctx);
                 }
-                let agent_reads = reader_glue::take_agent_reads(&mut asked);
                 let clicks = reader_glue::take_pr_clicks(&mut asked);
                 let ledger_replies = reader_glue::take_ledger_replies(&mut asked);
                 let asides = reader_glue::take_asides(&mut asked);
@@ -435,6 +479,11 @@ impl Tidewatch {
                 }
                 let toast =
                     reader_glue::apply(asked, &mut self.tabs, active_id, &mut self.flow, ctx, now);
+                match (said, spoke) {
+                    (Some(said), _) if toast.is_none() => self.note_answered(active_id, said, now),
+                    (None, true) => self.forget_answered(active_id),
+                    _ => {}
+                }
                 if let Some(text) = toast {
                     self.show_toast(text, ctx);
                 }
@@ -460,18 +509,19 @@ impl Tidewatch {
                 for id in agent_reads {
                     self.open_subagent_chat(active_id, &id, ctx);
                 }
+                if let Some(click) = moved {
+                    self.move_on(click, ctx);
+                }
             }
             Some(Shown::Terminal(Some(note))) => {
                 let opened = self
                     .tabs
-                    .active_pane_mut()
-                    .agent
-                    .as_ref()
+                    .agent(active_id)
                     .and_then(|agent| agent.reader.opened().map(str::to_owned));
                 match opened {
                     Some(command) if note == Note::ChosenRaw => {
                         if reader_glue::opened_note(ui, terminal, &command)
-                            && let Some(agent) = self.tabs.active_pane_mut().agent.as_mut()
+                            && let Some(agent) = self.tabs.agent_mut(active_id)
                         {
                             agent.reader.set_wants_reader(true);
                             agent.reader.view.request_reply_focus();

@@ -27,13 +27,14 @@ use crate::agent_avatar;
 use crate::brand;
 use crate::commit_files::{self, Spot};
 use crate::folder_view;
+use crate::icons::Icon;
 use crate::light::{self, Lift};
 use crate::pane_tabs::{self, PaneTab, Pick, Room};
 use crate::progress_view::{self, Side, TabState};
 use crate::screen_kit::TEXT_SECONDARY;
 use crate::screen_kit::mono;
+use crate::screen_kit::{Size, body, heading, icon_button};
 use crate::screen_kit::{TagFill, paint_tag, tag_width};
-use crate::screen_kit::{body, heading};
 use crate::search_bar;
 use crate::selectable;
 use crate::tab_view::TabView;
@@ -78,6 +79,23 @@ pub(crate) struct PaneIn {
     pub(crate) agent: bool,
 }
 
+/// The button that folds the pane to its strip, at the right end of the tab row. Returns whether
+/// it was clicked and where the tabs must end.
+fn fold_button(ui: &mut Ui, header: Rect) -> (bool, f32) {
+    let side = Size::Compact.height();
+    let rect = Rect::from_center_size(
+        pos2(header.right() - 8.0 - side / 2.0, header.center().y),
+        vec2(side, side),
+    );
+    let tip = format!("Fold this panel ({})", crate::commands::Command::FoldPanel.keys());
+    let clicked = ui
+        .scope_builder(UiBuilder::new().id_salt("fold-pane").max_rect(rect), |ui| {
+            icon_button(ui, Icon::FoldRight, &tip, Size::Compact).clicked()
+        })
+        .inner;
+    (clicked, rect.left() - 4.0)
+}
+
 #[derive(Default)]
 pub(crate) struct Out {
     pub(crate) graph: Option<GraphAction>,
@@ -87,6 +105,8 @@ pub(crate) struct Out {
     /// What the window draws itself under the pane tabs, and where.
     pub(crate) room: Option<(Room, Rect)>,
     pub(crate) files: folder_view::FilesOut,
+    /// The fold button at the right end of the pane tabs was clicked.
+    pub(crate) fold: bool,
 }
 
 /// The pane is a card in both layouts. `side` is the layout where a click on a commit opens its
@@ -113,6 +133,7 @@ pub(crate) fn show(
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
     let mut pick = None;
     let mut repo = None;
+    let mut fold = false;
     if let Some(PaneIn { file_open, previewing, agent }) = pane {
         let facts = pane_tabs::Facts { file_open, previewing, chosen: state.pane, side: shown };
         let tab = pane_tabs::shown(facts);
@@ -124,7 +145,8 @@ pub(crate) fn show(
             changes: view.changes().len(),
             files: false,
         };
-        pick = pane_tab_row(ui, header, header.right() - CARD_PAD / 2.0, &row);
+        let right = foldable(ui, header, agent, &mut fold);
+        pick = pane_tab_row(ui, header, right, &row);
         let room = match tab {
             PaneTab::Preview => Some(Room::Preview),
             PaneTab::Changes | PaneTab::History if file_open => Some(Room::File),
@@ -133,7 +155,7 @@ pub(crate) fn show(
         if let Some(room) = room {
             state.shown = None;
             let below = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
-            return Out { pick, room: Some((room, below)), ..Out::default() };
+            return Out { pick, room: Some((room, below)), fold, ..Out::default() };
         }
     } else {
         let loaded = view.loaded.as_ref();
@@ -155,15 +177,15 @@ pub(crate) fn show(
         (Side::Progress, Some(input)) => {
             let panel = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
             let progress = progress_view::show(ui, panel, input, state);
-            return Out { progress, repo, pick, ..Out::default() };
+            return Out { progress, repo, pick, fold, ..Out::default() };
         }
         (Side::Progress, None) => {
             progress_view::show_empty(ui, below);
-            return Out { repo, pick, ..Out::default() };
+            return Out { repo, pick, fold, ..Out::default() };
         }
         (Side::Changes, _) => {
             changes_view::show(ui, below, view, side);
-            return Out { repo, pick, ..Out::default() };
+            return Out { repo, pick, fold, ..Out::default() };
         }
         _ => {}
     }
@@ -180,7 +202,18 @@ pub(crate) fn show(
             commit_files::show(ui, view, spot, &waiting);
         }
     });
-    Out { graph: action, repo, pick, ..Out::default() }
+    Out { graph: action, repo, pick, fold, ..Out::default() }
+}
+
+/// Draws the fold button on an agent's tab, which is where the choice is kept, and returns where
+/// the tabs must end.
+fn foldable(ui: &mut Ui, header: Rect, agent: bool, fold: &mut bool) -> f32 {
+    if !agent {
+        return header.right() - CARD_PAD / 2.0;
+    }
+    let (clicked, right) = fold_button(ui, header);
+    *fold = clicked;
+    right
 }
 
 /// The right pane's tabs: which there are, which shows, the Plan dot and the Changes count.
@@ -309,24 +342,26 @@ pub(crate) fn show_folder(
             changes: task.rows.len(),
             files: true,
         };
-        let pick = pane_tab_row(ui, header, header.right() - CARD_PAD / 2.0, &row);
+        let mut fold = false;
+        let right = foldable(ui, header, pane.agent, &mut fold);
+        let pick = pane_tab_row(ui, header, right, &row);
         let below = Rect::from_min_max(pos2(rect.left(), header.bottom() + 1.0), rect.max);
         return match (tab, progress.as_ref()) {
             (PaneTab::Preview, _) => {
                 state.shown = None;
-                Out { pick, room: Some((Room::Preview, below)), ..Out::default() }
+                Out { pick, room: Some((Room::Preview, below)), fold, ..Out::default() }
             }
             (PaneTab::Plan, Some(input)) => {
                 let progress = progress_view::show(ui, below, input, state);
-                Out { progress, pick, ..Out::default() }
+                Out { progress, pick, fold, ..Out::default() }
             }
             (PaneTab::Plan, None) => {
                 progress_view::show_empty(ui, below);
-                Out { pick, ..Out::default() }
+                Out { pick, fold, ..Out::default() }
             }
             (PaneTab::Changes | PaneTab::History, _) => {
                 let files = folder_view::show_files(ui, below, task, now_ms);
-                Out { pick, files, ..Out::default() }
+                Out { pick, files, fold, ..Out::default() }
             }
         };
     }
@@ -710,6 +745,7 @@ mod tests {
             let mut out = Out::default();
             let output = self.ctx.run_ui(raw, |ui| {
                 let progress = with_ledger.then_some(progress_view::Input {
+                    asked_in_chat: false,
                     ledger: Some(ledger),
                     open: &[],
                     stale,

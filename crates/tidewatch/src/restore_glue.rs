@@ -351,6 +351,7 @@ impl Host {
                 let mut pane = Pane::creating_agent(spec.name.clone(), agent.id.clone(), now);
                 if let Some(creating) = &mut pane.agent {
                     creating.folder_pick.clone_from(&saved.folder_repo);
+                    creating.panel_folded = saved.panel_folded;
                     creating.chosen_name.clone_from(&saved.chosen_name);
                 }
                 let id = tabs.push_in(group, title, pane);

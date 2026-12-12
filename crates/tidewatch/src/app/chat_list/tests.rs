@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::test_support::painted_text_rects;
-use stdusk_egui::ui::icons;
+
+const MORE: &str = crate::icons::Icon::More.glyph();
 
 const AGENTS: u32 = 3;
 const WIDTH: f32 = LIST_W;
@@ -100,6 +101,7 @@ impl List {
         let output = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let inputs = Inputs {
+                    beside: &[],
                     tabs: &self.tabs,
                     sections: &self.sections,
                     today: Today { on: self.today_on, line: today_line(0, 0), needs: &needs },
@@ -218,7 +220,7 @@ impl List {
     }
 
     fn open_add_menu(&mut self) {
-        let plus = self.text(icons::PLUS).expect("the + button");
+        let plus = self.text(MORE).expect("the + button");
         self.click(plus.center());
         assert!(egui::Popup::is_id_open(&self.ctx, egui::Id::new("chat-list-add-menu")), "opened");
     }
@@ -375,7 +377,7 @@ fn the_status_word_shows_only_when_the_dot_does_not_say_it() {
 fn the_footer_holds_new_agent_and_the_plus_under_a_line_below_the_rows() {
     let mut list = List::new();
     let button = list.text(NEW_AGENT).expect("the New agent button");
-    let plus = list.text(icons::PLUS).expect("the + button");
+    let plus = list.text(MORE).expect("the + button");
     assert!(button.top() > list.rects[2].bottom() + DOCK_GAP - 1.0, "a gap over the footer");
     assert!(plus.left() > button.right(), "the + sits right of New agent");
     assert!((plus.center().y - button.center().y).abs() < 2.0, "on one line");
@@ -397,7 +399,7 @@ fn the_plus_menu_offers_open_repo_with_its_keys_and_new_task() {
     let last_key = crate::screen_kit::chord_keys(&keys).last().copied().unwrap().to_owned();
     let cap = list.text(&last_key).expect("the chord as key caps");
     assert!(open.contains(cap.center()), "the caps sit in the Open repo row");
-    let plus = list.text(icons::PLUS).unwrap();
+    let plus = list.text(MORE).unwrap();
     assert!(open.bottom() <= plus.top(), "the menu opens over the button");
 }
 
@@ -590,6 +592,7 @@ fn the_selected_row_has_the_teal_nav_fill_and_no_other_row_does() {
     let output = list.ctx.run_ui(raw, |ui| {
         let needs = [];
         let inputs = Inputs {
+            beside: &[],
             tabs: &list.tabs,
             sections: &list.sections,
             today: Today { on: false, line: String::new(), needs: &needs },
@@ -739,6 +742,7 @@ fn agent_shapes<'b>(
         let output = ctx.run_ui(raw, |ui| {
             let needs = [];
             let inputs = Inputs {
+                beside: &[],
                 tabs,
                 sections: &sections,
                 today: Today { on: false, line: String::new(), needs: &needs },
@@ -898,6 +902,7 @@ fn redraw_in_an_agent_rows_right_click_menu_hands_the_choice_to_the_frame() {
         let output = ctx.run_ui(raw, |ui| {
             let needs = [];
             let inputs = Inputs {
+                beside: &[],
                 tabs: &tabs,
                 sections: &sections,
                 today: Today { on: false, line: String::new(), needs: &needs },
@@ -988,6 +993,7 @@ fn needs_tints(list: &List) -> usize {
     let output = list.ctx.run_ui(raw, |ui| {
         let needs = [];
         let inputs = Inputs {
+            beside: &[],
             tabs: &list.tabs,
             sections: &list.sections,
             today: Today { on: false, line: String::new(), needs: &needs },
@@ -1074,6 +1080,7 @@ fn the_overview_count_asks_for_the_next_agent_that_needs_you_not_for_the_overvie
         let output = list.ctx.run_ui(raw(events), |ui| {
             let needs = [("web".to_owned(), 1)];
             let inputs = Inputs {
+                beside: &[],
                 tabs: &list.tabs,
                 sections: &list.sections,
                 today: Today { on: false, line: today_line(1, 0), needs: &needs },

@@ -71,6 +71,8 @@ pub(crate) struct Row {
     pub(crate) stamp: Stamp,
     /// The goal of the agent's report: what the session is for.
     pub(crate) summary: Option<String>,
+    /// The tool the agent asks to run and what it would do, while its request is held.
+    pub(crate) permission: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,6 +199,11 @@ pub(crate) fn collect<T>(
                 idle_secs: agent.run.since_change(now),
                 stamp: Stamp::default(),
                 summary: agent.run.goal().and_then(crate::tab_title::task_line),
+                permission: agent
+                    .reader
+                    .held_permission()
+                    .and_then(crate::choice::HeldPermission::call)
+                    .map(|(tool, argument)| (tool.to_owned(), argument.to_owned())),
             })
         })
         .collect();
@@ -285,13 +292,6 @@ pub(crate) fn is_ticking(overview: &Overview) -> bool {
         .iter()
         .chain(overview.places.iter().flat_map(|place| &place.rows))
         .any(|row| !matches!(row.tone, Tone::Done | Tone::Failed))
-}
-
-pub(crate) const WORKING_CAP: usize = 6;
-
-/// The first `cap` of `items` unless `all`, and how many that leaves out.
-pub(crate) fn capped<T>(items: &[T], cap: usize, all: bool) -> (&[T], usize) {
-    if all || items.len() <= cap { (items, 0) } else { (&items[..cap], items.len() - cap) }
 }
 
 /// A stable color for a repo: the same name always gets the same one of the palette.
@@ -513,6 +513,7 @@ pub(crate) fn test_row(id: u64, title: &str, place: &str, status: AgentStatus) -
         idle_secs: 0.0,
         stamp: Stamp::default(),
         summary: None,
+        permission: None,
     }
 }
 
@@ -546,6 +547,7 @@ mod tests {
             idle_secs: 0.0,
             stamp: Stamp::default(),
             summary: None,
+            permission: None,
         }
     }
 
@@ -1002,15 +1004,6 @@ mod tests {
         assert_eq!(titles(&all.working), ["w1"]);
         let chips: Vec<_> = all.chips.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(chips, ["web"]);
-    }
-
-    #[test]
-    fn working_shows_six_until_show_all() {
-        let rows: Vec<u32> = (0..8).collect();
-        assert_eq!(capped(&rows, WORKING_CAP, false), (&rows[..6], 2));
-        assert_eq!(capped(&rows, WORKING_CAP, true), (&rows[..], 0));
-        assert_eq!(capped(&rows[..6], WORKING_CAP, false), (&rows[..6], 0));
-        assert_eq!(capped(&rows, 3, false), (&rows[..3], 5));
     }
 
     #[test]

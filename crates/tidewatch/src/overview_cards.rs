@@ -1,6 +1,6 @@
-//! The Overview's cards as plain data (pure): one card per agent, in the group its state puts it in
-//! (needs you, working, waiting, idle), with its live state line, its plan position from the
-//! agent's report and, for an agent that needs the owner, the button that answers it.
+//! The Overview's agents as plain data (pure): one card per agent, in the group its state puts it
+//! in (needs you, working, waiting, idle), with its live state line, its plan position from the
+//! agent's report and, for an agent that needs the owner, what it asks and the answers.
 
 use egui::Color32;
 use tidewatch_core::panel_view::Tone;
@@ -10,10 +10,7 @@ use crate::brand;
 use crate::overview::{Row, ask_button, fmt_elapsed, idle_line, needs_line};
 use crate::overview_agents::{Lane, lead_of, progress_text};
 
-pub(crate) const MIN_CARD_W: f32 = 300.0;
-pub(crate) const COLUMNS_MAX: usize = 3;
-pub(crate) const CARD_GAP: f32 = 14.0;
-const PICK_CHARS: usize = 24;
+const PICK_CHARS: usize = 36;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -23,63 +20,57 @@ pub(crate) enum Group {
     Idle,
 }
 
-impl Group {
-    pub(crate) fn title(self) -> &'static str {
-        match self {
-            Self::Needs => "NEEDS YOU",
-            Self::Working => "WORKING",
-            Self::Waiting => "WAITING",
-            Self::Idle => "IDLE",
-        }
-    }
-
-    pub(crate) fn ink(self) -> Color32 {
-        match self {
-            Self::Needs => brand::needs(),
-            Self::Working => brand::working(),
-            Self::Waiting => brand::waiting(),
-            Self::Idle => brand::faint(),
-        }
-    }
+/// What a button of a card that needs the owner does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PickDoes {
+    /// Answers with the option at this place.
+    Option(usize),
+    Allow,
+    Deny,
+    /// Opens the agent's tab.
+    Open,
 }
 
-/// What a card's main button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Pick {
     pub(crate) label: String,
-    /// The place of the option it answers with; `None` opens the agent's tab.
-    pub(crate) option: Option<usize>,
+    /// The whole answer, when the label had to cut it.
+    pub(crate) whole: Option<String>,
+    pub(crate) does: PickDoes,
+    /// The agent's own pick, or the only way on.
+    pub(crate) main: bool,
+}
+
+impl Pick {
+    fn new(label: &str, does: PickDoes, main: bool) -> Self {
+        Self { label: label.to_owned(), whole: None, does, main }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Card {
     pub(crate) tab_id: u64,
-    pub(crate) group: Group,
     pub(crate) state: String,
     pub(crate) state_ink: Color32,
-    /// The goal of the agent's report.
-    pub(crate) goal: Option<String>,
-    /// `Build \u{b7} stage 2 of 4`, then how long it has been going or waiting.
+    /// Why the agent asks, in its words.
+    pub(crate) why: Option<String>,
+    /// The tool the agent wants to run and all of what it would do.
+    pub(crate) call: Option<(String, String)>,
+    /// `Build \u{b7} stage 2 of 4`, then how long it has been going.
     pub(crate) where_line: String,
-    /// The share of the plan's steps done, drawn as the card's bar.
+    /// `waiting 9m` on a card that needs the owner.
+    pub(crate) wait: Option<String>,
+    /// The share of the plan's steps done, drawn as the row's bar.
     pub(crate) steps: Option<(usize, usize)>,
-    /// A card that needs the owner has its main button.
-    pub(crate) pick: Option<Pick>,
-}
-
-/// How many cards share a row in `width` points.
-pub(crate) fn columns(width: f32) -> usize {
-    (((width + CARD_GAP) / (MIN_CARD_W + CARD_GAP)).floor() as usize).clamp(1, COLUMNS_MAX)
-}
-
-pub(crate) fn card_width(width: f32, columns: usize) -> f32 {
-    (width - CARD_GAP * columns.saturating_sub(1) as f32) / columns as f32
+    /// The answers of a card that needs the owner.
+    pub(crate) picks: Vec<Pick>,
 }
 
 fn state_of(row: &Row, group: Group) -> (String, Color32) {
     let look = row.look.as_ref();
     match group {
         Group::Needs if row.tone == Tone::Failed => (idle_line(row), brand::red()),
+        Group::Needs if row.permission.is_some() => (permission_line(row), brand::text()),
         Group::Needs => {
             let asked = look.map_or_default(|look| look.asked.as_slice());
             let text = match asked {
@@ -87,7 +78,7 @@ fn state_of(row: &Row, group: Group) -> (String, Color32) {
                 [first, rest @ ..] => format!("{first} (+{} more)", rest.len()),
                 [] => needs_line(row, &crate::overview::card_view(row).line),
             };
-            (text, brand::needs())
+            (text, brand::text())
         }
         Group::Working => {
             let (lead, ink) = lead_of(row, Lane::Working);
@@ -101,51 +92,70 @@ fn state_of(row: &Row, group: Group) -> (String, Color32) {
     }
 }
 
-fn where_line(row: &Row, group: Group) -> String {
-    let position = row.look.as_ref().and_then(|look| look.position.clone());
-    let time = match group {
-        Group::Needs if row.tone == Tone::Failed => None,
-        Group::Needs => Some(format!("waiting {}", fmt_elapsed(row.idle_secs))),
-        Group::Working => Some(fmt_elapsed(row.elapsed)),
-        Group::Waiting | Group::Idle => None,
-    };
-    let parts: Vec<String> = match (&position, group) {
-        (None, Group::Needs | Group::Working) if time.is_some() => {
-            progress_text(row).into_iter().chain(time).collect()
-        }
-        _ => position.into_iter().chain(time).collect(),
-    };
-    parts.join(" \u{b7} ")
+fn permission_line(row: &Row) -> String {
+    match row.permission.as_ref().map(|(tool, _)| tool.as_str()) {
+        Some("Bash") => "Wants to run a command".to_owned(),
+        Some(tool) => format!("Wants to use {tool}"),
+        None => String::new(),
+    }
 }
 
-fn pick_of(row: &Row) -> Pick {
+fn where_line(row: &Row, group: Group) -> String {
+    let position = row.look.as_ref().and_then(|look| look.position.clone());
+    let time = (group == Group::Working).then(|| fmt_elapsed(row.elapsed));
+    let start = match (position, group) {
+        (None, Group::Working) => progress_text(row),
+        (position, _) => position,
+    };
+    start.into_iter().chain(time).collect::<Vec<String>>().join(" \u{b7} ")
+}
+
+fn picks_of(row: &Row) -> Vec<Pick> {
     if row.tone == Tone::Failed {
-        return Pick { label: "Open".to_owned(), option: None };
+        return vec![Pick::new("Open", PickDoes::Open, true)];
+    }
+    if row.permission.is_some() {
+        return vec![
+            Pick::new("Allow once", PickDoes::Allow, true),
+            Pick::new("Deny", PickDoes::Deny, false),
+        ];
     }
     let ask = row.look.as_ref().and_then(|look| look.ask.as_ref());
     let Some(ask) = ask.filter(|ask| !ask.options.is_empty()) else {
-        return Pick { label: ask_button(row).to_owned(), option: None };
+        return vec![Pick::new(ask_button(row), PickDoes::Open, true)];
     };
-    let index = ask.options.iter().position(|choice| choice.recommended).unwrap_or(0);
-    Pick { label: clip(&ask.options[index].text, PICK_CHARS), option: Some(index) }
+    let pick = |(index, choice): (usize, &tidewatch_core::progress::Choice)| {
+        let label = clip(&choice.text, PICK_CHARS);
+        Pick {
+            whole: (label != choice.text).then(|| choice.text.clone()),
+            label,
+            does: PickDoes::Option(index),
+            main: choice.recommended,
+        }
+    };
+    ask.options.iter().enumerate().map(pick).collect()
 }
 
 pub(crate) fn card(row: &Row, group: Group) -> Card {
     let (state, state_ink) = state_of(row, group);
-    let steps = row
-        .look
-        .as_ref()
-        .filter(|look| look.ring.total > 0)
-        .map(|look| (look.ring.done, look.ring.total));
+    let look = row.look.as_ref();
+    let needs = group == Group::Needs;
+    let asks = needs && row.tone != Tone::Failed;
     Card {
         tab_id: row.tab_id,
-        group,
         state,
         state_ink: if row.tone == Tone::Failed { brand::red() } else { state_ink },
-        goal: row.summary.clone(),
+        why: look
+            .and_then(|look| look.ask.as_ref())
+            .filter(|_| asks && row.permission.is_none())
+            .and_then(|ask| ask.why.clone()),
+        call: row.permission.clone().filter(|_| asks),
         where_line: where_line(row, group),
-        steps,
-        pick: (group == Group::Needs).then(|| pick_of(row)),
+        wait: asks.then(|| format!("waiting {}", fmt_elapsed(row.idle_secs))),
+        steps: look
+            .filter(|look| look.ring.total > 0)
+            .map(|look| (look.ring.done, look.ring.total)),
+        picks: if needs { picks_of(row) } else { Vec::new() },
     }
 }
 
@@ -174,8 +184,7 @@ mod tests {
         assert_eq!(card.state, "running the suite");
         assert_eq!(card.where_line, "Build \u{b7} stage 2 of 3 \u{b7} 12m");
         assert_eq!(card.steps, Some((2, 5)));
-        assert_eq!(card.goal.as_deref(), Some("Fix pushes on forks"));
-        assert_eq!(card.pick, None);
+        assert_eq!(card.picks, []);
     }
 
     #[test]
@@ -186,15 +195,23 @@ mod tests {
     }
 
     #[test]
-    fn a_needs_you_card_shows_what_is_asked_how_long_it_waits_and_its_recommended_answer() {
+    fn a_needs_you_card_shows_what_is_asked_why_how_long_it_waits_and_every_answer() {
         let asking = WORKING.replace(
             "## Checklist",
             "## Needs you\n- Push now or open a draft PR first? -- it matters -- options: Draft PR* | Push only | Wait\n\n## Checklist",
         );
         let card = card(&row(AgentStatus::NeedsYou(Reason::Question), &asking), Group::Needs);
         assert_eq!(card.state, "Push now or open a draft PR first?");
-        assert_eq!(card.where_line, "Build \u{b7} stage 2 of 3 \u{b7} waiting 1h 35m");
-        assert_eq!(card.pick, Some(Pick { label: "Draft PR".to_owned(), option: Some(0) }));
+        assert_eq!(card.where_line, "Build \u{b7} stage 2 of 3");
+        assert_eq!(card.wait.as_deref(), Some("waiting 1h 35m"));
+        assert_eq!(card.why.as_deref(), Some("it matters"));
+        let picks = [("Draft PR", true), ("Push only", false), ("Wait", false)];
+        let want: Vec<Pick> = picks
+            .iter()
+            .enumerate()
+            .map(|(n, (label, main))| Pick::new(label, PickDoes::Option(n), *main))
+            .collect();
+        assert_eq!(card.picks, want);
     }
 
     #[test]
@@ -203,7 +220,18 @@ mod tests {
             WORKING.replace("## Checklist", "## Needs you\n- First?\n- Second?\n\n## Checklist");
         let card = card(&row(AgentStatus::NeedsYou(Reason::Question), &two), Group::Needs);
         assert_eq!(card.state, "First? (+1 more)");
-        assert_eq!(card.pick, Some(Pick { label: "Answer".to_owned(), option: None }));
+        assert_eq!(card.picks, [Pick::new("Answer", PickDoes::Open, true)]);
+    }
+
+    #[test]
+    fn a_held_permission_shows_the_whole_call_and_is_allowed_or_denied_from_the_card() {
+        let mut asking = row(AgentStatus::NeedsYou(Reason::Permission), WORKING);
+        asking.permission = Some(("Bash".to_owned(), "npm install zod".to_owned()));
+        let card = card(&asking, Group::Needs);
+        assert_eq!(card.state, "Wants to run a command");
+        assert_eq!(card.call, asking.permission);
+        let does: Vec<PickDoes> = card.picks.iter().map(|pick| pick.does).collect();
+        assert_eq!(does, [PickDoes::Allow, PickDoes::Deny]);
     }
 
     #[test]
@@ -212,14 +240,5 @@ mod tests {
         let card = card(&bare, Group::Working);
         assert_eq!(card.where_line, "0s");
         assert_eq!(card.steps, None);
-    }
-
-    #[test]
-    fn columns_follow_the_width_between_one_and_three() {
-        let cases = [(250.0, 1), (300.0, 1), (614.0, 2), (700.0, 2), (928.0, 3), (2000.0, 3)];
-        for (width, want) in cases {
-            assert_eq!(columns(width), want, "{width}");
-        }
-        assert_eq!(card_width(928.0, 3), 300.0);
     }
 }

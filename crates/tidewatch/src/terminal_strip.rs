@@ -4,9 +4,10 @@
 use egui::{Rect, Stroke, UiBuilder, pos2, vec2};
 use stdusk_core::progress::Progress;
 use stdusk_core::terminal::CmdState;
-use stdusk_egui::ui::{TAB_FIXED_W, TAB_H, TAB_MIN_W, TabMetrics, draw_tab_sized, icons};
+use stdusk_egui::ui::{TAB_FIXED_W, TAB_H, TAB_MIN_W, TabMetrics, draw_tab_sized};
 
 use crate::brand;
+use crate::icons::Icon;
 use crate::screen_kit::{Size, icon_button};
 
 const TOP_GAP: f32 = 6.0;
@@ -90,7 +91,7 @@ pub(crate) fn show(
     });
     let at = pos2((end + GAP).min(inner.right() - plus), inner.top() + (TAB_H - plus) / 2.0);
     ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_size(at, vec2(plus, plus))), |ui| {
-        out.new = icon_button(ui, icons::PLUS, new_tip, Size::Compact).clicked();
+        out.new = icon_button(ui, Icon::Add, new_tip, Size::Compact).clicked();
     });
     out
 }

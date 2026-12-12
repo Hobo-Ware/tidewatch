@@ -108,6 +108,9 @@ pub struct SavedAgentTab {
     /// The repo the owner picked in the panel of a tab that runs in a folder holding several.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder_repo: Option<PathBuf>,
+    /// The owner folded the right pane to its strip for this agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub panel_folded: bool,
     /// What the agent called its tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chosen_name: Option<String>,
@@ -299,6 +302,7 @@ mod tests {
             stages: None,
             crashed: false,
             folder_repo: None,
+            panel_folded: false,
             chosen_name: None,
             state_key: None,
             account: None,
@@ -419,6 +423,7 @@ mod tests {
                     stages: None,
                     crashed: false,
                     folder_repo: None,
+                    panel_folded: false,
                     chosen_name: None,
                     state_key: None,
                     account: None,
@@ -506,6 +511,7 @@ mod tests {
             stages: None,
             crashed: false,
             folder_repo: None,
+            panel_folded: false,
             chosen_name: None,
             state_key: None,
             account: None,

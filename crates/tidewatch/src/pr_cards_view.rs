@@ -10,10 +10,11 @@ use egui::{
 };
 use tidewatch_core::pr_cards::Card;
 use tidewatch_core::pr_prompt::Message;
-use tidewatch_core::pr_status::SummaryChecks;
+use tidewatch_core::pr_status::{Body, SummaryChecks};
 
 use crate::brand;
 use crate::light::{self, Lift};
+use crate::next_step::{self, Next, Step};
 use crate::pr_card_model::{
     self as model, Block, Bubble, Button, CardAction, Context, Icon, Ink, JobLine, Look, Model,
 };
@@ -53,6 +54,27 @@ impl<'a> Data<'a> {
         !self.watch.pending.is_empty()
             || self.watch.pause.is_some()
             || self.handling == Handling::Paused
+    }
+
+    /// The chat header's button: what the newest open card asks for, or that it was asked.
+    pub(crate) fn next(&self) -> Option<Next> {
+        let context = self.context();
+        let last = self.cards().last();
+        if let Some(card) = last
+            && let Body::Sent { headline, .. } = &card.body
+        {
+            let text = format!("Asked {}", model::age(self.now_ms, card.at_ms));
+            return Some(Next::Said { text, tip: headline.clone() });
+        }
+        (0..self.cards().len()).rev().find_map(|index| {
+            let Some(Look::Card(card)) = model::look(index, context) else { return None };
+            card.buttons.into_iter().filter(|button| button.primary).find_map(|button| {
+                let verb = button.label.rsplit(' ').next().unwrap_or_default();
+                let short = next_step::short(verb, &button.action)?;
+                let tip = format!("{}. {}", card.title, button.label);
+                Some(Next::button(short, tip, Step::Card(button.action)))
+            })
+        })
     }
 
     fn context(&self) -> Context<'_> {

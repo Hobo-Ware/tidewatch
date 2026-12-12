@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 /// A part of the Overview that folds its rest in or out in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Fold {
-    /// Working agents past the first six.
-    Working,
-    Idle,
     Finished,
     /// The repo's section of the chat list, kept while folded.
     ChatsFolded,
@@ -20,14 +17,11 @@ pub(crate) enum Fold {
 }
 
 impl Fold {
-    const ALL: [Self; 5] =
-        [Self::Working, Self::Idle, Self::Finished, Self::ChatsFolded, Self::DoneShown];
+    const ALL: [Self; 3] = [Self::Finished, Self::ChatsFolded, Self::DoneShown];
 
     /// The name the session file keeps.
     pub(crate) const fn name(self) -> &'static str {
         match self {
-            Self::Working => "working",
-            Self::Idle => "idle",
             Self::Finished => "finished",
             Self::ChatsFolded => "chats_folded",
             Self::DoneShown => "done_shown",
@@ -97,8 +91,8 @@ mod tests {
     fn each_repo_keeps_its_own_open_sections() {
         let (web, api) = (Path::new("/work/web"), Path::new("/work/api"));
         let mut folds = Folds::default();
-        folds.set(web, vec![Fold::Idle]);
-        assert_eq!(folds.of(web), [Fold::Idle]);
+        folds.set(web, vec![Fold::Finished]);
+        assert_eq!(folds.of(web), [Fold::Finished]);
         assert_eq!(folds.of(api), []);
         folds.set(web, Vec::new());
         assert_eq!(folds.of(web), []);
@@ -108,13 +102,13 @@ mod tests {
     fn a_flip_folds_one_repos_chat_section_and_keeps_its_today_sections() {
         let (web, api) = (Path::new("/work/web"), Path::new("/work/api"));
         let mut folds = Folds::default();
-        folds.set(web, vec![Fold::Idle]);
+        folds.set(web, vec![Fold::Finished]);
         folds.flip(web, Fold::ChatsFolded);
         assert!(folds.has(web, Fold::ChatsFolded));
         assert!(!folds.has(api, Fold::ChatsFolded));
-        assert_eq!(folds.of(web), [Fold::Idle, Fold::ChatsFolded]);
+        assert_eq!(folds.of(web), [Fold::Finished, Fold::ChatsFolded]);
         folds.flip(web, Fold::ChatsFolded);
-        assert_eq!(folds.of(web), [Fold::Idle]);
+        assert_eq!(folds.of(web), [Fold::Finished]);
         let mut restored = Folds::default();
         restored.restore(api, &["chats_folded".to_owned()]);
         assert!(restored.has(api, Fold::ChatsFolded));
@@ -124,8 +118,8 @@ mod tests {
     fn a_restore_reads_the_saved_names_and_never_undoes_a_fold_made_since_launch() {
         type Case = (Option<Vec<Fold>>, &'static [&'static str], Vec<Fold>);
         let cases: [Case; 5] = [
-            (None, &["idle", "finished"], vec![Fold::Idle, Fold::Finished]),
-            (None, &["idle", "todos"], vec![Fold::Idle]),
+            (None, &["finished", "done_shown"], vec![Fold::Finished, Fold::DoneShown]),
+            (None, &["finished", "idle", "todos"], vec![Fold::Finished]),
             (None, &[], vec![]),
             (Some(vec![Fold::Finished]), &["idle"], vec![Fold::Finished]),
             (Some(vec![]), &["idle"], vec![]),

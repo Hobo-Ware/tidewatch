@@ -5,6 +5,7 @@ use egui::{
 };
 
 use crate::brand;
+use crate::icons::Icon;
 use crate::light::{self, Lift};
 use crate::screen_kit::{Size, TEXT_TAG, body, mono};
 
@@ -174,6 +175,23 @@ fn text_widths(ui: &Ui, labels: &[&str]) -> Vec<f32> {
             ui.painter().layout_no_wrap((*label).to_owned(), body(FONT), brand::soft()).size().x
         })
         .collect()
+}
+
+/// `show` with an icon in place of each label. The labels are the tooltips.
+pub(crate) fn show_icons(
+    ui: &mut Ui,
+    id: Id,
+    right: f32,
+    center_y: f32,
+    choices: &[(Icon, &str)],
+    active: usize,
+) -> Output {
+    let labels: Vec<&str> = choices.iter().map(|(icon, _)| icon.glyph()).collect();
+    let out = show(ui, id, right, center_y, &labels, active);
+    for (index, (rect, (_, tip))) in out.segments.iter().zip(choices).enumerate() {
+        ui.interact(*rect, id.with(("tip", index)), Sense::hover()).on_hover_text(*tip);
+    }
+    out
 }
 
 /// Draws the control with its right edge at `right`, centered on `center_y`.

@@ -18,6 +18,7 @@ use super::{Tidewatch, wall_ms};
 use crate::agent_avatar::{self, Face};
 use crate::brand;
 use crate::commands::Command;
+use crate::icons::Icon;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::light;
 use crate::pane::{Body, FirstPrompt, Pane};
@@ -30,7 +31,6 @@ use crate::screen_kit::{
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
 use crate::{agent_status_line, overview_view, restart_agent, status_view};
-use stdusk_egui::ui::icons;
 
 mod repo_menu;
 mod terminal_button;
@@ -55,6 +55,7 @@ const CARET: f32 = 4.0;
 const HEAD_PX: f32 = 12.0;
 const CLOSE_GLYPH: &str = "\u{00d7}";
 const CLOSE_PX: f32 = 18.0;
+const TOOL_PX: f32 = 15.0;
 const FOOTER_H: f32 = 56.0;
 const DOCK_GAP: f32 = 12.0;
 const NEEDS_LINE: f32 = 0.28;
@@ -120,6 +121,12 @@ pub(crate) struct ListOut {
     pub(crate) add: Option<Add>,
     pub(crate) empty: Option<usize>,
     pub(crate) done_fold: Option<usize>,
+    /// A row's eye: peek at its tab, with the row's top.
+    pub(crate) peek: Option<(u64, f32)>,
+    /// A row's split icon: show its chat next to the active one.
+    pub(crate) beside: Option<u64>,
+    /// The agent row under the pointer, with its top.
+    pub(crate) hovered: Option<(u64, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +142,8 @@ pub(crate) struct Inputs<'a, 'b, T, E> {
     pub(crate) today: Today<'a>,
     pub(crate) now: f64,
     pub(crate) extras: E,
+    /// The chats on show side by side; empty when the active one is alone.
+    pub(crate) beside: &'a [u64],
     pub(crate) marker: std::marker::PhantomData<&'b ()>,
 }
 
@@ -163,6 +172,7 @@ impl Tidewatch {
                 let area = ui.max_rect() + Margin::symmetric(PAD_X, PAD_Y);
                 light::sky(ui.painter(), ui.ctx().content_rect(), area);
                 let inputs = Inputs {
+                    beside: self.chats_on_show(),
                     tabs: &self.tabs,
                     sections: &sections,
                     today,
@@ -180,6 +190,13 @@ impl Tidewatch {
         }
         if out.new_tab {
             frame.actions.push(Action::New);
+        }
+        self.hovered_row = out.hovered;
+        if let Some((tab, top)) = out.peek {
+            self.toggle_peek(tab, top, ui.ctx());
+        }
+        if let Some(tab) = out.beside {
+            self.open_beside(tab, ui.ctx());
         }
         if out.next_needs {
             self.next_needs(ui.ctx());
@@ -431,11 +448,21 @@ where
                 }
                 let mut slots = Vec::new();
                 for &index in &rows.shown {
-                    let selected = index == inputs.tabs.active() && !inputs.today.on;
                     let tab = &inputs.tabs.items()[index];
+                    let on_show = index == inputs.tabs.active() || inputs.beside.contains(&tab.id);
+                    let selected = on_show && !inputs.today.on;
                     let shown = chat_row(ui, inputs, index, selected, actions);
                     if revealed == Some(tab.id) {
                         ui.scroll_to_rect(shown.rect, Some(egui::Align::Center));
+                    }
+                    if let Some(tool) = shown.tool {
+                        match tool {
+                            RowTool::Peek => out.peek = Some((tab.id, shown.rect.top())),
+                            RowTool::Beside => out.beside = Some(tab.id),
+                        }
+                    }
+                    if shown.hovered && tab.pane.agent.is_some() {
+                        out.hovered = Some((tab.id, shown.rect.top()));
                     }
                     if needs_you(&tab.pane) {
                         waiting.push((tab.id, shown.rect));
@@ -559,7 +586,15 @@ fn drag_feedback(ui: &egui::Ui, slots: &[Slot], from: usize, y: f32, actions: &m
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowTool {
+    Peek,
+    Beside,
+}
+
 struct Shown {
+    hovered: bool,
+    tool: Option<RowTool>,
     rect: Rect,
     dragging: bool,
     pointer: Option<egui::Pos2>,
@@ -602,7 +637,14 @@ where
     }
     let label = crate::tab_title::label(agent, &tab.title);
     let second = if agent.is_some() { line } else { DRAFT_LINE.to_owned() };
-    let text_right = rect.right() - ROW_INSET - SIDE_SLOT - 4.0;
+    let on_show = index == inputs.tabs.active() || inputs.beside.contains(&tab.id);
+    let tools: &[RowTool] = match (hovered && agent.is_some() && !draft, on_show) {
+        (false, _) => &[],
+        (true, true) if !inputs.today.on => &[],
+        (true, _) => &[RowTool::Beside, RowTool::Peek],
+    };
+    let side_w = SIDE_SLOT * (1 + tools.len()) as f32;
+    let text_right = rect.right() - ROW_INSET - side_w - 4.0;
     let look = if selected {
         Title::Selected
     } else if draft {
@@ -617,6 +659,21 @@ where
         pos2(rect.right() - ROW_INSET - SIDE_SLOT / 2.0, rect.center().y),
         vec2(SIDE_SLOT, SIDE_SLOT),
     );
+    let mut tool = None;
+    for (n, each) in tools.iter().enumerate() {
+        let spot = side.translate(vec2(-SIDE_SLOT * (n + 1) as f32, 0.0));
+        let (icon, tip) = match each {
+            RowTool::Peek => (Icon::Eye, "Peek without leaving this chat (Space)"),
+            RowTool::Beside => (Icon::Columns, "Show next to this chat"),
+        };
+        let tool_resp = ui.interact(spot, Id::new(("chat-tool", tab.id, n)), Sense::click());
+        let ink = if tool_resp.hovered() { brand::text() } else { brand::muted() };
+        let font = FontId::proportional(TOOL_PX);
+        painter.text(spot.center(), Align2::CENTER_CENTER, icon.glyph(), font, ink);
+        if tool_resp.on_hover_text(tip).clicked() {
+            tool = Some(*each);
+        }
+    }
     let mut close = false;
     if hovered {
         let close_resp = ui.interact(side, Id::new(("chat-close", tab.id)), Sense::click());
@@ -658,11 +715,11 @@ where
     };
     if close {
         actions.push(Action::Close(index));
-    } else if resp.clicked() {
+    } else if tool.is_none() && resp.clicked() {
         actions.push(Action::Select(index));
     }
     let dragging = resp.dragged() && ui.input(|input| input.pointer.is_decidedly_dragging());
-    Shown { rect, dragging, pointer: resp.interact_pointer_pos() }
+    Shown { hovered, tool, rect, dragging, pointer: resp.interact_pointer_pos() }
 }
 
 fn face_rect(row: Rect) -> Rect {
@@ -927,7 +984,7 @@ fn footer(ui: &mut egui::Ui, full: Rect) -> FooterOut {
                 primary_button_keyed(ui, NEW_AGENT, &Command::NewTab.keys(), true, Size::Compact)
                     .on_hover_text("A new agent in the repo on show")
                     .clicked();
-            let plus = icon_button(ui, icons::PLUS, "Open a repo or start a task", Size::Compact);
+            let plus = icon_button(ui, Icon::More, "Open a repo or start a task", Size::Compact);
             out.add = repo_menu::add_menu(ui, &plus);
         });
     });

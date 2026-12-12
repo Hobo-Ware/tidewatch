@@ -1,11 +1,10 @@
-//! The app's side of the PR cards: polling GitHub for each agent tab, card actions, the PR strip and
+//! The app's side of the PR cards: polling GitHub for each agent tab, card actions and
 //! the Overview and chat strip pills.
 
-use egui::{Rect, Ui};
 use tidewatch_core::job::JobBoard;
 use tidewatch_core::pr_ask;
 use tidewatch_core::pr_prompt::Trigger;
-use tidewatch_core::pr_status::{Body, Tone as PrTone};
+use tidewatch_core::pr_status::Body;
 use tidewatch_core::prefs::GithubPrefs;
 use tidewatch_core::sent::{Reason, Switch, because};
 
@@ -22,7 +21,7 @@ use crate::prefs_save::update_in_background;
 use crate::tidewatch_view::Click;
 use crate::wake::request_wake;
 use crate::worktree_jobs;
-use crate::{flow_glue, layout, pr_strip};
+use crate::{flow_glue, pr_strip};
 use tidewatch_core::worktree::{BranchChoice, RemoveMode, Terms, Why};
 use tidewatch_core::worktree_safety::Owner;
 
@@ -218,7 +217,7 @@ impl Tidewatch {
         worktree_jobs::remove(&self.jobs, ctx, paths, tab, shell, worktree, terms, trust);
     }
 
-    fn open_pr_page(&mut self, url: &str, ctx: &egui::Context) {
+    pub(super) fn open_pr_page(&mut self, url: &str, ctx: &egui::Context) {
         if !self.pr.outside_reachable() {
             self.show_toast(format!("Dev run: would open {url}"), ctx);
         } else if is_web_url(url) {
@@ -246,34 +245,7 @@ impl Tidewatch {
         }
     }
 
-    pub(super) fn show_pr_strip(
-        &mut self,
-        ui: &mut Ui,
-        terminal: &mut Rect,
-        ctx: &egui::Context,
-        active_id: u64,
-    ) {
-        let Some(watch) = self.pr.watch(active_id) else { return };
-        let Some(summary) = watch.summary() else { return };
-        if !pr_strip::shows(summary.state, watch.cards.ended_at_ms(), now_ms()) {
-            return;
-        }
-        let strip = pr_strip::Strip {
-            summary,
-            policy: self.pr.policy(active_id),
-            dev_open_popover: self.pr.open_popover(),
-            updates: self.updates_line_for(active_id),
-        };
-        let band = layout::band_above(terminal, pr_strip::HEIGHT);
-        let now = ctx.input(|i| i.time);
-        match pr_strip::show(ui, band, &strip) {
-            Some(pr_strip::Action::Open(url)) => self.open_pr_page(&url, ctx),
-            Some(pr_strip::Action::Policy(policy)) => self.pr.set_policy(active_id, policy, now),
-            None => {}
-        }
-    }
-
-    fn updates_line_for(&self, tab: u64) -> String {
+    pub(super) fn updates_line_for(&self, tab: u64) -> String {
         let live = self.pr.watch(tab).is_some_and(Watch::live);
         let why = self.pr.watch(tab).and_then(|watch| self.github_events.why_polled(&watch.repo));
         pr_strip::updates_line(live, why)
@@ -291,12 +263,6 @@ impl Tidewatch {
         for row in overview.needs.iter_mut().chain(places) {
             row.pr = self.pr.watch(row.tab_id).and_then(Watch::pill);
         }
-    }
-
-    pub(super) fn pr_bar_item(&self, active_id: u64) -> Option<(PrTone, String)> {
-        let summary = self.pr.watch(active_id)?.summary()?;
-        let (tone, word) = summary.headline()?;
-        Some((tone, format!("PR #{} {word}", summary.number)))
     }
 }
 

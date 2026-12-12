@@ -274,6 +274,14 @@ fn blocked_by_prompt(status: &AgentStatus, answered: bool) -> Option<&'static st
     prompt_of(status).filter(|_| !answered).map(|_| reader_view::REPLY_BLOCKED)
 }
 
+/// Where a chat is drawn and what its window adds to it.
+#[derive(Clone, Copy)]
+pub(crate) struct Seated<'a> {
+    pub(crate) seat: reader_view::Seat,
+    pub(crate) move_on: Option<&'a crate::move_on::MoveOn>,
+    pub(crate) keys_free: bool,
+}
+
 /// Draws the Reader of the tab in `area`, and returns what the user (or a dev switch) asked for.
 pub(crate) fn draw(
     ui: &mut Ui,
@@ -288,6 +296,7 @@ pub(crate) fn draw(
     avatar: Option<Arc<Avatar>>,
     agents: &[tidewatch_core::subagents::Agent],
     account: Option<&str>,
+    seated: Seated<'_>,
 ) -> Vec<Action> {
     let Some(agent) = pane.agent.as_mut() else { return Vec::new() };
     if let Some(command) = dev.take_long_step() {
@@ -339,6 +348,9 @@ pub(crate) fn draw(
         aside: support::of_source(agent.reader.source()).just_ask.yes()
             && agent.reader.rows.len() > 0
             && agent.launched.as_ref().is_some_and(|launched| launched.session_id.is_some()),
+        seat: seated.seat,
+        move_on: seated.move_on,
+        keys_free: seated.keys_free,
     };
     let reader = &mut agent.reader;
     let reads_screen = reader.source() == Some(Source::Claude)
@@ -673,6 +685,7 @@ pub(crate) fn apply(
             | Action::SendNow(_)
             | Action::AskAside(_)
             | Action::SeeOutput
+            | Action::MoveOn(_)
             | Action::Stop => {}
             Action::Ask(seq, reply) => {
                 if let Some(why) = answer_question(&mut found.pane, seq, reply, now) {

@@ -72,18 +72,18 @@ fn the_header_holds_back_the_title_the_tag_and_the_buttons_in_one_row() {
     let loaded = Loaded::Markdown("# Guide".into());
     let facts = facts(Renderer::Markdown, Body::Ready(&loaded));
     let (_, run) = frames(&facts);
-    let back = at(&run, BACK_LABEL).expect("back");
+    let back = at(&run, Icon::Back.glyph()).expect("back");
     let dir = at(&run, "~/repo/docs/").expect("folder");
     let name = at(&run, "guide.md").expect("name");
     let tag = at(&run, "Markdown").expect("tag");
-    let open = at(&run, "Open").expect("open");
-    let reveal = at(&run, reveal_label()).expect("reveal");
+    let open = at(&run, Icon::OpenOut.glyph()).expect("open");
+    let reveal = at(&run, Icon::Folder.glyph()).expect("reveal");
     assert!(back.right() < dir.left() && dir.right() <= name.left() + 0.5);
     assert!(name.right() < tag.left() && tag.right() < open.left() && open.right() < reveal.left());
     for rect in [back, dir, name, tag, open, reveal] {
         assert!(rect.bottom() < CARD_MARGIN + CHROME_H, "{rect:?} below the header");
     }
-    assert!(at(&run, "Reload").is_none(), "only a system view reloads");
+    assert!(at(&run, Icon::Refresh.glyph()).is_none(), "only a system view reloads");
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn back_and_escape_both_go_back_and_escape_waits_while_the_keys_are_taken() {
     let loaded = Loaded::Binary;
     let mut facts = facts(Renderer::Text, Body::Ready(&loaded));
     let (ctx, run) = frames(&facts);
-    let back = at(&run, BACK_LABEL).expect("back");
+    let back = at(&run, Icon::Back.glyph()).expect("back");
     assert_eq!(click(&ctx, back.center(), &facts), Some(Out::Back));
     let escape = |pressed| Event::Key {
         key: Key::Escape,
@@ -117,10 +117,10 @@ fn a_page_leaves_its_body_to_the_system_view_under_the_header_and_inside_the_car
     assert!(child.top() >= card.top() + CHROME_H, "{child:?}");
     assert!(card.contains_rect(child), "{child:?} leaves the card");
     assert!(child.bottom() <= card.bottom() - CHILD_INSET);
-    assert!(at(&run, reveal_label()).is_none(), "an address has no folder");
-    let reload = at(&run, "Reload").expect("reload");
+    assert!(at(&run, Icon::Folder.glyph()).is_none(), "an address has no folder");
+    let reload = at(&run, Icon::Refresh.glyph()).expect("reload");
     assert_eq!(click(&ctx, reload.center(), &facts), Some(Out::Reload));
-    let open = at(&run, "Open").expect("open");
+    let open = at(&run, Icon::OpenOut.glyph()).expect("open");
     assert_eq!(click(&ctx, open.center(), &facts), Some(Out::Open));
 }
 

@@ -137,6 +137,19 @@ impl Group {
         self.trailing.edits > 0 || self.beats.iter().any(|beat| beat.work.edits > 0)
     }
 
+    /// Which of `lines` is the first one written after `left_ms`, in a turn that began before it:
+    /// a text, or the work that led to it.
+    pub(crate) fn new_from(&self, lines: &[Line], left_ms: i64) -> Option<usize> {
+        if self.started_ms.is_none_or(|at| at > left_ms) {
+            return None;
+        }
+        let first = lines.iter().position(|line| {
+            matches!(line, Line::Beat(at) if self.beats[*at].at.is_some_and(|at| at > left_ms))
+        })?;
+        let work = first > 0 && matches!(lines[first - 1], Line::Work { .. });
+        Some(if work { first - 1 } else { first })
+    }
+
     /// How long the turn took, from its first line to its last.
     pub(crate) fn elapsed_ms(&self) -> Option<i64> {
         Some((self.ended_ms? - self.started_ms?).max(0))

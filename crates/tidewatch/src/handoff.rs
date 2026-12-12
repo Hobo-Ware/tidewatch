@@ -151,6 +151,8 @@ pub(crate) struct AgentEntry {
     pub(crate) at_prompt: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) folder_pick: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) panel_folded: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) chosen_name: Option<String>,
     /// The messages the agent has not shown in its transcript yet.
@@ -195,6 +197,7 @@ fn agent_entry(tab: &AgentTab, credential: Option<Credential>) -> AgentEntry {
             AgentStatus::Done | AgentStatus::NeedsYou(Reason::Input | Reason::Attention)
         ),
         folder_pick: tab.folder_pick.clone(),
+        panel_folded: tab.panel_folded,
         chosen_name: tab.chosen_name.clone(),
         on_their_way: tab.reader.rows.on_their_way(),
     }
@@ -421,6 +424,7 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
         resume_sent_at: None,
         base_note: None,
         folder_pick: entry.folder_pick.clone(),
+        panel_folded: entry.panel_folded,
         chosen_name: entry.chosen_name.clone(),
         typed_first: None,
     }

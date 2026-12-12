@@ -31,9 +31,11 @@ use crate::choice::Route;
 use crate::composer::{self, Draft, Outcome, Spec};
 use crate::held_view;
 use crate::job_model::clock_label;
+use crate::left_off::{self, LastLook};
 use crate::light::{self, Lift};
 use crate::long_step::LongStep;
 use crate::long_step_view;
+use crate::move_on::{self, MoveOn};
 use crate::permission_card::{self, PermissionClick};
 use crate::pr_card_model::CardAction;
 use crate::pr_cards_view::{self, Data as PrData, Heights as PrHeights};
@@ -73,6 +75,10 @@ const QUEUED_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 const STRIP_H: f32 = 48.0;
 const AGENTS_SHARE: f32 = 0.4;
 const JUMP_W: f32 = 140.0;
+/// How far the last request's bottom may stay in view before the pinned copy of it comes.
+const PIN_FROM: f32 = 4.0;
+const PIN_TOP: f32 = 8.0;
+const PIN_MIN_VIEW: f32 = 240.0;
 const JUMP_H: f32 = Size::Compact.height();
 const JUMP_STRIP: f32 = JUMP_H + 12.0;
 const SCROLLBAR_GRAB_W: f32 = 16.0;
@@ -90,6 +96,9 @@ pub(crate) struct ViewState {
     pub(crate) files: Arc<Vec<String>>,
     pub(crate) files_root: PathBuf,
     composing: bool,
+    seat: Seat,
+    /// When the permission card came up, in egui's seconds.
+    permission_at: Option<f64>,
     pub(crate) recall: Recall,
     pub(crate) line: SendLine,
     held_edit: Option<(u64, String)>,
@@ -114,6 +123,7 @@ pub(crate) struct ViewState {
     pub(crate) long_step: Option<LongStep>,
     stick_pending: bool,
     last_pass: Option<u64>,
+    pub(crate) last_look: LastLook,
     #[cfg(test)]
     settled_at: (f32, f32),
     live: Option<Live>,
@@ -140,6 +150,8 @@ impl Default for ViewState {
             files: Arc::default(),
             files_root: PathBuf::new(),
             composing: false,
+            seat: Seat::Main,
+            permission_at: None,
             recall: Recall::default(),
             line: SendLine::default(),
             held_edit: None,
@@ -163,6 +175,7 @@ impl Default for ViewState {
             fresh_after_ms: None,
             stick_pending: true,
             last_pass: None,
+            last_look: LastLook::default(),
             #[cfg(test)]
             settled_at: (0.0, 0.0),
             live: None,
@@ -227,7 +240,7 @@ impl ViewState {
     pub(crate) fn set_sentence(&mut self, ctx: &egui::Context, text: &str) {
         let (before, after) = text.split_once('|').unwrap_or((text, ""));
         self.reply = format!("{before}{after}");
-        let id = if self.composing { agent_ready::composer_id() } else { reply_id() };
+        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let at = egui::text::CCursor::new(before.chars().count());
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
@@ -238,7 +251,7 @@ impl ViewState {
     /// Adds `text` to the box on a line of its own, the cursor behind it, and asks for the keyboard.
     pub(crate) fn prefill(&mut self, ctx: &egui::Context, text: &str) {
         self.reply = crate::plan_asks::prefilled(&self.reply, text);
-        let id = if self.composing { agent_ready::composer_id() } else { reply_id() };
+        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let at = egui::text::CCursor::new(self.reply.chars().count());
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
@@ -249,7 +262,7 @@ impl ViewState {
 
     /// Puts files into the sentence at the box's cursor, or at its end when the box is not the one typed in.
     pub(crate) fn insert_files(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
-        let id = if self.composing { agent_ready::composer_id() } else { reply_id() };
+        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
         let targets: Vec<tokens::Target> = paths.into_iter().map(tokens::Target::File).collect();
         composer::insert_targets(ctx, id, &mut self.reply, &targets);
         self.focus_reply = true;
@@ -374,6 +387,47 @@ pub(crate) struct Facts<'a> {
     pub(crate) account: Option<&'a str>,
     /// A copy of this chat can answer a side question.
     pub(crate) aside: bool,
+    pub(crate) seat: Seat,
+    /// Set after the owner answered: who waits next.
+    pub(crate) move_on: Option<&'a MoveOn>,
+    /// No dialog is open over the chat, so a card may take number keys.
+    pub(crate) keys_free: bool,
+}
+
+/// Where a chat is drawn. Several can be on screen at once, so each seat has its own reply box, and
+/// only the main one answers to the number keys and Enter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Seat {
+    #[default]
+    Main,
+    /// One of several chats side by side, counted from the left. One of them is the active tab.
+    Beside {
+        place: u8,
+        active: bool,
+    },
+    Peek,
+}
+
+impl Seat {
+    /// Whether this is the active tab's chat, the one the keys go to.
+    pub(crate) fn leads(self) -> bool {
+        matches!(self, Self::Main | Self::Beside { active: true, .. })
+    }
+
+    fn composer_id(self) -> Id {
+        match self {
+            Self::Main => agent_ready::composer_id(),
+            _ => self.reply_id().with("first"),
+        }
+    }
+
+    fn reply_id(self) -> Id {
+        match self {
+            Self::Main => reply_id(),
+            Self::Beside { place, .. } => Id::new(("reply-box-beside", place)),
+            Self::Peek => Id::new("reply-box-peek"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -435,6 +489,8 @@ pub(crate) enum Action {
     SubAgent(String),
     /// A side question or a click on its card; the app handles them and the agent sees neither.
     Aside(AsideAction),
+    /// A click on the line that says who waits next.
+    MoveOn(move_on::Click),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -623,6 +679,7 @@ fn permission_height(ui: &Ui, width: f32, facts: &Facts<'_>, rows: &Rows) -> f32
         time: None,
         answers: &permission_answers(facts.source),
         always: facts.held.and_then(HeldPermission::always),
+        keys: facts.seat.leads(),
     };
     permission_card::plan(ui, width, &ask).height
 }
@@ -632,6 +689,7 @@ fn dock_height(ui: &Ui, width: f32, facts: &Facts<'_>, rows: &Rows, live: Option
         (_, Some(live)) => live.height(),
         (Some(Prompt::Permission), None) => permission_height(ui, width, facts, rows),
         (Some(Prompt::Question), None) => STRIP_H,
+        (None, None) if facts.move_on.is_some() => move_on::HEIGHT,
         (None, None) => 0.0,
     }
 }
@@ -644,11 +702,20 @@ pub(crate) fn show(
     facts: &Facts<'_>,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    ui.painter().rect_filled(rect, 0.0, brand::ground());
+    if state.seat != facts.seat && state.scroll.following() {
+        state.stick_pending = true;
+    }
+    state.seat = facts.seat;
+    if facts.seat != Seat::Peek {
+        ui.painter().rect_filled(rect, 0.0, brand::ground());
+    }
+    take_permission_keys(ui, state, facts);
     let pass = ui.ctx().cumulative_pass_nr();
     if reader_scroll::returned(state.last_pass, pass) && state.scroll.following() {
         state.stick_pending = true;
     }
+    let focused = ui.input(|i| i.viewport().focused.unwrap_or(false));
+    state.last_look.frame(focused, reader_scroll::returned(state.last_pass, pass), now_ms());
     state.last_pass = Some(pass);
     let shown = live_row(rows, facts.turn);
     let ledger_ask = facts.ask.filter(|_| shown.is_none() && facts.prompt.is_none());
@@ -657,11 +724,11 @@ pub(crate) fn show(
     let composing = facts.ready.filter(|_| rows.len() == 0 && facts.prompt.is_none());
     let card_open = state.live.as_ref().is_some_and(|live| !live.is_folded());
     let input_h = if composing.is_some() {
-        agent_ready::height(ui, &state.reply, rect)
+        composer::height(ui, facts.seat.composer_id(), &state.reply, rect)
     } else {
         let mode = reply_mode(facts, state);
         let beside = (mode, facts.working, facts.account);
-        composer::height_beside(ui, reply_id(), &state.reply, rect, beside)
+        composer::height_beside(ui, facts.seat.reply_id(), &state.reply, rect, beside)
     };
     let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - input_h), rect.max);
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
@@ -742,7 +809,9 @@ pub(crate) fn show(
         let draft = Draft { text: &mut state.reply, focus: &mut state.focus_reply, recall: None };
         let files = (!state.files_root.as_os_str().is_empty())
             .then_some(at_files::Source { root: &state.files_root, paths: &state.files });
-        if let Some(text) = agent_ready::composer(ui, input, draft, (ready, files)) {
+        if let Some(text) =
+            agent_ready::composer(ui, input, draft, (ready, files, facts.seat.composer_id()))
+        {
             actions.push(Action::Reply(text));
             state.jump_to_latest();
         }
@@ -761,7 +830,7 @@ pub(crate) fn show(
         &mut actions,
     );
     if let Some(live) = state.live.as_mut() {
-        let grab = card_open || state.reply.trim().is_empty();
+        let grab = facts.seat.leads() && (card_open || state.reply.trim().is_empty());
         live.picks = match live.route {
             Route::Chat => usize::from(live.card.question().pick_given().is_some()),
             Route::ClaudeMenu | Route::HeldCall => question_bulk::plan(rows).count(),
@@ -777,7 +846,14 @@ pub(crate) fn show(
             facts.source,
             rows,
             (facts.root, &state.zone, facts.held),
+            permission_keys(state.permission_at, facts, ui.input(|input| input.time)),
         ));
+    } else if let Some(line) = facts.move_on {
+        let box_id = facts.seat.reply_id();
+        let keyboard_free = ui.memory(|memory| memory.focused().is_none_or(|id| id == box_id));
+        let enter =
+            facts.seat.leads() && facts.keys_free && keyboard_free && state.reply.trim().is_empty();
+        actions.extend(move_on::show(ui, strip, line, enter).map(Action::MoveOn));
     }
     let mut input_ui =
         ui.new_child(UiBuilder::new().max_rect(input.shrink2(vec2(INSET, composer::GAP_Y))));
@@ -791,6 +867,7 @@ pub(crate) fn show(
         .then_some(at_files::Source { root: &state.files_root, paths: &state.files });
     let outcome = reply_box(
         &mut input_ui,
+        facts.seat,
         draft,
         facts.reply_blocked,
         (&state.commands, state.ghost.text(), files),
@@ -959,10 +1036,13 @@ fn transcript(
         fresh_after_ms,
         asides,
         long_step,
+        last_look,
         ..
     } = state;
     let Some((_, _, layout)) = turns.as_ref() else { return };
+    let left_ms = last_look.line(rows.stamped().map(|(row, at)| (&row.kind, at)));
     let scene = Scene {
+        left_ms,
         root,
         pastes: pastes.as_deref(),
         profile,
@@ -974,12 +1054,16 @@ fn transcript(
         long_step: long_step.as_ref().filter(|_| !waiting),
         parent,
     };
+    let mut line_due = left_ms;
     let ready_card = !running && live_seq.is_none() && !waiting && parent.is_none();
     let footer_key = layout
         .groups
         .last()
         .filter(|group| !group.live && !group.texts.is_empty())
         .map(|group| group.key);
+    let last_request =
+        rows.stamped().enumerate().filter(|(_, (row, _))| row.kind == Kind::User).last();
+    let mut request_at: Option<(f32, f32)> = None;
     let mut bubbles: Vec<(BubbleAction, String, Option<u64>)> = Vec::new();
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(view));
     if let Some(id) = state.scroll_id.filter(|_| shift > 0.0)
@@ -1032,7 +1116,36 @@ fn transcript(
                 }
                 _ => None,
             };
-            for entry in quiet_notes::fold(shown, quiet_of) {
+            for (n, entry) in quiet_notes::fold(shown, quiet_of).into_iter().enumerate() {
+                if let Some(left) = line_due {
+                    let (from, inside) = match &entry {
+                        Entry::Quiet(run) => (run.first().map(|record| record.at_ms), false),
+                        Entry::Place(Place::Row(index)) => match layout.slots[*index] {
+                            Slot::Group(n) => {
+                                let group = &layout.groups[n];
+                                let newer =
+                                    |beat: &reader_turns::Beat| beat.at.is_some_and(|at| at > left);
+                                (group.started_ms, group.beats.iter().any(newer))
+                            }
+                            _ => (stamps[*index], false),
+                        },
+                        Entry::Place(Place::Card(index)) => (Some(cards[*index].at_ms), false),
+                        Entry::Place(Place::Said(index)) => (Some(told[*index].at_ms), false),
+                        Entry::Place(Place::Aside(index)) => {
+                            (Some(asides.items()[*index].at_ms), false)
+                        }
+                    };
+                    let after = from.is_some_and(|at| at > left);
+                    if after && n > 0 {
+                        ui.horizontal(|ui| {
+                            ui.add_space(INSET);
+                            left_off::line(ui, width, left, scene.zone);
+                        });
+                    }
+                    if after || inside {
+                        line_due = None;
+                    }
+                }
                 let top = ui.next_widget_position().y;
                 let place = match entry {
                     Entry::Quiet(run) => {
@@ -1091,6 +1204,11 @@ fn transcript(
                         (Some(id), pr_heights.height(id))
                     }
                 };
+                if let (Place::Row(index), Some((last, _))) = (place, last_request)
+                    && index == last
+                {
+                    request_at = Some((top - clip.top(), height));
+                }
                 if top + height < clip.top() - OVERSCAN || top > clip.bottom() + OVERSCAN {
                     ui.allocate_space(vec2(width, height));
                     continue;
@@ -1326,6 +1444,26 @@ fn transcript(
         state.stick_pending = true;
         ui.ctx().request_repaint();
     }
+    if let Some((top, _)) = request_at.filter(|(top, height)| top + height < PIN_FROM)
+        && parent.is_none()
+        && view.height() >= PIN_MIN_VIEW
+        && let Some((_, (row, at))) = last_request
+    {
+        let pin = Rect::from_min_size(
+            pos2(view.left() + INSET, view.top() + PIN_TOP),
+            vec2(width, left_off::PIN_H),
+        );
+        let time = at.and_then(|at| crate::job_model::clock_label(at, &state.zone));
+        if left_off::pin(ui, pin, &row.text, time.as_deref()).clicked()
+            && let Some(mut saved) = egui::scroll_area::State::load(ui.ctx(), out.id)
+        {
+            saved.offset.y = (saved.offset.y + top).max(0.0);
+            saved.store(ui.ctx(), out.id);
+            state.scroll.release();
+            state.stick_pending = false;
+            ui.ctx().request_repaint();
+        }
+    }
     if let Some(slot) = jump.filter(|_| !state.scroll.following())
         && reader_chat_view::jump_pill(ui, slot, "Jump to latest").clicked()
     {
@@ -1461,6 +1599,7 @@ fn prompt_strip(
     source: Option<Source>,
     rows: &Rows,
     (root, zone, held): (Option<&Path>, &TimeZone, Option<&HeldPermission>),
+    keys: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     if prompt == Prompt::Permission {
@@ -1472,6 +1611,7 @@ fn prompt_strip(
             time: time.as_deref(),
             answers: &permission_answers(source),
             always: held.and_then(HeldPermission::always),
+            keys,
         };
         match permission_card::show(ui, strip, &ask) {
             Some(PermissionClick::Answer(answer)) => actions.push(Action::Answer(answer)),
@@ -1535,8 +1675,60 @@ fn reply_id() -> Id {
     Id::new("reply-box")
 }
 
+fn all_seats() -> impl Iterator<Item = Seat> {
+    let beside = (0..4).map(|place| Seat::Beside { place, active: false });
+    [Seat::Main, Seat::Peek].into_iter().chain(beside)
+}
+
+pub(crate) fn composer_has_focus(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| all_seats().any(|seat| memory.has_focus(seat.composer_id())))
+}
+
 pub(crate) fn reply_has_focus(ctx: &egui::Context) -> bool {
-    ctx.memory(|memory| memory.has_focus(reply_id()))
+    ctx.memory(|memory| all_seats().any(|seat| memory.has_focus(seat.reply_id())))
+}
+
+/// How long a permission card is up before a number key answers it, so a digit that was on its way
+/// to the reply box allows nothing.
+const KEYS_AFTER: f64 = 0.6;
+
+fn permission_keys(since: Option<f64>, facts: &Facts<'_>, now: f64) -> bool {
+    facts.seat.leads() && facts.keys_free && since.is_some_and(|at| now - at >= KEYS_AFTER)
+}
+
+/// A permission card that comes up over an empty reply box takes the keyboard, so its number keys
+/// work. Any other typing goes straight back to the box, with what was typed.
+fn take_permission_keys(ui: &Ui, state: &mut ViewState, facts: &Facts<'_>) {
+    let shown = facts.prompt == Some(Prompt::Permission) && facts.seat.leads();
+    if !shown {
+        if state.permission_at.take().is_some() && ui.memory(|m| m.focused().is_none()) {
+            state.focus_reply = true;
+        }
+        return;
+    }
+    let now = ui.input(|input| input.time);
+    if state.permission_at.is_none() {
+        state.permission_at = Some(now);
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(KEYS_AFTER));
+        if state.reply.trim().is_empty() && !state.focus_reply {
+            ui.memory_mut(|memory| memory.surrender_focus(facts.seat.reply_id()));
+        }
+        return;
+    }
+    if !facts.keys_free || ui.memory(|memory| memory.focused().is_some()) {
+        return;
+    }
+    let typed = ui.input(|input| {
+        input.events.iter().find_map(|event| match event {
+            egui::Event::Text(text) if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        })
+    });
+    let is_key = |text: &str| matches!(text, "1" | "2" | "3");
+    if let Some(text) = typed.filter(|text| !is_key(text)) {
+        let sentence = format!("{}{text}|", state.reply);
+        state.set_sentence(ui.ctx(), &sentence);
+    }
 }
 
 pub(crate) const REPLY_BLOCKED: &str = "Answer the prompt above first";
@@ -1548,6 +1740,7 @@ fn reply_mode(facts: &Facts<'_>, state: &ViewState) -> composer::Mode {
 
 pub(crate) fn reply_box(
     ui: &mut Ui,
+    seat: Seat,
     draft: Draft<'_>,
     blocked: Option<Blocked>,
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
@@ -1558,7 +1751,7 @@ pub(crate) fn reply_box(
         _ => blocked.map_or("Reply to the agent", Blocked::hint),
     };
     let spec = Spec {
-        id: reply_id(),
+        id: seat.reply_id(),
         hint,
         enabled: true,
         commands,
@@ -1581,7 +1774,10 @@ mod tests {
 
     const INPUT_H: f32 = composer::BOX_H + 2.0 * composer::GAP_Y;
     const REPLY_GAP_Y: f32 = composer::GAP_Y;
-    const SEND: &str = "Send";
+    const SEND: &str = crate::icons::Icon::Send.glyph();
+    const STOP: &str = crate::icons::Icon::Stop.glyph();
+    const EDIT: &str = crate::icons::Icon::Edit.glyph();
+    const DELETE: &str = crate::icons::Icon::Remove.glyph();
 
     fn reply_box(
         ui: &mut Ui,
@@ -1593,6 +1789,7 @@ mod tests {
         let draft = Draft { text, focus, recall: None };
         super::reply_box(
             ui,
+            Seat::Main,
             draft,
             None,
             (commands, ghost, None),
@@ -2129,6 +2326,9 @@ mod tests {
                         agents: None,
                         account: None,
                         aside: false,
+                        seat: Seat::Main,
+                        move_on: None,
+                        keys_free: true,
                     },
                 );
             });
@@ -2215,6 +2415,9 @@ mod tests {
                     agents: None,
                     account: None,
                     aside: false,
+                    seat: Seat::Main,
+                    move_on: None,
+                    keys_free: true,
                 };
                 let actions = show(ui, rect, &rows, &mut state, &facts);
                 assert_eq!(actions, Vec::<Action>::new());
@@ -2305,6 +2508,9 @@ mod tests {
                         agents: None,
                         account: None,
                         aside: false,
+                        seat: Seat::Main,
+                        move_on: None,
+                        keys_free: true,
                     };
                     let rect = ui.max_rect();
                     actions = show(ui, rect, rows, &mut state, &facts);
@@ -2492,6 +2698,9 @@ mod tests {
                     agents: None,
                     account: None,
                     aside: false,
+                    seat: Seat::Main,
+                    move_on: None,
+                    keys_free: true,
                 };
                 let rect = ui.max_rect();
                 show(ui, rect, &rows, &mut state, &facts);
@@ -2523,6 +2732,9 @@ mod tests {
             agents: None,
             account: None,
             aside: false,
+            seat: Seat::Main,
+            move_on: None,
+            keys_free: true,
         }
     }
 
@@ -2623,7 +2835,7 @@ mod tests {
         frames.state.live.as_mut().expect("the card").open();
         settle(&mut frames, &rows);
         assert!(frames.at("my draft").is_some(), "an open card keeps the reply box");
-        assert!(frames.at("Send").is_some());
+        assert!(frames.at(SEND).is_some());
         let seq = frames.state.live.as_ref().expect("the card").seq;
         frames.state.focus_reply = true;
         settle(&mut frames, &rows);
@@ -2979,7 +3191,8 @@ mod tests {
         }
 
         fn tool(&self, seq: u64, tool: Tool) -> Option<egui::Pos2> {
-            self.ctx.read_response(tool_id(seq, tool)).map(|response| response.rect.center())
+            let toolbar = self.toolbar(seq)?.id;
+            self.ctx.read_response(tool_id(toolbar, tool)).map(|response| response.rect.center())
         }
 
         fn toolbar(&self, seq: u64) -> Option<Placed> {
@@ -4017,7 +4230,7 @@ mod tests {
             galley.rect.translate(pos.to_vec2())
         };
         let newest = texts.iter().find(|(g, ..)| g.text() == "the newest message").map(rect_of);
-        let send = texts.iter().find(|(g, ..)| g.text() == "Send").map(rect_of);
+        let send = texts.iter().find(|(g, ..)| g.text() == SEND).map(rect_of);
         Seen { column, window_bottom: h, boxed, marker, newest, send, actions }
     }
 
@@ -4633,7 +4846,7 @@ mod tests {
         frames.working = true;
         frames.state.line.hold("also check the Android build before you push", 0).unwrap();
         settle(&mut frames, &rows);
-        for want in [HELD_NOTE, "Edit", "Delete", "Send now"] {
+        for want in [HELD_NOTE, EDIT, DELETE, "Send now"] {
             assert!(frames.at(want).is_some(), "{want}: {:?}", frames.shapes);
         }
         let held = frames.at("also check the Android build before you push").unwrap();
@@ -4661,7 +4874,7 @@ mod tests {
         settle(&mut frames, &rows);
         click_text(&mut frames, &rows, "Send now");
         assert_eq!(frames.actions, [Action::SendNow(id)]);
-        click_text(&mut frames, &rows, "Delete");
+        click_text(&mut frames, &rows, DELETE);
         assert_eq!(frames.state.line.len(), 0);
         assert!(frames.at(HELD_NOTE).is_none(), "the card goes with its last message");
     }
@@ -4674,7 +4887,7 @@ mod tests {
         let first = frames.state.line.hold("first", 0).unwrap();
         frames.state.line.hold("second", 0).unwrap();
         settle(&mut frames, &rows);
-        let edits: Vec<_> = frames.shapes.iter().filter(|(text, _)| text == "Edit").collect();
+        let edits: Vec<_> = frames.shapes.iter().filter(|(text, _)| text == EDIT).collect();
         assert_eq!(edits.len(), 2);
         let top = edits.iter().map(|(_, rect)| rect.center()).min_by(|a, b| a.y.total_cmp(&b.y));
         let at = top.unwrap();
@@ -4814,14 +5027,14 @@ mod tests {
         let rows = turn_rows();
         let mut idle = Frames::new();
         settle(&mut idle, &rows);
-        assert!(idle.at("Stop").is_none());
+        assert!(idle.at(STOP).is_none());
         let mut working = Frames::new();
         working.working = true;
         settle(&mut working, &rows);
         working.run(&rows, Turn::Running, vec![key_press(egui::Key::Escape)]);
         assert_eq!(working.actions, [Action::Stop]);
         working.actions.clear();
-        click_text(&mut working, &rows, "Stop");
+        click_text(&mut working, &rows, STOP);
         assert_eq!(working.actions, [Action::Stop]);
     }
 
@@ -5137,7 +5350,7 @@ mod tests {
             let rect_of =
                 |text: &str| frames.shapes.iter().find(|(drawn, _)| drawn == text).map(|(_, r)| *r);
             let note = rect_of(HELD_NOTE).expect("the card is drawn");
-            for button in ["Send now", "Delete", "Edit"] {
+            for button in ["Send now", DELETE, EDIT] {
                 let rect = frames
                     .shapes
                     .iter()
@@ -5157,7 +5370,7 @@ mod tests {
             let buttons: Vec<Rect> = frames
                 .shapes
                 .iter()
-                .filter(|(text, _)| ["Edit", "Delete", "Send now"].contains(&text.as_str()))
+                .filter(|(text, _)| [EDIT, DELETE, "Send now"].contains(&text.as_str()))
                 .map(|(_, rect)| *rect)
                 .collect();
             for rect in texts {

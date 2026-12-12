@@ -13,6 +13,7 @@ use tidewatch_core::providers::{CustomModel, default_effort_for};
 
 use crate::brand;
 use crate::catalog::Availability;
+use crate::icons::Icon;
 use crate::new_tab_fields::paint_chevron;
 use crate::new_tab_pickers::effort_menu;
 use crate::provider_editor::{Draft, Editor};
@@ -297,7 +298,7 @@ fn custom_models(ui: &mut Ui, draft: &mut Draft) -> bool {
                 name_input(ui, row_id, &mut model.name, ui.available_width() - taken).changed();
             changed |= beta_toggle(ui, &mut model.beta);
             changed |= effort_button(ui, row_id, model);
-            if icon_button(ui, "\u{d7}", "Remove this model", Size::Compact).clicked() {
+            if icon_button(ui, Icon::Close, "Remove this model", Size::Compact).clicked() {
                 removed = Some(index);
             }
         });
@@ -307,7 +308,7 @@ fn custom_models(ui: &mut Ui, draft: &mut Draft) -> bool {
         draft.custom_models.remove(index);
         changed = true;
     }
-    if quiet_button(ui, "+ Add model", true, Size::Compact).clicked() {
+    if quiet_button(ui, "Add model", true, Size::Compact).clicked() {
         draft.custom_models.push(CustomModel::default());
         changed = true;
     }

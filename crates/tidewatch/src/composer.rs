@@ -20,11 +20,12 @@ use crate::composer_md::{self, Look, Shown, Tint};
 use crate::emoji_paint;
 use crate::emoji_pick::{self, Hit, MAX_ROWS, Query, Usage};
 use crate::emoji_view;
+use crate::icons::Icon;
 use crate::light::{self, Lift};
 use crate::reader_chat_view::BODY_PX;
 use crate::reader_view::INSET;
 use crate::recall::Recall;
-use crate::screen_kit::{Size, body, button_width, primary_button, quiet_button};
+use crate::screen_kit::{Size, body, button_width, icon_button, primary_icon_button};
 use crate::slash::Entry as SlashEntry;
 use crate::slash_view;
 use crate::token_view;
@@ -43,7 +44,7 @@ const JUST_ASK: &str = "Just ask";
 const JUST_ASK_TIP: &str = "A copy of this chat answers. The agent keeps working and never sees the question. Option+Enter asks too.";
 /// Under this width the account label makes room for the switch.
 const ACCOUNT_ROOM: f32 = 640.0;
-const STOP: &str = "Stop";
+const STOP: &str = "Stop the agent's turn (Esc in an empty box)";
 const STOP_GAP: f32 = 8.0;
 const OPTICAL_LIFT: f32 = 0.4;
 const FOCUS_RING: (f32, f32) = (3.0, 0.10);
@@ -117,6 +118,10 @@ impl Mode {
         }
     }
 
+    fn send_icon(self) -> Icon {
+        if self.aside() == Some(true) { Icon::Ask } else { Icon::Send }
+    }
+
     fn send_label(self) -> &'static str {
         if self.aside() == Some(true) { ASK } else { SEND }
     }
@@ -141,13 +146,8 @@ fn measure(
     (cap, mode, stop, account): (f32, Mode, bool, Option<&str>),
     shown: &Shown,
 ) -> Measure {
-    let send_w =
-        if mode.has_button() { button_width(ui, mode.send_label(), Size::Regular) } else { 0.0 };
-    let stop_w = if mode.has_button() && stop {
-        button_width(ui, STOP, Size::Regular) + STOP_GAP
-    } else {
-        0.0
-    };
+    let send_w = if mode.has_button() { Size::Regular.height() } else { 0.0 };
+    let stop_w = if mode.has_button() && stop { Size::Regular.height() + STOP_GAP } else { 0.0 };
     let aside_w = match mode.aside() {
         Some(_) => button_width(ui, JUST_ASK, Size::Compact) + STOP_GAP,
         None => 0.0,
@@ -656,15 +656,19 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
         let mut clicked = false;
         if mode.has_button() {
             ui.scope_builder(UiBuilder::new().max_rect(send), |ui| {
-                clicked = primary_button(ui, mode.send_label(), can_send, Size::Regular).clicked();
+                clicked = primary_icon_button(
+                    ui,
+                    mode.send_icon(),
+                    mode.send_label(),
+                    can_send,
+                    Size::Regular,
+                )
+                .clicked();
             });
         }
         if mode.has_button() && stop {
             ui.scope_builder(UiBuilder::new().max_rect(stop_button), |ui| {
-                if quiet_button(ui, STOP, true, Size::Regular)
-                    .on_hover_text("Stop the agent's turn (Esc in an empty box)")
-                    .clicked()
-                {
+                if icon_button(ui, Icon::Stop, STOP, Size::Regular).clicked() {
                     outcome.stop = true;
                 }
             });
@@ -886,7 +890,7 @@ fn aside_switch(ui: &mut Ui, rect: Rect, id: Id, on: bool) -> bool {
     }
     painter.rect_stroke(rect, radius, Stroke::new(BORDER, line), StrokeKind::Inside);
     let ink = if on || hot { brand::teal_text() } else { brand::muted() };
-    painter.text(rect.center(), Align2::CENTER_CENTER, JUST_ASK, body(Size::Compact.font()), ink);
+    crate::screen_kit::paint_label(painter, rect, JUST_ASK, ink);
     response.on_hover_text(JUST_ASK_TIP).clicked()
 }
 
@@ -1231,12 +1235,12 @@ mod tests {
     fn send_is_centred_on_a_single_line_and_at_the_bottom_right_of_several() {
         let mut rig = Rig::new();
         let one = rig.type_text("hello");
-        let send = one.text_rows("Send")[0];
+        let send = one.text_rows(crate::icons::Icon::Send.glyph())[0];
         assert!((send.center().y - one.box_rect.center().y).abs() < 0.6, "{send:?}");
         let gap_right = one.box_rect.right() - send.right();
         assert!(gap_right > 10.0 && gap_right < 30.0, "{gap_right}");
         let several = rig.type_text("\nmore\nlines");
-        let send = several.text_rows("Send")[0];
+        let send = several.text_rows(crate::icons::Icon::Send.glyph())[0];
         let last = several.text_rows("hello\nmore\nlines").pop().unwrap();
         assert!((send.center().y - last.center().y).abs() < 1.0, "{send:?} {last:?}");
         assert!(several.box_rect.bottom() - send.bottom() < 20.0);
@@ -1393,11 +1397,11 @@ mod tests {
     fn the_stop_button_sits_beside_send_only_while_the_agent_works_and_a_click_stops() {
         let mut rig = Rig::new();
         let idle = rig.frame(vec![]);
-        assert_eq!(idle.text_rows("Stop").len(), 0);
+        assert_eq!(idle.text_rows(crate::icons::Icon::Stop.glyph()).len(), 0);
         rig.stop = true;
         let seen = rig.frame(vec![]);
-        let stop = seen.text_rows("Stop")[0];
-        let send = seen.text_rows("Send")[0];
+        let stop = seen.text_rows(crate::icons::Icon::Stop.glyph())[0];
+        let send = seen.text_rows(crate::icons::Icon::Send.glyph())[0];
         assert!(stop.right() < send.left(), "{stop:?} {send:?}");
         assert!((stop.center().y - send.center().y).abs() < 0.6);
         assert!(seen.box_rect.contains_rect(stop));
@@ -1421,7 +1425,7 @@ mod tests {
         rig.stop = true;
         let seen = rig.frame(vec![]);
         let chip = seen.text_rows("Claude Code \u{b7} Work")[0];
-        let stop = seen.text_rows("Stop")[0];
+        let stop = seen.text_rows(crate::icons::Icon::Stop.glyph())[0];
         assert!(chip.right() < stop.left(), "{chip:?} {stop:?}");
         assert!(seen.box_rect.contains_rect(chip));
     }
@@ -1443,7 +1447,7 @@ mod tests {
         rig.stop = true;
         let text = "word ".repeat(40);
         let seen = rig.type_text(&text);
-        let stop = seen.text_rows("Stop")[0];
+        let stop = seen.text_rows(crate::icons::Icon::Stop.glyph())[0];
         let rows = seen.text_rows(&text);
         assert!(rows.iter().all(|row| row.right() <= stop.left()), "{rows:?} {stop:?}");
     }
@@ -2065,7 +2069,7 @@ mod tests {
         let mut rig = field(160.0);
         let empty = rig.frame(vec![]);
         assert_eq!(empty.box_rect.height(), 160.0);
-        assert_eq!(empty.text_rows("Send").len(), 0);
+        assert_eq!(empty.text_rows(crate::icons::Icon::Send.glyph()).len(), 0);
         let full = rig.type_text(&"line\n".repeat(30));
         assert_eq!(full.box_rect.height(), 160.0, "long text scrolls inside instead of growing");
     }

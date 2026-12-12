@@ -1,28 +1,40 @@
-//! The strip above an agent tab: its state, who runs it, its pull request, review, tokens and
-//! branch, and the view choice.
+//! The chat header: the agent's name, its state, who runs it, the facts that have room, its pull
+//! request, the one next step, and the view choice.
 
 use egui::{Color32, Rect, Ui, pos2};
 use stdusk_egui::colors;
 use tidewatch_core::status::{AgentStatus, Reason};
 
 use crate::brand;
+use crate::icons::{self, Icon};
 use crate::layout::CHROME_H;
+use crate::next_step::{Next, Step};
 use crate::pane::{AgentTab, FirstPrompt, Pane};
-use crate::pr_strip::tone_ink;
+use crate::pr_strip;
 use crate::reader::Shown;
-use crate::screen_kit::{Size, TEXT_TAG, body, mono};
+use crate::reader_view::ellipsized;
+use crate::screen_kit::{
+    Size, TEXT_TAG, body, button_width, heading, mono, primary_button, primary_icon_button,
+};
 use crate::segmented;
 use crate::status_view;
 use crate::token_budget::Mark;
 use tidewatch_core::panel_view::Tone;
-use tidewatch_core::pr_status::Tone as PrTone;
 
 pub(crate) const HEIGHT: f32 = CHROME_H;
 const LEFT_PAD: f32 = 10.0;
 const RIGHT_PAD: f32 = 6.0;
 const FACT_GAP: f32 = 16.0;
 const FACT_FONT: f32 = 13.0;
-const PR_DOT: f32 = 7.0;
+const ACTION_GAP: f32 = 8.0;
+const NAME_FONT: f32 = 15.0;
+/// What the pull request chip leaves for the dot and the agent's name.
+const NAME_ROOM: f32 = 170.0;
+/// What the pull request's chip needs at its shortest, `#1234` and its arrow.
+const CHIP_ROOM: f32 = 92.0;
+const MIN_QUIET: f32 = 36.0;
+const VIEWS: [(Icon, &str); 2] =
+    [(Icon::Reader, "Chat"), (Icon::Terminal, "The agent's own terminal")];
 
 /// One thing the strip says about the tab after who runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +43,6 @@ pub(crate) enum Fact {
     Stage(String),
     /// The lead job: `21% \u{b7} 1h 39m`.
     Job(String),
-    Pr(PrTone, String),
     /// `Review: 3 notes`: a click brings the review into view.
     Review(String),
     Tokens(Mark),
@@ -66,6 +77,8 @@ fn fitting(widths: &[f32], room: f32, gap: f32) -> Vec<bool> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Line {
+    /// The name the chat list gives the tab.
+    pub(crate) name: String,
     pub(crate) label: &'static str,
     /// Said after the label in a quieter color: when a paused agent goes on.
     pub(crate) note: Option<String>,
@@ -90,6 +103,8 @@ pub(crate) enum Choice {
 pub(crate) struct Out {
     pub(crate) choice: Option<Choice>,
     pub(crate) open_review: bool,
+    pub(crate) step: Option<Step>,
+    pub(crate) pr: Option<pr_strip::Action>,
 }
 
 /// A tab that waits for its first message with its agent up, or still printing its banner.
@@ -116,6 +131,7 @@ pub(crate) fn line_of<T>(
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     Some(Line {
+        name: String::new(),
         label: label_of(agent, ready, tone),
         note: None,
         tone,
@@ -151,54 +167,121 @@ fn dot_color(line: &Line) -> Color32 {
     status_view::color(line.tone).unwrap_or_else(colors::dim)
 }
 
-/// The choices the segmented control offers, left to right, and which one is on.
-fn segments(line: &Line) -> (Vec<Choice>, usize) {
-    if !line.reader_available {
-        return (vec![Choice::Terminal], 0);
-    }
-    (vec![Choice::Reader, Choice::Terminal], usize::from(!line.reader_on))
+/// What the right end of the header offers about the work, filled by `app/bar.rs`.
+pub(crate) struct Delivery<'a> {
+    pub(crate) next: Option<&'a Next>,
+    pub(crate) pr: Option<pr_strip::Strip<'a>>,
 }
 
-pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line) -> Out {
+pub(crate) fn show(ui: &mut Ui, rect: Rect, line: &Line, delivery: &Delivery<'_>) -> Out {
     let y = rect.center().y;
-    let (choices, active) = segments(line);
-    let labels: Vec<&str> = choices
-        .iter()
-        .map(|choice| match choice {
-            Choice::Reader => "Reader",
-            Choice::Terminal => "Terminal",
-        })
-        .collect();
-    let id = ui.id().with("status-line");
-    let switch = segmented::show(ui, id, rect.right() - RIGHT_PAD, y, &labels, active);
-    let text_right = switch.left;
+    let mut out = Out::default();
+    let mut right = rect.right() - RIGHT_PAD;
+    if line.reader_available {
+        let active = usize::from(!line.reader_on);
+        let id = ui.id().with("status-line");
+        let switch = segmented::show_icons(ui, id, right, y, &VIEWS, active);
+        out.choice = switch.clicked.map(|index| [Choice::Reader, Choice::Terminal][index.min(1)]);
+        right = switch.left - ACTION_GAP;
+    }
+    let left = rect.left() + LEFT_PAD + 4.0;
+    if let Some(next) = delivery.next {
+        let chip_w = if delivery.pr.is_some() { CHIP_ROOM } else { 0.0 };
+        let room = right - left - NAME_ROOM - chip_w;
+        let (start, step) = show_next(ui, (right, y), room, next);
+        right = start - ACTION_GAP;
+        out.step = step;
+    }
+    if let Some(strip) = &delivery.pr {
+        let room = right - left - NAME_ROOM;
+        let (start, action) = pr_strip::show_chip(ui, (right, y), room, strip);
+        right = start - ACTION_GAP;
+        out.pr = action;
+    }
     let painter = ui
         .painter()
-        .with_clip_rect(Rect::from_min_max(rect.min, pos2(text_right - 8.0, rect.bottom())));
+        .with_clip_rect(Rect::from_min_max(rect.min, pos2(right.max(left), rect.bottom())));
     let tone = dot_color(line);
-    let mut x = rect.left() + LEFT_PAD + 4.0;
-    painter.circle_filled(pos2(x + 4.0, y), 8.0, tone.gamma_multiply(0.15));
-    painter.circle_filled(pos2(x + 4.0, y), 4.0, tone);
-    x += 18.0;
-    let text = |x: &mut f32, text: &str, size: f32, color: Color32| {
-        let galley = painter.layout_no_wrap(text.to_owned(), body(size), color);
-        let width = galley.size().x;
-        painter.galley(pos2(*x, y - galley.size().y / 2.0), galley, color);
-        *x += width + 10.0;
-    };
-    text(&mut x, line.label, 14.0, brand::text());
-    if let Some(note) = &line.note {
-        text(&mut x, note, 13.0, brand::muted());
+    painter.circle_filled(pos2(left + 4.0, y), 8.0, tone.gamma_multiply(0.15));
+    painter.circle_filled(pos2(left + 4.0, y), 4.0, tone);
+    let mut x = left + 18.0;
+    let name =
+        ellipsized(&painter, &line.name, heading(NAME_FONT), brand::text(), (right - x).max(0.0));
+    painter.galley(pos2(x, y - name.size().y / 2.0), name.clone(), brand::text());
+    x += name.size().x + 12.0;
+    let x = quiet_text(ui, &painter, pos2(x, y), line, right);
+    out.open_review = draw_facts(ui, &painter, (x, right), y, &line.facts);
+    out
+}
+
+/// The button, or what was just asked, with its right edge at `right`: only its icon when its
+/// words need more than `room`. Returns where it starts.
+fn show_next(ui: &mut Ui, (right, y): (f32, f32), room: f32, next: &Next) -> (f32, Option<Step>) {
+    match next {
+        Next::Button { label, tip, step } => {
+            let full = button_width(ui, label, Size::Compact);
+            let icon = icons::of_words(label).filter(|_| full > room);
+            let width = if icon.is_some() { Size::Compact.height() } else { full };
+            let rect = Rect::from_min_size(
+                pos2(right - width, y - Size::Compact.height() / 2.0),
+                egui::vec2(width, Size::Compact.height()),
+            );
+            let clicked = ui
+                .scope_builder(egui::UiBuilder::new().id_salt("next-step").max_rect(rect), |ui| {
+                    match icon {
+                        Some(icon) => {
+                            let tip = format!("{label}\n{tip}");
+                            primary_icon_button(ui, icon, &tip, true, Size::Compact).clicked()
+                        }
+                        None => primary_button(ui, label, true, Size::Compact)
+                            .on_hover_text(tip)
+                            .clicked(),
+                    }
+                })
+                .inner;
+            (rect.left(), clicked.then(|| step.clone()))
+        }
+        Next::Said { text, tip } => {
+            let words = ui.painter().layout_no_wrap(text.clone(), body(FACT_FONT), brand::muted());
+            if words.size().x > room {
+                return (right, None);
+            }
+            let rect = Rect::from_min_size(
+                pos2(right - words.size().x - 4.0, y - words.size().y / 2.0),
+                words.size(),
+            );
+            ui.painter().galley(rect.min, words, brand::muted());
+            ui.interact(rect, ui.id().with("next-said"), egui::Sense::hover()).on_hover_text(tip);
+            (rect.left(), None)
+        }
     }
-    let who_right = who_label(ui, &painter, pos2(x, y), line, text_right - 8.0);
-    let open_review = draw_facts(ui, &painter, (who_right, text_right - 8.0), y, &line.facts);
-    Out { choice: switch.clicked.map(|index| choices[index]), open_review }
+}
+
+/// The state, why it waits and who runs the tab in one quiet line, with the whole of it on hover.
+/// Returns where it ends.
+fn quiet_text(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, line: &Line, right: f32) -> f32 {
+    let who = if line.profile.is_empty() { &line.who } else { &line.profile };
+    let said: Vec<&str> = [Some(line.label), line.note.as_deref(), Some(who.as_str())]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect();
+    let room = right - at.x;
+    if room < MIN_QUIET {
+        return at.x;
+    }
+    let text = said.join(" \u{b7} ");
+    let words = ellipsized(painter, &text, body(FACT_FONT), brand::muted(), room);
+    let rect = Rect::from_min_size(pos2(at.x, at.y - words.size().y / 2.0), words.size());
+    painter.galley(rect.min, words, brand::muted());
+    let tip = format!("{}\n{}", line.label, line.who);
+    ui.interact(rect, ui.id().with("who-label"), egui::Sense::hover()).on_hover_text(tip);
+    rect.right()
 }
 
 fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Galley> {
     let (text, font, ink) = match fact {
-        Fact::Stage(text) => (text.clone(), body(FACT_FONT), brand::soft()),
-        Fact::Pr(_, text) => (text.clone(), body(FACT_FONT), brand::muted()),
+        Fact::Stage(text) => (text.clone(), body(FACT_FONT), brand::muted()),
         Fact::Review(text) | Fact::Job(text) => (text.clone(), body(FACT_FONT), brand::teal_text()),
         Fact::Tokens(mark) => (mark.text.clone(), body(FACT_FONT), brand::muted()),
         Fact::Branch { name, .. } => (name.clone(), mono(TEXT_TAG), brand::muted()),
@@ -209,9 +292,10 @@ fn fact_galley(painter: &egui::Painter, fact: &Fact) -> std::sync::Arc<egui::Gal
 
 fn lead_width(fact: &Fact) -> f32 {
     match fact {
-        Fact::Pr(..) => PR_DOT + 6.0,
-        Fact::Review(_) | Fact::Stage(_) => 2.0 * Size::Tag.pad(),
-        Fact::Job(_) | Fact::Tokens(_) | Fact::Branch { .. } | Fact::Hint(_) => 0.0,
+        Fact::Review(_) => 2.0 * Size::Tag.pad(),
+        Fact::Stage(_) | Fact::Job(_) | Fact::Tokens(_) | Fact::Branch { .. } | Fact::Hint(_) => {
+            0.0
+        }
     }
 }
 
@@ -242,14 +326,6 @@ fn draw_facts(
         let width = lead_width(fact) + galley.size().x;
         let area = Rect::from_min_size(pos2(x, y - HEIGHT / 2.0), egui::vec2(width, HEIGHT));
         match fact {
-            Fact::Pr(tone, _) => {
-                painter.circle_filled(pos2(x + PR_DOT / 2.0, y), PR_DOT / 2.0, tone_ink(*tone));
-                painter.galley(
-                    pos2(x + PR_DOT + 6.0, y - galley.size().y / 2.0),
-                    galley,
-                    brand::muted(),
-                );
-            }
             Fact::Review(_) => {
                 let chip = Rect::from_min_size(
                     pos2(x, y - Size::Tag.height() / 2.0),
@@ -275,51 +351,16 @@ fn draw_facts(
                 ui.interact(area, ui.id().with("strip-branch"), egui::Sense::hover())
                     .on_hover_text(place(name, base.as_deref()));
             }
-            Fact::Stage(_) => {
-                let chip = Rect::from_min_size(
-                    pos2(x, y - Size::Tag.height() / 2.0),
-                    egui::vec2(width, Size::Tag.height()),
-                );
-                painter.rect_stroke(
-                    chip,
-                    egui::CornerRadius::same(Size::Tag.radius()),
-                    egui::Stroke::new(1.0, brand::field_line()),
-                    egui::StrokeKind::Inside,
-                );
-                painter.galley(chip.center() - galley.size() / 2.0, galley, brand::soft());
-            }
             Fact::Job(_) => {
                 painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::teal_text());
             }
-            Fact::Hint(_) => {
+            Fact::Stage(_) | Fact::Hint(_) => {
                 painter.galley(pos2(x, y - galley.size().y / 2.0), galley, brand::muted());
             }
         }
         x += width;
     }
     open_review
-}
-
-/// Who runs the tab, as plain text with the full line on hover. Returns where it ends.
-fn who_label(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, line: &Line, right: f32) -> f32 {
-    let text = if line.profile.is_empty() { &line.who } else { &line.profile };
-    if text.is_empty() {
-        return at.x;
-    }
-    let galley = painter.layout_no_wrap(text.to_owned(), body(Size::Compact.font()), brand::soft());
-    let width = galley.size().x.min((right - at.x).max(0.0));
-    let rect = Rect::from_min_size(
-        pos2(at.x, at.y - Size::Compact.height() / 2.0),
-        egui::vec2(width, Size::Compact.height()),
-    );
-    ui.interact(rect, ui.id().with("who-label"), egui::Sense::hover())
-        .on_hover_text(line.who.as_str());
-    painter.galley(
-        pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
-        galley,
-        brand::soft(),
-    );
-    rect.right()
 }
 
 #[cfg(test)]
@@ -401,17 +442,72 @@ mod tests {
     }
 
     #[test]
-    fn the_control_offers_the_reader_only_when_there_is_one_and_marks_the_view_in_use() {
-        let pane = pane(FirstPrompt::NotNeeded, true);
-        let cases = [
-            (Shown::Reader, true, vec![Choice::Reader, Choice::Terminal], 0),
-            (Shown::Terminal(None), true, vec![Choice::Reader, Choice::Terminal], 1),
-            (Shown::Terminal(None), false, vec![Choice::Terminal], 0),
-        ];
-        for (shown, available, choices, active) in cases {
-            let line = line_of(&pane, shown, available, "Claude Code").unwrap();
-            assert_eq!(segments(&line), (choices, active), "{shown:?} {available}");
+    fn the_view_switch_shows_only_when_there_is_a_reader_to_switch_to() {
+        let ctx = crate::fonts::test_context();
+        for available in [true, false] {
+            let mut line = line_with_facts();
+            line.reader_available = available;
+            let (_, texts) = strip_frame(&ctx, &line, 1400.0, Vec::new());
+            let drawn = texts.iter().any(|(text, _)| text == Icon::Terminal.glyph());
+            assert_eq!(drawn, available);
         }
+    }
+
+    fn summary() -> tidewatch_core::pr_status::Summary {
+        use tidewatch_core::pr_status::{Decision, State, SummaryChecks};
+        tidewatch_core::pr_status::Summary {
+            number: 42,
+            title: "Retry a stage".into(),
+            url: "https://github.com/acme/web/pull/42".into(),
+            state: State::Open,
+            checks: SummaryChecks::Failed,
+            comments: 0,
+            decision: Decision::None,
+            conflicting: false,
+        }
+    }
+
+    #[test]
+    fn the_header_keeps_its_parts_apart_and_the_name_in_view_down_to_a_narrow_chat() {
+        let ctx = crate::fonts::test_context();
+        let summary = summary();
+        let next = Next::button("Ask to fix checks", "tip".into(), Step::AskForPr);
+        for width in [440.0, 520.0, 700.0, 1400.0] {
+            let delivery = Delivery { next: Some(&next), pr: Some(strip(&summary)) };
+            let (_, texts) = frame_with(&ctx, &line_with_facts(), &delivery, width, Vec::new());
+            let at = |start: &str| {
+                texts.iter().find(|(text, _)| text.starts_with(start)).map(|(_, rect)| *rect)
+            };
+            let (name, chip, ask) = (
+                at("quick").expect("name"),
+                at("#42").expect("chip"),
+                at("Ask to").or_else(|| at(Icon::Wrench.glyph())).expect("ask"),
+            );
+            assert!(name.width() > 50.0, "{width}: {name:?}");
+            assert!(name.right() < chip.left() && chip.right() < ask.left(), "{width}: {texts:?}");
+            assert!(ask.right() < width, "{width}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_next_step_reports_it() {
+        let ctx = crate::fonts::test_context();
+        let next = Next::button("Ask for a PR", "tip".into(), Step::AskForPr);
+        let line = line_with_facts();
+        let delivery = Delivery { next: Some(&next), pr: None };
+        let (_, texts) = frame_with(&ctx, &line, &delivery, 900.0, Vec::new());
+        let at = texts.iter().find(|(text, _)| text == "Ask for a PR").unwrap().1.center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![press(true)]] {
+            let _ = frame_with(&ctx, &line, &delivery, 900.0, events);
+        }
+        let (out, _) = frame_with(&ctx, &line, &delivery, 900.0, vec![press(false)]);
+        assert_eq!(out.step, Some(Step::AskForPr));
     }
 
     #[test]
@@ -434,9 +530,28 @@ mod tests {
         }
     }
 
+    fn strip(summary: &tidewatch_core::pr_status::Summary) -> pr_strip::Strip<'_> {
+        pr_strip::Strip {
+            summary,
+            policy: tidewatch_core::prefs::GithubPrefs::default(),
+            dev_open_popover: false,
+            updates: String::new(),
+        }
+    }
+
     fn strip_frame(
         ctx: &egui::Context,
         line: &Line,
+        width: f32,
+        events: Vec<egui::Event>,
+    ) -> (Out, Vec<(String, Rect)>) {
+        frame_with(ctx, line, &Delivery { next: None, pr: None }, width, events)
+    }
+
+    fn frame_with(
+        ctx: &egui::Context,
+        line: &Line,
+        delivery: &Delivery<'_>,
         width: f32,
         events: Vec<egui::Event>,
     ) -> (Out, Vec<(String, Rect)>) {
@@ -449,7 +564,7 @@ mod tests {
         let mut out = Out::default();
         let shapes = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(width, HEIGHT));
-            out = show(ui, rect, line);
+            out = show(ui, rect, line, delivery);
         });
         let mut texts = Vec::new();
         for clipped in &shapes.shapes {
@@ -462,6 +577,7 @@ mod tests {
         let mut pane = pane(FirstPrompt::NotNeeded, true);
         pane.agent.as_mut().unwrap().run.started(None, 0.0);
         let mut line = line_of(&pane, Shown::Reader, true, "Claude Code").unwrap();
+        line.name = "quick-beacon".into();
         line.facts = vec![
             Fact::Review("Review: 2 notes".into()),
             Fact::Tokens(Mark { text: "38% context".into(), tip: "tip".into() }),
@@ -474,8 +590,9 @@ mod tests {
     fn the_strip_says_the_review_tokens_and_branch_after_who_runs_the_tab() {
         let ctx = crate::fonts::test_context();
         let (_, texts) = strip_frame(&ctx, &line_with_facts(), 1400.0, Vec::new());
-        let left =
-            |want: &str| texts.iter().find(|(text, _)| text == want).map(|(_, rect)| rect.left());
+        let left = |want: &str| {
+            texts.iter().find(|(text, _)| text.ends_with(want)).map(|(_, rect)| rect.left())
+        };
         let who = left("Builder").expect("who");
         let review = left("Review: 2 notes").expect("review");
         let tokens = left("38% context").expect("tokens");

@@ -16,6 +16,7 @@ use tidewatch_core::question::{Question, QuestionOption, Select};
 use crate::brand;
 use crate::choice::{CHAT_LABEL, Route};
 use crate::composer::{self, Draft, Mode, Spec};
+use crate::icons::Icon;
 use crate::light::{self, Lift};
 use crate::question_card::{Card, CardKey, Effect, MAX_KEYED, Row};
 use crate::reader_rows::{Asked, QuestionRow};
@@ -52,7 +53,7 @@ const FOLDED_LINE: f32 = 0.45;
 const ROW_LIGHT: f32 = 0.10;
 const FOLDED_PAD: f32 = 14.0;
 const FOLDED_GAP: f32 = 12.0;
-const FOLDED_MIN_TEXT: f32 = 96.0;
+const FOLDED_MIN_TEXT: f32 = 240.0;
 const GO_WITH_CHARS: usize = 28;
 const FOLD_W: f32 = 28.0;
 
@@ -837,13 +838,7 @@ pub(crate) fn live_card(
 
 fn fold_button(ui: &mut Ui, at: Rect) -> Response {
     let mut child = ui.new_child(UiBuilder::new().max_rect(at));
-    let response = icon_button(&mut child, "", "Fold", Size::Compact);
-    let center = response.rect.center();
-    let stroke = Stroke::new(1.5, brand::soft());
-    let painter = ui.painter();
-    painter.line_segment([center + vec2(-4.0, 1.5), center + vec2(0.0, -2.5)], stroke);
-    painter.line_segment([center + vec2(0.0, -2.5), center + vec2(4.0, 1.5)], stroke);
-    response
+    icon_button(&mut child, Icon::Fold, "Fold", Size::Compact)
 }
 
 fn options_text(count: usize) -> String {
@@ -900,11 +895,7 @@ fn folded_line(
     let mid = region.center().y;
     paint_dot(&painter, pos2(region.left() + FOLDED_PAD + DOT / 2.0, mid), brand::orange());
     let text_left = region.left() + FOLDED_PAD + DOT + 8.0;
-    let button_w = Size::Compact.pad() * 2.0
-        + painter
-            .layout_no_wrap("Answer".to_owned(), body(Size::Compact.font()), brand::text())
-            .size()
-            .x;
+    let button_w = crate::screen_kit::button_width(ui, "Answer", Size::Compact);
     let answer_left = region.right() - FOLDED_GAP - button_w;
     let go_with = go_with_label(live).map(|label| {
         let width = crate::screen_kit::button_width(ui, &label, Size::Compact);

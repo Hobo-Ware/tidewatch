@@ -15,6 +15,7 @@ use tidewatch_core::branch_files::FileStat;
 use crate::brand;
 use crate::emoji_motion;
 use crate::job_model::clock_label;
+use crate::left_off;
 use crate::long_step::LongStep;
 use crate::progress_ring::paint_spinner;
 use crate::reader_chat_view::{
@@ -93,8 +94,13 @@ pub(crate) fn turn(
             reader_chat_view::meta(ui, &head, egui::Align::Min);
             ui.add_space(META_GAP);
             let lines = group.timeline(|row| in_timeline(list[row], group));
+            let new_from = scene.left_ms.and_then(|left| group.new_from(&lines, left));
             for (n, line) in lines.iter().enumerate() {
                 if n > 0 {
+                    ui.add_space(ROW_GAP);
+                }
+                if let Some(left) = scene.left_ms.filter(|_| new_from == Some(n)) {
+                    left_off::line(ui, column, left, scene.zone);
                     ui.add_space(ROW_GAP);
                 }
                 match line {

@@ -37,7 +37,6 @@ const LETTER_W: f32 = 22.0;
 const CAPTION_H: f32 = 28.0;
 const MIN_TITLE_W: f32 = 120.0;
 const TITLE_GAP: f32 = 2.0;
-const LAYOUTS: [&str; 2] = ["Unified", "Split"];
 pub(crate) const SHORT_ID: usize = 7;
 
 static MAC_TEXTS: DiffTexts = DiffTexts {
@@ -160,12 +159,12 @@ fn show_header(
 ) {
     let center_y = rect.center().y;
     let active = usize::from(view.layout == DiffLayout::Split);
-    let switch = segmented::show(
+    let switch = segmented::show_icons(
         ui,
         Id::new("diff-pane-layout"),
         rect.right() - PAD_RIGHT,
         center_y,
-        &LAYOUTS,
+        &crate::file_view::LAYOUTS,
         active,
     );
     if let Some(index) = switch.clicked {

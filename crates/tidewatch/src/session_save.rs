@@ -75,6 +75,7 @@ struct AgentRef<'a> {
     session_id: Option<&'a str>,
     crashed: bool,
     folder_repo: Option<&'a Path>,
+    panel_folded: bool,
     chosen_name: Option<&'a str>,
     state_key: Option<&'a str>,
     account: Option<&'a str>,
@@ -99,6 +100,7 @@ impl TabRef<'_> {
                 stages: None,
                 crashed: a.crashed,
                 folder_repo: a.folder_repo.map(Path::to_path_buf),
+                panel_folded: a.panel_folded,
                 chosen_name: a.chosen_name.map(str::to_owned),
                 state_key: a.state_key.map(str::to_owned),
                 account: a.account.map(str::to_owned),
@@ -124,6 +126,7 @@ fn agent_ref<'a>(
         session_id,
         crashed: agent.run.exited_abnormally(),
         folder_repo: agent.folder_pick.as_deref(),
+        panel_folded: agent.panel_folded,
         chosen_name: agent.chosen_name.as_deref(),
         state_key: branch
             .is_none()
@@ -309,11 +312,11 @@ mod tests {
     #[test]
     fn the_open_today_sections_are_saved_with_the_repo_and_move_the_signature() {
         let tabs = tabs();
-        let open = [Fold::Working, Fold::Idle];
+        let open = [Fold::Finished, Fold::DoneShown];
         let folded = view(false);
         let opened = view(false).with_today(&open);
         assert_ne!(signature(&folded, &tabs), signature(&opened, &tabs));
-        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["working", "idle"]);
+        assert_eq!(saved_window(&opened, &tabs).today_open, vec!["finished", "done_shown"]);
         assert_eq!(saved_window(&folded, &tabs).today_open, Vec::<String>::new());
     }
 
@@ -380,6 +383,7 @@ mod tests {
                     stages: None,
                     crashed: false,
                     folder_repo: None,
+                    panel_folded: false,
                     chosen_name: None,
                     state_key: None,
                     account: None
@@ -395,10 +399,13 @@ mod tests {
         let mut tabs = tabs();
         tabs.push("builder".into(), pane(Body::Shell(1), None, Some(picked)));
         let before = signature(&view(false), &tabs);
+        tabs.agent_mut(1).unwrap().panel_folded = true;
+        assert_ne!(signature(&view(false), &tabs), before);
         tabs.agent_mut(1).unwrap().folder_pick = Some(PathBuf::from("/ws/api"));
         assert_ne!(signature(&view(false), &tabs), before);
         let saved = saved_window(&view(false), &tabs);
         let SavedTab::Agent(tab) = &saved.tabs[1] else { panic!("an agent tab") };
+        assert!(tab.panel_folded);
         assert_eq!(
             (tab.dir.as_path(), tab.folder_repo.as_deref()),
             (Path::new("/ws"), Some(Path::new("/ws/api")))

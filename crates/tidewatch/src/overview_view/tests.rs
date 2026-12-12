@@ -73,7 +73,7 @@ impl Screen {
             ..RawInput::default()
         };
         let mut out = Out::default();
-        let sections = Sections { now_secs: self.now_secs };
+        let sections = Sections { now_secs: self.now_secs, ..Sections::default() };
         let output = self.ctx.run_ui(raw, |ui| {
             let area = ui.max_rect();
             out = show(ui, area, &self.data, &mut self.state, &sections);
@@ -161,19 +161,20 @@ fn the_button_tip_says_what_the_badge_counts() {
 }
 
 #[test]
-fn every_agent_is_one_card_in_the_group_its_state_puts_it_in_and_needs_you_comes_first() {
+fn every_agent_is_listed_once_and_the_ones_that_need_you_sit_at_the_left() {
     let mut screen = Screen::new(two_repos());
-    screen.click("IDLE \u{b7} 1");
-    let texts = screen.texts();
-    for want in ["NEEDS YOU \u{b7} 1", "WORKING \u{b7} 2", "IDLE \u{b7} 1"] {
-        assert!(has(&texts, want), "{want} in {texts:?}");
-    }
+    let (found, _) = screen.drawn();
+    let texts: Vec<String> = found.iter().map(|(text, _)| text.clone()).collect();
+    assert!(
+        has(&texts, "Needs you \u{b7} 1") && has(&texts, "Everyone else \u{b7} 3"),
+        "{texts:?}"
+    );
     for name in ["web-working", "web-asks", "api-working", "api-idle"] {
         assert_eq!(texts.iter().filter(|text| *text == name).count(), 1, "{name} once");
     }
-    let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
-    assert!(order("NEEDS YOU \u{b7} 1") < order("WORKING \u{b7} 2"));
-    assert!(order("web-asks") < order("web-working"), "needs you cards first: {texts:?}");
+    let tops = card_tops(&found, &["web-asks", "web-working", "api-idle"]);
+    assert!(tops[0].0 < tops[1].0, "two columns: {tops:?}");
+    assert!(tops[1].1 < tops[2].1, "working before idle: {tops:?}");
 }
 
 #[test]
@@ -185,17 +186,14 @@ fn the_header_says_how_everyone_is_doing() {
 }
 
 #[test]
-fn a_quiet_agent_is_listed_under_idle_and_nothing_needs_you() {
+fn a_quiet_agent_is_listed_with_the_rest_and_nothing_needs_you() {
     let mut screen = Screen::new(overview(vec![
         row(1, "went-quiet", "acme-web", AgentStatus::NeedsYou(Reason::Quiet)),
         row(2, "busy", "acme-web", AgentStatus::Working),
     ]));
     let texts = screen.texts();
-    assert!(has(&texts, "IDLE \u{b7} 1"), "{texts:?}");
-    assert!(!texts.iter().any(|text| text.starts_with("NEEDS YOU")), "{texts:?}");
-    assert!(!has(&texts, "went-quiet"), "Idle is folded: {texts:?}");
-    screen.click("IDLE \u{b7} 1");
-    assert!(has(&screen.texts(), "went-quiet"));
+    assert!(has(&texts, "Agents \u{b7} 2") && has(&texts, "went-quiet"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.starts_with("Needs you")), "{texts:?}");
 }
 
 fn reported_row(id: u64, title: &str, state: &str, extra: &serde_json::Value) -> Row {
@@ -236,13 +234,13 @@ fn waiting_agents_have_their_own_group_and_blocked_ones_sit_with_what_needs_you(
     ]));
     let texts = screen.texts();
     for want in [
-        "WAITING \u{b7} 2",
+        "Everyone else \u{b7} 3",
         "Waiting on PR #2340",
         "Waiting until Wed 28",
-        "NEEDS YOU \u{b7} 1",
+        "Needs you \u{b7} 1",
         "Review",
     ] {
-        assert!(has(&texts, want), "{want:?} not drawn in {texts:?}");
+        assert!(texts.iter().any(|text| text.contains(want)), "{want:?} not drawn in {texts:?}");
     }
     let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
     assert!(order("waits-on-date") < order("waits-on-pr"), "the dated wait is soonest");
@@ -305,7 +303,6 @@ fn many_repos_in_a_narrow_window_leave_the_cards_on_screen() {
 #[test]
 fn a_repo_chip_narrows_every_card_and_all_brings_them_back() {
     let mut screen = Screen::new(two_repos());
-    screen.click("IDLE \u{b7} 1");
     let texts = screen.texts();
     for name in ["web-working", "web-asks", "api-working", "api-idle"] {
         assert!(has(&texts, name), "{name}");
@@ -316,8 +313,8 @@ fn a_repo_chip_narrows_every_card_and_all_brings_them_back() {
     let texts = screen.texts();
     assert!(has(&texts, "api-working") && has(&texts, "api-idle"));
     assert!(!has(&texts, "web-working") && !has(&texts, "web-asks"));
-    assert!(!texts.iter().any(|text| text.starts_with("NEEDS YOU")));
-    assert!(has(&texts, "WORKING \u{b7} 1") && has(&texts, "IDLE \u{b7} 1"));
+    assert!(!texts.iter().any(|text| text.starts_with("Needs you")));
+    assert!(has(&texts, "Agents \u{b7} 2"));
     screen.click("All");
     assert_eq!(screen.state.repo, None);
     assert!(has(&screen.texts(), "web-asks"));
@@ -330,27 +327,11 @@ fn eight_working() -> Overview {
 }
 
 #[test]
-fn working_shows_six_then_show_all_expands_in_place() {
+fn every_working_agent_is_in_the_list() {
     let mut screen = Screen::new(eight_working());
-    screen.height = 1600.0;
     let texts = screen.texts();
-    let shown = |texts: &[String]| (0..8).filter(|n| has(texts, &format!("worker-{n}"))).count();
-    assert_eq!(shown(&texts), 6);
-    assert!(has(&texts, "WORKING \u{b7} 8") && has(&texts, "Show all"), "{texts:?}");
-    screen.click("Show all");
-    let texts = screen.texts();
-    assert_eq!(shown(&texts), 8);
-    assert!(has(&texts, "Show fewer") && !has(&texts, "Show all"));
-    screen.click("Show fewer");
-    assert_eq!(shown(&screen.texts()), 6);
-}
-
-#[test]
-fn six_working_agents_have_no_show_all() {
-    let mut screen = Screen::new(overview(
-        (0..6).map(|n| row(n, &format!("worker-{n}"), "acme-web", AgentStatus::Working)).collect(),
-    ));
-    assert!(!screen.texts().iter().any(|text| text.starts_with("Show")));
+    assert!(has(&texts, "Agents \u{b7} 8"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.starts_with("Show all")), "{texts:?}");
 }
 
 #[test]
@@ -358,7 +339,7 @@ fn a_permission_ask_is_a_needs_you_card_whose_review_button_opens_the_chat() {
     let waiting = row(7, "asks-a-thing", "acme-web", AgentStatus::NeedsYou(Reason::Permission));
     let mut screen = Screen::new(overview(vec![waiting]));
     let texts = screen.texts();
-    for want in ["NEEDS YOU \u{b7} 1", "asks-a-thing", "Wants permission", "waiting 10m", "Review"]
+    for want in ["Needs you \u{b7} 1", "asks-a-thing", "Wants permission", "waiting 10m", "Review"]
     {
         assert!(has(&texts, want), "{want} in {texts:?}");
     }
@@ -371,7 +352,6 @@ fn an_idle_card_reads_its_idle_line() {
     let mut idle = row(1, "wakes-later", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
     idle.idle_secs = 3.0 * 3600.0;
     let mut screen = Screen::new(overview(vec![idle]));
-    screen.click("IDLE \u{b7} 1");
     assert!(screen.texts().iter().any(|text| text == "Idle 3h"));
 }
 
@@ -405,15 +385,35 @@ fn asking(id: u64, title: &str, ledger: &str) -> Row {
 }
 
 #[test]
-fn a_lone_question_shows_its_recommended_answer_and_a_click_answers_that_tab() {
+fn a_question_shows_why_and_every_answer_and_a_click_answers_that_tab() {
     let mut screen = Screen::new(overview(vec![asking(7, "deployer", RETRY)]));
     let texts = screen.texts();
-    for want in ["Deploy failed twice: retry or skip?", "Retry", "Open chat"] {
+    for want in [
+        "Deploy failed twice: retry or skip?",
+        "the second run broke too",
+        "Retry",
+        "Skip",
+        "Roll back",
+        "Open chat",
+        "waiting 10m",
+    ] {
         assert!(has(&texts, want), "{want} in {texts:?}");
     }
-    assert!(!has(&texts, "Skip"), "one main answer, the rest in the chat: {texts:?}");
-    let out = screen.click("Retry");
-    assert_eq!((out.answer, out.jump, out.chat), (Some((7, 0)), None, None));
+    let out = screen.click("Skip");
+    assert_eq!((out.answer, out.jump, out.chat), (Some((7, 1)), None, None));
+}
+
+#[test]
+fn a_permission_is_allowed_or_denied_from_its_card() {
+    let mut asks = row(7, "biller", "acme-web", AgentStatus::NeedsYou(Reason::Permission));
+    asks.permission = Some(("Bash".into(), "npm install zod".into()));
+    let mut screen = Screen::new(overview(vec![asks]));
+    let texts = screen.texts();
+    assert!(has(&texts, "npm install zod") && has(&texts, "Wants to run a command"), "{texts:?}");
+    for (label, allow) in [("Allow once", true), ("Deny", false)] {
+        let out = screen.click(label);
+        assert_eq!((out.permit, out.jump, out.chat), (Some((7, allow)), None, None));
+    }
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn two_agents_asking_the_same_question_are_two_cards() {
     let texts = screen.texts();
     assert_eq!(texts.iter().filter(|text| text.starts_with("Deploy failed twice")).count(), 2);
     assert!(
-        has(&texts, "NEEDS YOU \u{b7} 2") && has(&texts, "deployer") && has(&texts, "releaser")
+        has(&texts, "Needs you \u{b7} 2") && has(&texts, "deployer") && has(&texts, "releaser")
     );
 }
 
@@ -439,8 +439,8 @@ fn a_failed_agent_is_a_needs_you_card_that_opens_its_chat() {
     let failed = row(3, "importer", "acme-web", AgentStatus::Failed("exit 1".into()));
     let mut screen = Screen::new(overview(vec![failed]));
     let texts = screen.texts();
-    assert!(has(&texts, "NEEDS YOU \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"), "{texts:?}");
-    assert!(!texts.iter().any(|text| text.starts_with("IDLE")), "{texts:?}");
+    assert!(has(&texts, "Needs you \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text.starts_with("Everyone else")), "{texts:?}");
     assert_eq!(screen.click("Open").chat, Some(3));
 }
 
@@ -522,9 +522,10 @@ fn owner_like() -> Overview {
 fn a_card_says_what_the_agent_does_now_and_where_it_is_in_its_plan() {
     let mut screen = Screen::new(owner_like());
     let texts = screen.texts();
-    assert!(has(&texts, "doing it"), "the report's now line: {texts:?}");
+    let says = |want: &str| texts.iter().any(|text| text.contains(want));
+    assert!(says("doing it"), "the report's now line: {texts:?}");
     let places: Vec<&String> =
-        texts.iter().filter(|text| text.starts_with("Build \u{b7} stage 1 of 2")).collect();
+        texts.iter().filter(|text| text.contains("Build \u{b7} stage 1 of 2")).collect();
     assert_eq!(places.len(), 3, "every card with a report shows its position: {texts:?}");
     assert!(has(&texts, "Deploy failed twice: retry or skip? (+1 more)"), "{texts:?}");
     assert!(!has(&texts, MAC), "an owner step is no card line: {texts:?}");
@@ -539,15 +540,14 @@ fn card_tops(found: &[(String, Rect)], names: &[&str]) -> Vec<(f32, f32)> {
 }
 
 #[test]
-fn cards_share_a_row_as_the_width_allows_up_to_three() {
-    let names = ["fix-login-redirect", "album-covers"];
-    for (width, shared) in [(500.0, false), (700.0, true), (1920.0, true)] {
+fn the_two_columns_stack_in_a_narrow_window() {
+    for (width, shared) in [(500.0, false), (700.0, false), (1000.0, true), (1920.0, true)] {
         let mut screen = Screen::new(owner_like());
         screen.width = width;
         screen.height = 1400.0;
         let (found, _) = screen.drawn();
-        let tops = card_tops(&found, &names);
-        assert_eq!((tops[0].1 - tops[1].1).abs() < 1.0, shared, "{width}: {tops:?}");
+        let heads = card_tops(&found, &["Needs you \u{b7} 1", "Everyone else \u{b7} 2"]);
+        assert_eq!((heads[0].1 - heads[1].1).abs() < 1.0, shared, "{width}: {heads:?}");
     }
 }
 
@@ -585,17 +585,16 @@ fn finished_today_is_folded_and_lists_steps_ticked_today_once_open() {
 }
 
 #[test]
-fn a_fold_click_is_kept_in_the_open_sections_and_a_restored_set_draws_open_from_the_first_frame() {
-    let quiet = row(1, "went-quiet", "acme-web", AgentStatus::NeedsYou(Reason::Quiet));
-    let mut screen = Screen::new(overview(vec![quiet.clone()]));
-    screen.click("IDLE \u{b7} 1");
-    assert_eq!(screen.state.opened, [Fold::Idle]);
-    let mut restored = Screen::new(overview(vec![quiet]));
-    restored.state.opened = screen.state.opened.clone();
-    let (_, found) = restored.frame(vec![]);
-    assert!(found.iter().any(|(text, _)| text == "went-quiet"), "{found:?}");
-    restored.click("IDLE \u{b7} 1");
-    assert_eq!(restored.state.opened, []);
+fn a_fold_click_is_kept_in_the_open_sections() {
+    let mut screen = Screen::new(owner_like());
+    screen.now_secs = i64::try_from(tidewatch_core::clock::now_secs()).unwrap();
+    screen.height = 1500.0;
+    let texts = screen.texts();
+    let head = texts.iter().find(|text| text.starts_with("Finished today")).cloned().unwrap();
+    screen.click(&head);
+    assert_eq!(screen.state.opened, [Fold::Finished]);
+    screen.click(&head);
+    assert_eq!(screen.state.opened, []);
 }
 
 #[test]
@@ -603,7 +602,7 @@ fn no_text_overlaps_on_the_fake_screens() {
     use crate::overview_fake::{Scenario, build};
     for scenario in [Scenario::Busy(5), Scenario::Busy(8), Scenario::Triage] {
         for (width, height) in [(1512.0, 900.0), (1280.0, 800.0), (700.0, 900.0)] {
-            let all_open = vec![Fold::Working, Fold::Idle, Fold::Finished];
+            let all_open = vec![Fold::Finished];
             for opened in [Vec::new(), all_open] {
                 let mut screen = Screen::new(build(scenario).overview);
                 (screen.width, screen.height) = (width, height);

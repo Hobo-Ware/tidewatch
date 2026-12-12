@@ -79,6 +79,8 @@ pub(crate) struct AgentTab {
     /// Why the worktree did not start from the fresh remote branch; shown until the user types.
     pub(crate) base_note: Option<String>,
     pub(crate) folder_pick: Option<PathBuf>,
+    /// The owner folded the right pane to its strip for this agent.
+    pub(crate) panel_folded: bool,
     /// What the agent called its tab: the label until the owner renames the session.
     pub(crate) chosen_name: Option<String>,
     /// The task given at launch or the first message typed in the tab, until the transcript has it.
@@ -99,6 +101,7 @@ impl AgentTab {
             resume_sent_at: None,
             base_note: None,
             folder_pick: None,
+            panel_folded: false,
             chosen_name: None,
             typed_first: None,
         }
@@ -240,6 +243,7 @@ impl<T> Pane<T> {
         let run = AgentRun::setting_up(old.run.agent_id.clone(), now);
         let mut fresh = AgentTab::new(old.agent_name, run);
         fresh.folder_pick = old.folder_pick;
+        fresh.panel_folded = old.panel_folded;
         fresh.chosen_name = old.chosen_name;
         fresh.reader.keep_unsent(old.reader);
         self.agent = Some(fresh);
@@ -294,6 +298,7 @@ pub(crate) fn finish_open<T>(
             let shell = spawn(&opened.dir, opened.started.as_ref().map(|s| &s.prepared));
             let previous = tab.pane.agent.take();
             let folder_pick = previous.as_ref().and_then(|agent| agent.folder_pick.clone());
+            let panel_folded = previous.as_ref().is_some_and(|agent| agent.panel_folded);
             let chosen_name = previous.as_ref().and_then(|agent| agent.chosen_name.clone());
             tab.pane = Pane {
                 body: Body::Shell(shell),
@@ -332,6 +337,7 @@ pub(crate) fn finish_open<T>(
                         resume_sent_at: None,
                         base_note: None,
                         folder_pick,
+                        panel_folded,
                         chosen_name,
                         typed_first: started.task,
                     }

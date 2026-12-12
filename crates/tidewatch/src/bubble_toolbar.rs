@@ -94,11 +94,12 @@ impl Kind {
 pub(crate) struct Placed {
     pub(crate) bubble: Rect,
     pub(crate) toolbar: Rect,
+    pub(crate) id: Id,
 }
 
-/// The id of a tool's button, the same in every frame.
-pub(crate) fn tool_id(seq: u64, tool: Tool) -> Id {
-    Id::new(("bubble-tool", seq, tool.name()))
+/// The id of a tool's button, the same in every frame and apart from the other chats' on screen.
+pub(crate) fn tool_id(toolbar: Id, tool: Tool) -> Id {
+    toolbar.with(tool.name())
 }
 
 #[cfg(test)]
@@ -143,7 +144,8 @@ pub(crate) fn show(
         return None;
     }
     #[cfg(test)]
-    ui.ctx().data_mut(|data| data.insert_temp(placed_id(seq), Placed { bubble, toolbar }));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(placed_id(seq), Placed { bubble, toolbar, id: area_id }));
     let mut asked = None;
     Area::new(area_id)
         .order(Order::Foreground)
@@ -170,7 +172,7 @@ pub(crate) fn show(
                     vec2(BUTTON, BUTTON),
                 );
                 x += BUTTON + GAP;
-                if let Some(action) = button(area, seq, *tool, rect, text) {
+                if let Some(action) = button(area, area_id, *tool, rect, text) {
                     asked = Some(action);
                 }
             }
@@ -178,13 +180,13 @@ pub(crate) fn show(
     asked
 }
 
-fn button(ui: &mut Ui, seq: u64, tool: Tool, rect: Rect, text: &str) -> Option<BubbleAction> {
+fn button(ui: &mut Ui, toolbar: Id, tool: Tool, rect: Rect, text: &str) -> Option<BubbleAction> {
     let response = ui
-        .interact(rect, tool_id(seq, tool), Sense::click())
+        .interact(rect, tool_id(toolbar, tool), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tool.name());
     let now = ui.input(|input| input.time);
-    let copied_id = tool_id(seq, tool).with("copied");
+    let copied_id = tool_id(toolbar, tool).with("copied");
     let until = ui.data(|data| data.get_temp::<f64>(copied_id)).unwrap_or(0.0);
     let copied = tool == Tool::Copy && now < until;
     if tool == Tool::Copy && response.clicked() {
@@ -273,7 +275,7 @@ mod tests {
             assert_eq!(rect.top(), bubble.bottom() + BELOW);
             assert_eq!(rect.height(), BUTTON + 2.0 * (PAD + BORDER));
         }
-        assert_eq!(toolbar_rect(bubble, Kind::Sent).width(), 3.0 * 28.0 + 2.0 * 2.0 + 8.0);
-        assert_eq!(toolbar_rect(bubble, Kind::NotSeen).width(), 2.0 * 28.0 + 2.0 + 8.0);
+        assert_eq!(toolbar_rect(bubble, Kind::Sent).width(), 3.0 * BUTTON + 2.0 * 2.0 + 8.0);
+        assert_eq!(toolbar_rect(bubble, Kind::NotSeen).width(), 2.0 * BUTTON + 2.0 + 8.0);
     }
 }

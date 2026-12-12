@@ -1,7 +1,7 @@
 //! The Night tide palette: the one set of colors every Tidewatch view reads, and how it is put on egui.
 #![allow(clippy::unreadable_literal)]
 
-use egui::{Color32, Stroke};
+use egui::{Color32, CornerRadius, Stroke};
 use stdusk_egui::colors::{self, Chrome, Theme};
 
 /// Which of the two palettes every color function answers with.
@@ -220,6 +220,11 @@ pub(crate) fn tint_visuals(ctx: &egui::Context) {
         v.selection.bg_fill = teal().gamma_multiply(0.3);
         v.selection.stroke = Stroke::new(1.0, teal());
         v.hyperlink_color = teal_text();
+        v.menu_corner_radius = CornerRadius::same(MENU_RADIUS);
+        if mode() == Mode::Light {
+            v.window_fill = card();
+            v.window_stroke = Stroke::new(1.0, card_line());
+        }
         v.widgets.hovered.bg_stroke = Stroke::new(1.0, teal().gamma_multiply(0.5));
         v.widgets.active.bg_stroke = Stroke::new(1.0, teal());
         style.spacing.scroll = scroll_style();
@@ -227,6 +232,7 @@ pub(crate) fn tint_visuals(ctx: &egui::Context) {
     });
 }
 
+const MENU_RADIUS: u8 = 12;
 pub(crate) const SCROLL_GAP: f32 = 12.0;
 const SCROLL_EDGE: f32 = 2.0;
 const SCROLL_BAR_W: f32 = 8.0;

@@ -2,7 +2,7 @@
 //! run, how many finished, Hide) and a row per agent. It only draws; the caller keeps whether it
 //! is folded or opened and carries out what it asks for.
 
-use egui::{Align2, CursorIcon, Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 
 use crate::brand;
 use crate::light::{self, Lift};
@@ -119,7 +119,7 @@ pub(crate) fn show(ui: &mut Ui, band: Rect, facts: Facts<'_>) -> Vec<Out> {
         word_galley.size(),
     );
     let word_hit =
-        ui.interact(word_rect.expand2(vec2(6.0, 6.0)), Id::new("agents-fold"), Sense::click());
+        ui.interact(word_rect.expand2(vec2(6.0, 6.0)), ui.id().with("agents-fold"), Sense::click());
     if word_hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         out.push(Out::Fold);
     }
@@ -150,7 +150,7 @@ pub(crate) fn show(ui: &mut Ui, band: Rect, facts: Facts<'_>) -> Vec<Out> {
             pos2(inner.left() - ROW_BLEED, top),
             vec2(inner.width() + 2.0 * ROW_BLEED, ROW_H),
         );
-        let response = ui.interact(hit, Id::new(("agents-row", &row.id)), Sense::click());
+        let response = ui.interact(hit, ui.id().with(("agents-row", &row.id)), Sense::click());
         selection_row(ui.painter(), hit, false, response.hovered());
         paint_row(ui, inner, top, row, &columns);
         if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -167,7 +167,7 @@ pub(crate) fn show(ui: &mut Ui, band: Rect, facts: Facts<'_>) -> Vec<Out> {
             galley.size(),
         );
         let hit = rect.expand2(vec2(6.0, 4.0));
-        let response = ui.interact(hit, Id::new("agents-more"), Sense::click());
+        let response = ui.interact(hit, ui.id().with("agents-more"), Sense::click());
         let ink = if response.hovered() { brand::teal_text() } else { brand::soft() };
         ui.painter().galley(rect.min, galley, ink);
         if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {

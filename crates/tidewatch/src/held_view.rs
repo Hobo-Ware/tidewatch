@@ -9,9 +9,10 @@ use egui::{
 
 use crate::brand;
 use crate::composer::{self, Draft, Mode, Spec};
+use crate::icons::Icon;
 use crate::reader_view::{INSET, ellipsized, paint_item};
 use crate::screen_kit::{
-    Glyph, Size, TEXT_BODY, TEXT_TAG, body, button_width, glyph_button, quiet_button,
+    Glyph, Size, TEXT_BODY, TEXT_TAG, body, button_width, glyph_button, icon_button, quiet_button,
 };
 use crate::send_line::{Held, Way};
 use tidewatch_core::text::squash;
@@ -44,10 +45,7 @@ pub(crate) struct Shown<'a> {
 }
 
 fn buttons_width(ui: &Ui) -> f32 {
-    ["Send now", "Delete", "Edit"]
-        .iter()
-        .map(|label| button_width(ui, label, Size::Compact) + GAP)
-        .sum()
+    button_width(ui, "Send now", Size::Compact) + 2.0 * Size::Compact.height() + 3.0 * GAP
 }
 
 /// Whether a row of a card in a band `band_w` wide has no room for its text beside its buttons, so
@@ -144,10 +142,10 @@ fn row(
     {
         out.push(Out::SendNow(held.id));
     }
-    if quiet_button(&mut buttons, "Delete", true, Size::Compact).clicked() {
+    if icon_button(&mut buttons, Icon::Remove, "Delete", Size::Compact).clicked() {
         out.push(Out::Delete(held.id));
     }
-    if quiet_button(&mut buttons, "Edit", true, Size::Compact).clicked() {
+    if icon_button(&mut buttons, Icon::Edit, "Edit", Size::Compact).clicked() {
         out.push(Out::Edit(held.id));
     }
     if with_arrows {

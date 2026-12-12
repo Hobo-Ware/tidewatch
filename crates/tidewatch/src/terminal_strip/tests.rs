@@ -1,4 +1,5 @@
 use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+use stdusk_egui::ui::icons::X;
 
 use super::*;
 use crate::test_support::painted_text_rects;
@@ -87,7 +88,7 @@ fn every_shell_is_a_numbered_tab_and_the_plus_button_comes_after_the_last() {
     for pair in rects.windows(2) {
         assert!(pair[0].right() < pair[1].left(), "tabs in order, never overlapping: {pair:?}");
     }
-    let plus = strip.text(icons::PLUS);
+    let plus = strip.text(Icon::Add.glyph());
     assert!(plus.left() > rects[2].right(), "the plus button follows the tabs");
     assert!(plus.right() < WIDTH, "inside the strip");
     for rect in rects.iter().chain([&plus]) {
@@ -101,7 +102,7 @@ fn a_click_on_a_tab_selects_it_and_a_click_on_the_plus_asks_for_a_new_shell() {
     let build = strip.text("2  build").center();
     strip.click(build);
     assert_eq!(strip.asked, Out { select: Some(1), close: None, new: false });
-    let plus = strip.text(icons::PLUS).center();
+    let plus = strip.text(Icon::Add.glyph()).center();
     strip.click(plus);
     assert!(strip.asked.new);
     assert_eq!(strip.asked.close, None);
@@ -113,7 +114,7 @@ fn a_hovered_tab_shows_its_close_x_and_a_click_on_it_closes_that_tab_only() {
     let build = strip.text("2  build").center();
     strip.frame(vec![Event::PointerMoved(build)]);
     strip.frame(Vec::new());
-    let x = strip.text(icons::X).center();
+    let x = strip.text(X).center();
     strip.click(x);
     assert_eq!(strip.asked.close, Some(1));
     assert_eq!(strip.asked.select, None, "the close does not also select");
@@ -140,7 +141,7 @@ fn many_tabs_stay_inside_the_strip_with_the_plus_reachable() {
     let titles: Vec<String> = (1..=14).map(|n| format!("shell {n}")).collect();
     let refs: Vec<&str> = titles.iter().map(String::as_str).collect();
     let strip = Strip::new(&refs);
-    let plus = strip.text(icons::PLUS);
+    let plus = strip.text(Icon::Add.glyph());
     assert!(plus.right() <= WIDTH - SIDE + 1.0, "{plus:?}");
     assert!(plus.left() > 0.0);
 }
