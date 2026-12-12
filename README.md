@@ -11,7 +11,7 @@ the agent keeps running, and Esc or the Terminal chip takes you back. Built by [
 [Kelp](https://github.com/Hobo-Ware/kelp) (graph, diff, review) and
 [stdusk](https://github.com/Hobo-Ware/stdusk) (terminal, tabs, quake window).
 
-Status: v0.4.18. Showcase page: [tidewatch.hoboware.dev](https://tidewatch.hoboware.dev).
+Status: v0.4.19. Showcase page: [tidewatch.hoboware.dev](https://tidewatch.hoboware.dev).
 
 ## What it does
 
