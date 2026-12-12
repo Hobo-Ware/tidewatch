@@ -243,6 +243,7 @@ fn run(
 mod tests {
     use super::*;
     use std::fs;
+    use std::io::Write as _;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -460,7 +461,8 @@ mod tests {
         feed.poke();
         thread::sleep(Duration::from_millis(900));
         assert_eq!(tokens(&feed.drain()), Vec::<(u32, u32)>::new());
-        fs::write(&file, usage).unwrap();
+        let mut grown = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        grown.write_all(format!("{}\n", lines[5..].join("\n")).as_bytes()).unwrap();
         feed.poke();
         let seen = wait_for(&feed, |m| matches!(m, Message::Tokens(_)));
         assert_eq!(tokens(&seen), [(3, 2)]);
