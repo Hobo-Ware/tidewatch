@@ -9,8 +9,7 @@ use std::time::Duration;
 use egui::epaint::text::LayoutJob;
 use egui::{
     Align, Color32, CornerRadius, FontId, Frame, Label, Layout, Margin, OutputCommand, Painter,
-    Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind, TextStyle, Ui, pos2,
-    vec2,
+    Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, pos2, vec2,
 };
 use jiff::tz::TimeZone;
 use tidewatch_core::question;
@@ -71,8 +70,6 @@ const ANSWER_PX: f32 = crate::screen_kit::TEXT_TITLE;
 const ANSWER_LEAD: f32 = 22.0;
 const ANSWER_PAIR_GAP: f32 = 12.0;
 const ANSWER_LINE_GAP: f32 = 6.0;
-const JUMP_SHADOW: Shadow =
-    Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(140) };
 
 /// What a drawn turn needs besides its rows.
 pub(crate) struct Scene<'a> {
@@ -109,10 +106,7 @@ pub(crate) fn jump_pill(ui: &mut Ui, slot: Rect, label: &str) -> Response {
     let fill = if response.hovered() { brand::item() } else { brand::card() };
     let line = if response.hovered() { brand::field_line() } else { brand::card_line() };
     let painter = ui.painter();
-    let radius = CornerRadius::same(size.radius());
-    painter.add(JUMP_SHADOW.as_shape(rect, radius));
-    painter.rect_filled(rect, radius, fill);
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
+    light::raised(painter, rect, size.radius(), (fill, line), Lift::Hover);
     painter.galley(rect.center() - galley.size() / 2.0, galley, brand::teal_text());
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
