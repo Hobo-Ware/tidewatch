@@ -163,6 +163,12 @@ pub(crate) fn mono_text(text: &str) -> RichText {
     RichText::new(text).font(mono(13.0))
 }
 
+/// The height at which the box shows the whole message, for a pane `width` wide.
+pub(crate) fn whole_text_height(ui: &Ui, state: &NewTab, width: f32) -> f32 {
+    let size = (width + 2.0 * OUTLINE, f32::INFINITY);
+    composer::answer_box_height(ui, text_id(), state.text(), size) + OUTLINE
+}
+
 /// The box a first message or a task is typed into, `height` tall: where it went and the text when
 /// it changed. It is the Reader's composer as a field: pictures and files become chips in the sentence, `@` opens the
 /// repo's files, `:` opens the emoji list and a slash the commands, and Enter is a new line because Start is the form's.

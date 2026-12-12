@@ -27,19 +27,36 @@ fn disjoint(rects: &[(&str, Rect)]) {
 }
 
 #[test]
-fn the_header_lane_and_pane_share_the_form_without_meeting() {
+fn the_header_and_the_body_share_the_form_without_meeting() {
     for (name, area) in areas() {
         let form = form_rect(area);
-        let columns = columns(form);
-        assert!(form.contains_rect(columns.lane), "{name}: lane in form");
-        assert!(form.contains_rect(columns.pane), "{name}: pane in form");
-        assert_eq!(columns.header.bottom() + HEADER_GAP, columns.lane.top(), "{name}");
-        assert_eq!(columns.lane.top(), columns.pane.top(), "{name}");
-        assert_eq!(columns.lane.bottom(), form.bottom(), "{name}: the lane is as tall as the form");
-        assert_eq!(columns.pane.bottom(), form.bottom(), "{name}");
-        assert_eq!(columns.pane.left() - columns.lane.right(), COLUMN_GAP, "{name}");
-        disjoint(&[("header", columns.header), ("lane", columns.lane), ("pane", columns.pane)]);
+        let (header, body) = header_and_body(form);
+        assert!(form.contains_rect(header) && form.contains_rect(body), "{name}");
+        assert_eq!(header.bottom() + HEADER_GAP, body.top(), "{name}");
+        assert_eq!((body.width(), body.bottom()), (form.width(), form.bottom()), "{name}");
     }
+}
+
+#[test]
+fn behind_change_the_agents_and_the_fields_stand_side_by_side() {
+    for width in [400.0, 586.0, 783.0, 1100.0] {
+        let area = Rect::from_min_size(pos2(5.0, 7.0), vec2(width, 200.0));
+        let (lane, fields) = details_rects(area);
+        disjoint(&[("lane", lane), ("fields", fields)]);
+        assert_eq!(fields.left() - lane.right(), COLUMN_GAP, "{width}");
+        assert_eq!((lane.left(), fields.right()), (area.left(), area.right()), "{width}");
+        assert_eq!((lane.height(), fields.height()), (200.0, 200.0), "{width}");
+        assert_eq!(details_fields_width(width), fields.width(), "{width}");
+    }
+}
+
+#[test]
+fn the_fields_behind_change_keep_room_for_two_agents_and_at_most_for_all() {
+    let (least, most) = details_heights(124.0, 9);
+    let around = LABEL_H + LABEL_GAP + FILTER_H + LANE_LIST_GAP;
+    assert_eq!(least, around + 2.0 * (ROW_H + ROW_GAP));
+    assert_eq!(most, around + lane_slots(9).1);
+    assert_eq!(details_heights(400.0, 2), (400.0, 400.0), "the fields need more than the list");
 }
 
 #[test]
@@ -128,70 +145,94 @@ fn a_taken_name_makes_its_block_taller_by_the_problem_line() {
 }
 
 #[test]
-fn what_stands_above_the_message_is_the_blocks_present_and_a_gap_after_each() {
-    assert_eq!(Above::default().height(), 0.0);
-    let above = Above { permission: 70.0, warnings: 0.0, fields: 54.0, ..Above::default() };
-    assert_eq!(above.height(), 70.0 + 54.0 + 2.0 * SECTION_GAP);
-    let all = Above { permission: 1.0, warnings: 3.0, fields: 4.0, ..Above::default() };
-    assert_eq!(all.height(), 8.0 + 3.0 * SECTION_GAP);
+fn what_stands_under_the_message_is_a_gap_and_each_block_present() {
+    assert_eq!(Blocks::default().under_the_message(), 0.0);
+    let some = Blocks { permission: 70.0, summary: 28.0, ..Blocks::default() };
+    assert_eq!(some.under_the_message(), 70.0 + 28.0 + 2.0 * SECTION_GAP);
+    let all = Blocks { warnings: 3.0, details: (100.0, 300.0), ..some };
+    assert_eq!(all.under_the_message(), 201.0 + 4.0 * SECTION_GAP);
 }
 
-fn measure(above: Above, hint: f32) -> impl Fn(f32) -> (Above, f32) {
-    move |_| (above, hint)
+const FOLDED: Blocks = Blocks {
+    hint: 21.0,
+    message: 0.0,
+    permission: 91.0,
+    warnings: 0.0,
+    summary: 28.0,
+    details: (0.0, 0.0),
+};
+
+fn body_of(area: Rect) -> Rect {
+    header_and_body(form_rect(area)).1
 }
 
 #[test]
-fn the_message_box_takes_the_rest_of_the_pane_above_the_pinned_footer() {
-    let above = Above { permission: 142.0, warnings: 0.0, fields: 54.0, ..Above::default() };
+fn the_footer_stands_right_under_the_last_block_while_everything_fits() {
     for (name, area) in areas() {
-        let pane_rect = columns(form_rect(area)).pane;
-        let plan = pane(pane_rect, measure(above, 34.0));
-        assert!(!plan.scrolls, "{name}");
-        assert_eq!(plan.content_w, pane_rect.width(), "{name}");
-        assert!(plan.message_h >= MESSAGE_MIN_H, "{name}");
-        let content = above.height() + LABEL_H + LABEL_GAP + plan.message_h + 34.0;
-        assert!((content - plan.body.height()).abs() < 0.01, "{name}: the box fills what is left");
-        assert!(plan.body.bottom() <= plan.footer.top(), "{name}: body over footer");
-        assert_eq!(plan.footer.height(), FOOTER_H, "{name}");
-        assert_eq!(plan.footer.bottom(), pane_rect.bottom() - BOTTOM_PAD, "{name}");
-        assert_eq!(
-            (plan.footer.left(), plan.footer.right()),
-            (pane_rect.left(), pane_rect.right())
-        );
+        for blocks in [FOLDED, Blocks { details: (130.0, 340.0), ..FOLDED }] {
+            let rect = body_of(area);
+            let plan = pane(rect, |_| blocks);
+            assert!(!plan.scrolls, "{name}");
+            assert!(plan.message_h >= MESSAGE_MIN_H, "{name}");
+            let extra = plan.details_h - blocks.details.0;
+            let content = blocks.without_the_box() + plan.message_h + extra;
+            assert!((content - plan.body.height()).abs() < 0.01, "{name}");
+            assert_eq!(plan.footer.top(), plan.body.bottom() + FOOTER_GAP, "{name}");
+            assert_eq!(plan.footer.height(), FOOTER_H, "{name}");
+            assert!(plan.footer.bottom() <= rect.bottom() - BOTTOM_PAD + 0.01, "{name}");
+        }
     }
 }
 
 #[test]
+fn the_message_box_grows_with_its_text_up_to_the_room_there_is() {
+    let rect = body_of(sized(900.0, 800.0));
+    let height = |message: f32| pane(rect, |_| Blocks { message, ..FOLDED }).message_h;
+    assert_eq!(height(40.0), MESSAGE_H);
+    assert_eq!(height(200.0), 200.0);
+    let full = pane(rect, |_| Blocks { message: 5000.0, ..FOLDED });
+    assert!(!full.scrolls && full.message_h > 300.0);
+    assert!((full.footer.bottom() - (rect.bottom() - BOTTOM_PAD)).abs() < 0.01);
+}
+
+#[test]
+fn the_fields_behind_change_never_move_what_stands_above_them_while_there_is_room() {
+    let rect = body_of(sized(900.0, 800.0));
+    let folded = pane(rect, |_| FOLDED);
+    let open = pane(rect, |_| Blocks { details: (150.0, 340.0), ..FOLDED });
+    assert_eq!(folded.message_h, open.message_h);
+    assert!(open.details_h > 150.0, "the list of agents takes the room that is left");
+}
+
+#[test]
 fn a_pane_too_short_for_the_minimum_box_scrolls_as_a_whole_and_keeps_its_footer() {
-    let above = Above { permission: 142.0, warnings: 30.0, fields: 54.0, ..Above::default() };
-    let pane_rect = columns(form_rect(sized(900.0, 330.0))).pane;
-    let plan = pane(pane_rect, measure(above, 34.0));
+    let rect = body_of(sized(900.0, 330.0));
+    let plan = pane(rect, |_| FOLDED);
     assert!(plan.scrolls);
     assert_eq!(plan.message_h, MESSAGE_MIN_H);
-    assert_eq!(plan.content_w, pane_rect.width() - SCROLL_GUTTER);
+    assert_eq!(plan.content_w, rect.width() - SCROLL_GUTTER);
     assert!(plan.body.bottom() <= plan.footer.top());
-    assert_eq!(plan.footer.bottom(), pane_rect.bottom() - BOTTOM_PAD);
-    let content = above.height() + LABEL_H + LABEL_GAP + MESSAGE_MIN_H + 34.0;
-    assert!(content > plan.body.height());
+    assert_eq!(plan.footer.bottom(), rect.bottom() - BOTTOM_PAD);
+    assert!(FOLDED.without_the_box() + MESSAGE_MIN_H > plan.body.height());
 }
 
 #[test]
 fn the_content_is_measured_again_at_the_width_a_scrollbar_leaves() {
     let measured = std::cell::RefCell::new(Vec::new());
-    let pane_rect = columns(form_rect(sized(900.0, 300.0))).pane;
-    let plan = pane(pane_rect, |width| {
+    let rect = body_of(sized(900.0, 300.0));
+    let plan = pane(rect, |width| {
         measured.borrow_mut().push(width);
-        (Above { permission: 200.0, ..Above::default() }, 20.0)
+        Blocks { permission: 200.0, ..FOLDED }
     });
     assert!(plan.scrolls);
-    assert_eq!(*measured.borrow(), [pane_rect.width(), pane_rect.width() - SCROLL_GUTTER]);
+    assert_eq!(*measured.borrow(), [rect.width(), rect.width() - SCROLL_GUTTER]);
 }
 
 #[test]
 fn the_footer_never_leaves_the_pane_however_short_it_is() {
     for height in [0.0, 20.0, 60.0, 120.0, 200.0, 400.0] {
         let rect = Rect::from_min_size(pos2(10.0, 30.0), vec2(400.0, height));
-        let plan = pane(rect, measure(Above { fields: 54.0, ..Above::default() }, 30.0));
+        let plan = pane(rect, |_| FOLDED);
         assert!(rect.contains_rect(plan.footer), "pane {height} tall: {:?}", plan.footer);
         assert!(plan.body.bottom() <= plan.footer.top() + 0.001, "pane {height} tall");
     }

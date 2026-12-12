@@ -37,6 +37,7 @@ pub(crate) struct DevAgent {
     pub(crate) level: Option<Level>,
     pub(crate) start: bool,
     pub(crate) open: Option<Picker>,
+    pub(crate) change: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +114,7 @@ impl DevAgent {
                 Some("effort") => Some(Picker::Effort),
                 _ => None,
             },
+            change: vars.form_open == Some("change"),
         })
     }
 }
@@ -150,6 +152,7 @@ mod tests {
                 level: Some(Level::Auto),
                 start: true,
                 open: None,
+                change: false,
             }
         );
     }
@@ -243,5 +246,8 @@ mod tests {
         assert_eq!(open("model"), Some(Picker::Model));
         assert_eq!(open("effort"), Some(Picker::Effort));
         assert_eq!(open("permission"), None);
+        let change =
+            DevAgent::parse(Vars { dialog: Some("1"), form_open: Some("change"), ..vars() });
+        assert!(change.is_some_and(|dev| dev.change && dev.open.is_none()));
     }
 }

@@ -45,7 +45,7 @@ fn the_form_opens_on_an_agent_and_a_shell_is_a_request_at_once() {
     let mut state = in_agent_form(Group::Repo, &catalog, None);
     assert_eq!(state.kind(), Kind::Agent);
     assert_eq!(state.title(), "New agent");
-    assert!(!state.focus_message);
+    assert!(state.focus_message);
     assert_eq!(state.choose(Kind::Shell), Some(Request::Shell));
     assert_eq!(state.kind(), Kind::Agent, "a shell never becomes the form's kind");
 }
@@ -272,6 +272,45 @@ fn other_has_no_worktree_to_name_so_its_request_has_no_placement() {
 }
 
 #[test]
+fn the_summary_names_the_agent_model_effort_account_branch_and_start() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, Some("claude"));
+    state.set_text("Add saved searches");
+    let line = state.summary(&catalog, None);
+    assert_eq!(line.agent, "Claude Code \u{b7} opus \u{b7} medium effort");
+    assert_eq!(line.branch, Some(("add-saved-searches".into(), "HEAD".into())));
+    state.set_model("sonnet", &catalog);
+    state.set_effort("max", &catalog);
+    assert_eq!(state.summary(&catalog, None).agent, "Claude Code \u{b7} sonnet \u{b7} max effort");
+    let other = in_agent_form(Group::Other, &catalog, Some("claude"));
+    assert_eq!(other.summary(&catalog, None).branch, None);
+    let loading = open(Group::Repo, None).summary(&Catalog::new(OsString::from("/usr/bin")), None);
+    assert_eq!(loading.agent, "The agents are loading");
+}
+
+#[test]
+fn the_fields_behind_change_show_once_opened_or_while_one_has_a_problem() {
+    let catalog = catalog();
+    let mut state = in_agent_form(Group::Repo, &catalog, Some("claude"));
+    assert!(!state.shows_details(&catalog, None));
+    state.open_details();
+    assert!(state.take_just_opened() && !state.take_just_opened());
+    assert!(state.shows_details(&catalog, None));
+    state.close_details();
+    assert!(!state.shows_details(&catalog, None));
+    state.type_name("has space");
+    state.close_details();
+    assert!(state.shows_details(&catalog, None), "a bad name stays in sight");
+
+    let mut empty = catalog;
+    for id in ["claude", "codex", "gemini", "copilot"] {
+        empty.set_availability(id, Availability::Missing);
+    }
+    let none = in_agent_form(Group::Repo, &empty, None);
+    assert!(none.shows_details(&empty, None), "the list says that no agent was found");
+}
+
+#[test]
 fn every_level_has_a_hint() {
     for level in Level::ALL {
         assert!(level_hint(level).ends_with('.'), "{level:?}");
@@ -304,7 +343,7 @@ fn a_jump_picks_an_agent_by_id() {
     jumped.jump("gemini", &catalog);
     assert_eq!(jumped.kind(), Kind::Agent);
     assert_eq!(jumped.selected_id(&catalog).as_deref(), Some("gemini"));
-    assert!(!jumped.focus_message);
+    assert!(jumped.focus_message);
 }
 
 #[test]
