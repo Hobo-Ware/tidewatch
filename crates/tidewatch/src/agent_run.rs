@@ -104,10 +104,8 @@ pub(crate) struct AgentRun {
     asking: Option<String>,
     exited_abnormally: bool,
     host: Host,
-    turn_started_at: Option<f64>,
     last_activity_at: Option<f64>,
     unreported: bool,
-    tools_this_turn: bool,
     life: Vec<Life>,
 }
 
@@ -151,10 +149,8 @@ impl AgentRun {
             asking: None,
             exited_abnormally: false,
             host: Host::Pty,
-            turn_started_at: None,
             last_activity_at: None,
             unreported: false,
-            tools_this_turn: false,
             life: Vec::new(),
         }
     }
@@ -211,8 +207,6 @@ impl AgentRun {
             },
             now,
         );
-        self.turn_started_at = Some(now);
-        self.tools_this_turn = false;
         true
     }
 
@@ -347,19 +341,6 @@ impl AgentRun {
                 self.host = Host::Pty;
                 self.unreported = false;
                 match (&hook.kind, &hook.message) {
-                    (HookKind::TurnStarted, _) => {
-                        self.turn_started_at = Some(now);
-                        self.tools_this_turn = false;
-                    }
-                    (
-                        HookKind::ToolStarted { .. }
-                        | HookKind::ToolPermission(_)
-                        | HookKind::ToolFinished { .. },
-                        _,
-                    ) => self.tools_this_turn = true,
-                    _ => {}
-                }
-                match (&hook.kind, &hook.message) {
                     (HookKind::TurnFailed(reason), _) => self.detail = Some(reason.clone()),
                     (HookKind::IdleWaiting, _) => {}
                     (_, Some(message)) => self.detail = Some(message.clone()),
@@ -467,16 +448,6 @@ impl AgentRun {
         Some(Change { from, to: next })
     }
 
-    /// When the last turn started (a prompt reached the agent), in the egui clock.
-    pub(crate) fn turn_started_at(&self) -> Option<f64> {
-        self.turn_started_at
-    }
-
-    /// Whether a hook reported a tool call since the last turn started.
-    pub(crate) fn used_tools_this_turn(&self) -> bool {
-        self.tools_this_turn
-    }
-
     /// When the status next changes with no new input, in the egui clock.
     pub(crate) fn next_change_at(&self, now: f64) -> Option<f64> {
         let rest =
@@ -562,43 +533,6 @@ mod tests {
         let mut fresh = running(0.0);
         fresh.refresh(STATUS_QUIET_SECS);
         assert_eq!(fresh.settle_restart(unread, STATUS_QUIET_SECS), Settle::Nothing);
-    }
-
-    #[test]
-    fn a_turn_used_tools_once_a_hook_reports_a_call_and_the_next_turn_starts_clean() {
-        let mut run = running(1.0);
-        run.on_event(hook(HookKind::TurnStarted, None), 2.0);
-        assert!(!run.used_tools_this_turn());
-        for kind in [
-            HookKind::ToolStarted { key: "shell\nls".into(), id: None },
-            HookKind::ToolPermission("shell\nls".into()),
-            HookKind::ToolFinished { key: "shell\nls".into(), id: None },
-        ] {
-            let mut turn = running(1.0);
-            turn.on_event(hook(HookKind::TurnStarted, None), 2.0);
-            turn.on_event(hook(kind.clone(), None), 3.0);
-            assert!(turn.used_tools_this_turn(), "{kind:?}");
-            turn.on_event(hook(HookKind::TurnDone, None), 4.0);
-            assert!(turn.used_tools_this_turn(), "a finished turn still says what it did");
-            turn.on_event(hook(HookKind::TurnStarted, None), 5.0);
-            assert!(!turn.used_tools_this_turn(), "{kind:?}");
-        }
-    }
-
-    #[test]
-    fn the_run_remembers_when_the_turn_started() {
-        let mut run = running(1.0);
-        assert_eq!(run.turn_started_at(), None);
-        run.refresh(1.5);
-        run.on_event(hook(HookKind::TurnDone, Some("asked")), 10.0);
-        run.refresh(10.0);
-        assert_eq!(run.turn_started_at(), None);
-        run.on_event(hook(HookKind::TurnStarted, None), 20.0);
-        run.refresh(20.0);
-        assert_eq!(run.turn_started_at(), Some(20.0));
-        run.on_event(hook(HookKind::PermissionNeeded, Some("Bash: ls")), 30.0);
-        run.refresh(30.0);
-        assert_eq!(run.turn_started_at(), Some(20.0));
     }
 
     #[test]
@@ -976,7 +910,5 @@ mod tests {
         run.refresh(2.0);
         assert_eq!(run.status(), &AgentStatus::Working);
         assert!(!run.begin_turn_elsewhere(2.5));
-        assert_eq!(run.turn_started_at(), Some(2.0));
-        assert!(!run.used_tools_this_turn());
     }
 }

@@ -31,8 +31,18 @@ impl Fx {
     fn tick(&self, host: &mut Host, ids: &[u64]) {
         let notes = self.notes();
         let facts: Vec<Facts<'_>> =
-            ids.iter().map(|id| Facts { id: *id, notes_file: &notes }).collect();
+            ids.iter().map(|id| Facts { id: *id, notes_file: &notes, words: None }).collect();
         host.tick(&facts, &self.ctx);
+    }
+
+    fn until_worded(&self, host: &mut Host, words: &str) {
+        let notes = self.notes();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while host.get(1).is_none() && Instant::now() < deadline {
+            host.tick(&[Facts { id: 1, notes_file: &notes, words: Some(words) }], &self.ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(host.get(1).is_some());
     }
 
     fn until(&self, host: &mut Host, id: u64, ready: impl Fn(&Host) -> bool) {
@@ -136,7 +146,6 @@ fn the_fake_switch_hands_out_the_icons_in_turn_and_writes_nothing() {
     unique.sort();
     unique.dedup();
     assert_eq!(unique.len(), FAKE.len());
-    assert_eq!(host.take_unreadable(), Vec::<u64>::new());
     host.clear(2, &fx.notes(), &fx.ctx);
     std::thread::sleep(Duration::from_millis(30));
     assert!(!fx.file().exists());
@@ -153,35 +162,25 @@ fn every_fake_icon_but_the_dark_sample_passes_the_readability_check() {
 }
 
 #[test]
-fn a_saved_avatar_that_cannot_be_read_shows_the_letter_is_removed_and_is_queued_once() {
+fn a_saved_avatar_that_cannot_be_read_is_removed_and_the_picked_icon_takes_its_place() {
     for (what, svg) in [("dark on the plate", DARK), ("past the circle", SPILLING)] {
         let fx = Fx::new();
         avatar_store::save(&fx.file(), &clean(svg, "old").unwrap()).unwrap();
         let mut host = Host::new(true, false);
         let deadline = Instant::now() + Duration::from_secs(5);
-        let mut queued = Vec::new();
-        while queued.is_empty() && Instant::now() < deadline {
+        while fx.file().exists() && Instant::now() < deadline {
             fx.tick(&mut host, &[1]);
-            queued = host.take_unreadable();
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(queued, [1], "{what}");
-        assert!(host.get(1).is_none(), "{what}: the letter shows");
         assert!(!fx.file().exists(), "{what}: the old file is gone");
-        std::thread::sleep(Duration::from_millis(50));
-        fx.tick(&mut host, &[1]);
-        assert_eq!(host.take_unreadable(), Vec::<u64>::new(), "{what}: queued once");
+        assert!(host.get(1).is_none(), "{what}: the letter shows");
+        fx.until_worded(&mut host, "Fix the crash on startup");
+        assert_eq!(host.get(1).unwrap().reason, avatar_fallback::REASON, "{what}");
     }
 }
 
 #[test]
-fn a_readable_saved_avatar_queues_nothing_and_a_host_that_writes_nothing_keeps_the_file() {
-    let fx = Fx::new();
-    avatar_store::save(&fx.file(), &clean(SVG, "good").unwrap()).unwrap();
-    let mut host = Host::new(true, false);
-    fx.until(&mut host, 1, |host| host.get(1).is_some());
-    assert_eq!(host.take_unreadable(), Vec::<u64>::new());
-
+fn a_host_that_writes_nothing_keeps_the_file_of_an_unreadable_avatar() {
     let fx = Fx::new();
     avatar_store::save(&fx.file(), &clean(DARK, "old").unwrap()).unwrap();
     let mut host = Host::new(false, false);
@@ -190,7 +189,6 @@ fn a_readable_saved_avatar_queues_nothing_and_a_host_that_writes_nothing_keeps_t
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(host.get(1).is_none());
-    assert_eq!(host.take_unreadable(), Vec::<u64>::new());
     assert!(fx.file().exists());
 }
 
@@ -257,32 +255,16 @@ fn a_host_that_writes_nothing_leaves_no_marker() {
 fn no_tab_is_exempt_from_the_ask_except_every_tab_in_a_host_that_writes_nothing() {
     let fx = Fx::new();
     let notes = fx.notes();
-    let facts = [Facts { id: 1, notes_file: &notes }, Facts { id: 2, notes_file: &notes }];
+    let facts = [1, 2].map(|id| Facts { id, notes_file: &notes, words: None });
     assert_eq!(Host::new(true, false).exempt_from_ask(&facts), Vec::<u64>::new());
     assert_eq!(Host::new(false, false).exempt_from_ask(&facts), [1, 2]);
 }
 
-#[test]
-fn an_unreadable_saved_avatar_leaves_the_marker_so_no_prompt_asks_on_top_of_the_redraw() {
-    let fx = Fx::new();
-    avatar_store::save(&fx.file(), &clean(DARK, "old").unwrap()).unwrap();
-    let mut host = Host::new(true, false);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while host.take_unreadable().is_empty() && Instant::now() < deadline {
-        fx.tick(&mut host, &[1]);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(marker(&fx).exists());
-}
-
-fn ask_with_goal(fx: &Fx, goal: &str, minutes_ago: u64) {
+fn save_goal(fx: &Fx, goal: &str) {
     let text = format!("# Goal\n{goal}\n\n## Status\nstate: working\n");
     let ledger = tidewatch_core::progress::Ledger::parse(&text);
     let progress = tidewatch_core::paths::progress_file_beside(&fx.notes());
     tidewatch_core::progress_store::save(&progress, &ledger).unwrap();
-    avatar_store::mark_asked(&marker(fx)).unwrap();
-    let at = std::time::SystemTime::now() - Duration::from_secs(minutes_ago * 60);
-    std::fs::File::options().write(true).open(marker(fx)).unwrap().set_modified(at).unwrap();
 }
 
 fn settle_jobs(fx: &Fx, host: &mut Host, ids: &[u64]) {
@@ -293,9 +275,9 @@ fn settle_jobs(fx: &Fx, host: &mut Host, ids: &[u64]) {
 }
 
 #[test]
-fn a_tab_still_on_its_letter_two_minutes_after_the_ask_gets_the_icon_picked_from_its_goal() {
+fn a_tab_on_its_letter_with_a_goal_gets_the_icon_picked_from_it_at_once() {
     let fx = Fx::new();
-    ask_with_goal(&fx, "Fix the crash on startup", 3);
+    save_goal(&fx, "Fix the crash on startup");
     let mut host = Host::new(true, false);
     fx.until(&mut host, 1, |host| host.get(1).is_some());
     let want = avatar_fallback::face("Fix the crash on startup").unwrap();
@@ -304,19 +286,21 @@ fn a_tab_still_on_its_letter_two_minutes_after_the_ask_gets_the_icon_picked_from
 }
 
 #[test]
-fn an_ask_under_two_minutes_old_leaves_the_letter_and_writes_nothing() {
+fn the_first_message_draws_the_icon_at_once_even_right_after_a_check_that_found_no_words() {
     let fx = Fx::new();
-    ask_with_goal(&fx, "Fix the crash on startup", 0);
     let mut host = Host::new(true, false);
     settle_jobs(&fx, &mut host, &[1]);
-    assert!(host.get(1).is_none());
-    assert!(!fx.file().exists());
+    assert!(host.get(1).is_none(), "nothing to pick from yet");
+    fx.until_worded(&mut host, "Fix the crash on startup");
+    let want = avatar_fallback::face("Fix the crash on startup").unwrap();
+    assert_eq!(**host.get(1).unwrap(), want);
+    assert_eq!(avatar_store::load(&fx.file()), Some(want));
 }
 
 #[test]
 fn a_host_that_writes_nothing_never_gets_the_fallback_icon() {
     let fx = Fx::new();
-    ask_with_goal(&fx, "Fix the crash on startup", 3);
+    save_goal(&fx, "Fix the crash on startup");
     let mut screenshot = Host::new(false, false);
     settle_jobs(&fx, &mut screenshot, &[1]);
     assert!(screenshot.get(1).is_none());
@@ -326,7 +310,7 @@ fn a_host_that_writes_nothing_never_gets_the_fallback_icon() {
 #[test]
 fn use_letter_keeps_the_letter_for_good_and_a_later_set_avatar_replaces_the_fallback() {
     let fx = Fx::new();
-    ask_with_goal(&fx, "Fix the crash on startup", 3);
+    save_goal(&fx, "Fix the crash on startup");
     let mut host = Host::new(true, false);
     fx.until(&mut host, 1, |host| host.get(1).is_some());
     host.arrived(1, clean(SVG, "the agent's own").unwrap());

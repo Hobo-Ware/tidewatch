@@ -342,3 +342,29 @@ fn the_tag_and_the_age_sit_where_the_header_row_says() {
     assert!((tag.width() - tag_w).abs() < 0.5);
     assert!((390.0 - left - age_w).abs() < 0.5, "{left} {age_w}");
 }
+
+#[test]
+fn a_plan_says_when_it_was_updated_only_once_the_agent_worked_past_it() {
+    let saved = 1_000 * MIN;
+    let running = || {
+        Story::new()
+            .at(saved - MIN, Source::App, Fact::Started { hooked: true })
+            .at(saved - MIN, Source::Hook, hook(HookKind::TurnStarted))
+            .report(saved, "working", "- Nothing")
+    };
+    let ended = |at| running().at(at, Source::Hook, hook(HookKind::TurnDone));
+    let works = |at: i64| running().at(at, Source::Hook, tool(1));
+    let cases = [
+        ("just saved", works(saved + 30_000), 30_000, None),
+        ("works on", works(saved + 12 * MIN), 12 * MIN, Some("Plan updated 12 min ago")),
+        ("saved at the end of the turn", ended(saved + 20_000), 300 * MIN, None),
+        ("ended later", ended(saved + 5 * MIN), 130 * MIN, Some("Plan updated 2 h ago")),
+        ("a day old", ended(saved + 5 * MIN), 1_500 * MIN, Some("Plan updated 1 day ago")),
+        ("days old", ended(saved + 5 * MIN), 4_400 * MIN, Some("Plan updated 3 days ago")),
+    ];
+    for (what, story, after, want) in cases {
+        assert_eq!(story.blocks(saved + after).0.behind.as_deref(), want, "{what}");
+    }
+    let unreported = Story::new().at(saved, Source::Hook, hook(HookKind::TurnStarted));
+    assert_eq!(unreported.blocks(saved + 12 * MIN).0.behind, None);
+}

@@ -28,7 +28,6 @@ pub mod because {
     pub const AVATAR_REDRAW: &str = "you asked for a new avatar";
     pub const STUCK_JOB: &str = "you pressed Ask agent on a stuck job";
     pub const BUILD_WORKFLOW: &str = "you ran Build workflow from this session";
-    pub const BACKGROUND_JOB: &str = "a background job has reported no progress";
     pub const AWAY_ON: &str = "you turned Away on";
     pub const AWAY_OFF: &str = "you turned Away off";
     pub const KEEP_GOING: &str =
@@ -38,7 +37,7 @@ pub mod because {
 
     pub const NAMED: [&str; 1] = ["Auto"];
 
-    pub const ALL: [&str; 17] = [
+    pub const ALL: [&str; 16] = [
         AUTO_CHECKS,
         AUTO_REVIEWS,
         AUTO_CONFLICTS,
@@ -50,7 +49,6 @@ pub mod because {
         AVATAR_REDRAW,
         STUCK_JOB,
         BUILD_WORKFLOW,
-        BACKGROUND_JOB,
         AWAY_ON,
         AWAY_OFF,
         KEEP_GOING,
@@ -69,8 +67,8 @@ pub enum Reason {
     Avatar,
     Workflow,
     Resume,
+    #[serde(alias = "background_job")]
     StuckJob,
-    BackgroundJob,
     Away,
     KeepGoing,
     Broadcast,
@@ -87,7 +85,6 @@ impl Reason {
             Self::Workflow => "workflow",
             Self::Resume => "resume",
             Self::StuckJob => "stuck job",
-            Self::BackgroundJob => "background job",
             Self::Away => "away",
             Self::KeepGoing => "keep going",
             Self::Broadcast => "to all",
@@ -106,7 +103,6 @@ impl Reason {
             Self::AutoFix
             | Self::PullRequest
             | Self::Workflow
-            | Self::BackgroundJob
             | Self::Away
             | Self::KeepGoing
             | Self::Broadcast => None,
@@ -323,7 +319,6 @@ mod tests {
             (Reason::Avatar, true, false),
             (Reason::AutoFix, false, false),
             (Reason::PullRequest, false, false),
-            (Reason::BackgroundJob, false, false),
             (Reason::Away, true, false),
             (Reason::Away, false, false),
             (Reason::KeepGoing, false, false),
@@ -391,6 +386,32 @@ mod tests {
             .write_all(format!("{old}\n").as_bytes())
             .unwrap();
         assert_eq!(load(&file), [kept]);
+    }
+
+    #[test]
+    fn the_reminders_older_versions_typed_still_load_with_their_words_and_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("sent.jsonl");
+        let lines = [
+            ("background_job", "a background job has reported no progress", Reason::StuckJob),
+            ("ledger_guard", because::LEDGER_STOP, Reason::LedgerGuard),
+            ("avatar", because::AVATAR_REDRAW, Reason::Avatar),
+        ];
+        for (id, (tag, why, _)) in lines.iter().enumerate() {
+            let line = serde_json::json!({
+                "id": id, "at_ms": id, "reason": tag, "because": why,
+                "text": format!("{tag} text"), "typed": true,
+            });
+            append_line(&file, &line.to_string()).unwrap();
+        }
+        let loaded = load(&file);
+        assert_eq!(loaded.len(), lines.len());
+        for (record, (tag, why, reason)) in loaded.iter().zip(lines) {
+            assert_eq!(record.reason, reason, "{tag}");
+            assert_eq!(record.text, format!("{tag} text"));
+            assert_eq!(record.footer(), format!("Because {why}"));
+            assert!(!record.dropped() && !record.timed() && record.quiet(), "{tag}");
+        }
     }
 
     #[test]
@@ -465,7 +486,6 @@ mod tests {
             Reason::Workflow,
             Reason::Resume,
             Reason::StuckJob,
-            Reason::BackgroundJob,
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,
@@ -486,7 +506,6 @@ mod tests {
             Reason::Workflow,
             Reason::Resume,
             Reason::StuckJob,
-            Reason::BackgroundJob,
             Reason::Away,
             Reason::KeepGoing,
             Reason::Broadcast,

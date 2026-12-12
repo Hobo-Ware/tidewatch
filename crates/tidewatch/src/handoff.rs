@@ -415,6 +415,7 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
         base_note: None,
         folder_pick: entry.folder_pick.clone(),
         chosen_name: entry.chosen_name.clone(),
+        typed_first: None,
     }
 }
 

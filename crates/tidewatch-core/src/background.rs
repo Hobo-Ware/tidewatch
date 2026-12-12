@@ -63,20 +63,11 @@ fn short_command(command: &str) -> String {
     format!("{}...", cut.trim_end())
 }
 
-#[must_use]
-pub fn quiet_text(command: &str) -> String {
-    format!(
-        "Your background command `{command}` hasn't reported progress in {} s.",
-        QUIET_MS / 1000
-    )
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub tool_use_id: String,
     pub command: String,
     pub at_ms: i64,
-    nudged: bool,
 }
 
 /// One tab's running background launches, oldest first.
@@ -95,7 +86,7 @@ impl Watch {
                 if self.launches.len() == MAX_LAUNCHES {
                     self.launches.remove(0);
                 }
-                self.launches.push(Launch { tool_use_id, command, at_ms: now_ms, nudged: false });
+                self.launches.push(Launch { tool_use_id, command, at_ms: now_ms });
             }
             Signal::Ended { tool_use_id } => {
                 self.launches.retain(|launch| launch.tool_use_id != tool_use_id);
@@ -111,25 +102,6 @@ impl Watch {
     #[must_use]
     pub fn silent(&self, last_report_ms: Option<i64>, now_ms: i64) -> Vec<&Launch> {
         self.launches.iter().filter(|launch| Self::quiet(launch, last_report_ms, now_ms)).collect()
-    }
-
-    /// The oldest silent launch that was not nudged yet, while the agent is idle.
-    #[must_use]
-    pub fn due(&self, last_report_ms: Option<i64>, idle: bool, now_ms: i64) -> Option<&Launch> {
-        if !idle {
-            return None;
-        }
-        self.launches
-            .iter()
-            .find(|launch| !launch.nudged && Self::quiet(launch, last_report_ms, now_ms))
-    }
-
-    pub fn nudged(&mut self, tool_use_id: &str) {
-        for launch in &mut self.launches {
-            if launch.tool_use_id == tool_use_id {
-                launch.nudged = true;
-            }
-        }
     }
 
     /// When the next launch turns quiet, or a minute on while one already is.

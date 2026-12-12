@@ -437,8 +437,8 @@ mod tests {
     #[test]
     fn two_senders_in_one_frame_paste_once_and_the_other_waits() {
         let mut outbox = Outbox::default();
-        let first = Send::auto("one", Reason::BackgroundJob, "a job is quiet");
-        let second = Send::auto("two", Reason::BackgroundJob, "a job went quiet");
+        let first = Send::auto("one", Reason::KeepGoing, "the agent stopped");
+        let second = Send::auto("two", Reason::KeepGoing, "the agent stopped again");
         assert_eq!(offer(&mut outbox, &first, &AgentStatus::Done, 5.0), Offer::Go);
         outbox.sent(TAB, &first, 5.0);
         assert_eq!(offer(&mut outbox, &second, &AgentStatus::Done, 5.0), Offer::Wait);
@@ -455,7 +455,7 @@ mod tests {
     #[test]
     fn the_hold_ends_after_ten_seconds_when_the_agent_never_left_done() {
         let mut outbox = Outbox::default();
-        let send = Send::auto("one", Reason::BackgroundJob, "a job is quiet");
+        let send = Send::auto("one", Reason::KeepGoing, "the agent stopped");
         outbox.sent(TAB, &send, 0.0);
         assert_eq!(offer(&mut outbox, &send, &AgentStatus::Done, HOLD_SECS - 0.1), Offer::Wait);
         assert_eq!(offer(&mut outbox, &send, &AgentStatus::Done, HOLD_SECS), Offer::Go);
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn leaving_done_ends_the_hold_at_once() {
         let mut outbox = Outbox::default();
-        let send = Send::auto("one", Reason::BackgroundJob, "a job is quiet");
+        let send = Send::auto("one", Reason::KeepGoing, "the agent stopped");
         outbox.sent(TAB, &send, 0.0);
         assert_eq!(offer(&mut outbox, &send, &AgentStatus::Working, 1.0), Offer::Wait);
         assert_eq!(offer(&mut outbox, &send, &AgentStatus::Done, 2.0), Offer::Go);
@@ -508,7 +508,7 @@ mod tests {
             Reason::AutoFix,
             Reason::PullRequest,
             Reason::LedgerGuard,
-            Reason::BackgroundJob,
+            Reason::Resume,
             Reason::KeepGoing,
         ];
         let mut outbox = Outbox::default();
@@ -642,7 +642,7 @@ mod tests {
     #[test]
     fn a_wait_on_a_half_typed_draft_ends_with_a_line_that_says_so_and_only_for_that_send() {
         let mut outbox = Outbox::default();
-        let auto = Send::auto("x", Reason::BackgroundJob, "a job is quiet");
+        let auto = Send::auto("x", Reason::KeepGoing, "the agent stopped");
         let done = Some(&AgentStatus::Done);
         assert_eq!(outbox.offer(TAB, &auto, done, Screen::Typed, 0.0), Offer::Wait);
         assert_eq!(
@@ -760,7 +760,7 @@ mod tests {
             Reason::AutoFix,
             Reason::LedgerGuard,
             Reason::StuckJob,
-            Reason::BackgroundJob,
+            Reason::KeepGoing,
             Reason::Avatar,
         ];
         for reason in held {
@@ -804,8 +804,8 @@ mod tests {
     #[test]
     fn a_half_typed_draft_holds_automatic_sends_and_a_hand_send_goes() {
         let mut outbox = Outbox::default();
-        let auto = Send::auto("x", Reason::BackgroundJob, "a job is quiet");
-        let by_hand = Send::by_hand("x", Reason::BackgroundJob, "you asked");
+        let auto = Send::auto("x", Reason::KeepGoing, "the agent stopped");
+        let by_hand = Send::by_hand("x", Reason::KeepGoing, "you asked");
         let done = Some(&AgentStatus::Done);
         assert_eq!(outbox.offer(TAB, &auto, done, Screen::Typed, 0.0), Offer::Wait);
         assert_eq!(outbox.offer(TAB, &by_hand, done, Screen::Typed, 0.0), Offer::Go);
@@ -815,7 +815,7 @@ mod tests {
     #[test]
     fn a_dialog_over_the_input_box_holds_for_a_while_and_then_gives_way() {
         let mut outbox = Outbox::default();
-        let auto = Send::auto("x", Reason::BackgroundJob, "a job is quiet");
+        let auto = Send::auto("x", Reason::KeepGoing, "the agent stopped");
         let done = Some(&AgentStatus::Done);
         assert_eq!(outbox.offer(TAB, &auto, done, Screen::NoBox, 0.0), Offer::Wait);
         assert_eq!(

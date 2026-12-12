@@ -693,6 +693,9 @@ fn reply(
     if first {
         agent.first_prompt = FirstPrompt::Sent;
     }
+    if agent.first_prompt == FirstPrompt::Sent && agent.typed_first.is_none() && !is_command(text) {
+        agent.typed_first = Some(text.to_owned());
+    }
     let blocked = reply_blocked(agent).or(ended.then_some(Blocked::Stopped));
     let status = agent.run.status().clone();
     if agent.reader.view.recall.remember(text) {
@@ -2202,6 +2205,23 @@ mod tests {
         assert_eq!(say(&mut tabs, &mut flow, id, "build the thing", 1.0), None);
         assert_eq!(held(&mut tabs, id), Vec::<String>::new());
         assert_eq!(tabs.agent_mut(id).unwrap().first_prompt, FirstPrompt::Sent);
+    }
+
+    #[test]
+    fn the_first_typed_message_names_the_tab_at_once_and_a_command_before_it_does_not() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::SettingUp);
+        tabs.agent_mut(id).unwrap().first_prompt = FirstPrompt::Awaiting;
+        let label = |tabs: &mut Tabs<Pane<PtyTerm>>| {
+            crate::tab_title::label(tabs.agent_mut(id).as_deref(), "brave-otter")
+        };
+        say(&mut tabs, &mut flow, id, "/model opus", 1.0);
+        assert_eq!(label(&mut tabs), "brave-otter");
+        say(&mut tabs, &mut flow, id, "Fix the login redirect", 2.0);
+        assert_eq!(label(&mut tabs), "fix-login-redirect");
+        say(&mut tabs, &mut flow, id, "and the logout too", 3.0);
+        assert_eq!(label(&mut tabs), "fix-login-redirect");
+        tabs.agent_mut(id).unwrap().chosen_name = Some("login-work".into());
+        assert_eq!(label(&mut tabs), "login-work");
     }
 
     #[test]

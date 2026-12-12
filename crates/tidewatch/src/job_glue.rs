@@ -113,17 +113,6 @@ impl Host {
         }
     }
 
-    pub(crate) fn background_due(&self, tab: u64, idle: bool, now_ms: i64) -> Option<Launch> {
-        let tab = self.tabs.get(&tab)?;
-        tab.watch.due(tab.last_report_ms, idle, now_ms).cloned()
-    }
-
-    pub(crate) fn background_nudged(&mut self, tab: u64, tool_use_id: &str) {
-        if let Some(tab) = self.tabs.get_mut(&tab) {
-            tab.watch.nudged(tool_use_id);
-        }
-    }
-
     pub(crate) fn background_silent(&self, tab: u64, now_ms: i64) -> Vec<Launch> {
         let Some(tab) = self.tabs.get(&tab) else { return Vec::new() };
         tab.watch.silent(tab.last_report_ms, now_ms).into_iter().cloned().collect()

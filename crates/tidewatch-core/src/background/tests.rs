@@ -28,6 +28,10 @@ fn ended(id: &str) -> Signal {
     Signal::Ended { tool_use_id: id.into() }
 }
 
+fn ids(watch: &Watch, last_report_ms: Option<i64>, now_ms: i64) -> Vec<String> {
+    watch.silent(last_report_ms, now_ms).iter().map(|l| l.tool_use_id.clone()).collect()
+}
+
 #[test]
 fn a_background_bash_call_is_a_launch_and_a_foreground_one_is_not() {
     assert_eq!(
@@ -79,9 +83,7 @@ fn a_launch_is_quiet_after_ninety_seconds_with_no_report_since() {
     let mut watch = Watch::default();
     watch.on_signal(started("a"), T0);
     assert_eq!(watch.silent(None, T0 + QUIET_MS - 1).len(), 0);
-    assert_eq!(watch.due(None, true, T0 + QUIET_MS - 1), None);
-    assert_eq!(watch.silent(None, T0 + QUIET_MS).len(), 1);
-    assert_eq!(watch.due(None, true, T0 + QUIET_MS).map(|l| l.tool_use_id.as_str()), Some("a"));
+    assert_eq!(ids(&watch, None, T0 + QUIET_MS), ["a"]);
 }
 
 #[test]
@@ -89,50 +91,34 @@ fn a_line_or_report_after_the_launch_silences_it_and_one_before_does_not() {
     let mut watch = Watch::default();
     watch.on_signal(started("a"), T0);
     let late = T0 + QUIET_MS + 1;
-    assert_eq!(watch.due(Some(T0 - 5_000), true, late).map(|l| l.at_ms), Some(T0));
+    assert_eq!(ids(&watch, Some(T0 - 5_000), late), ["a"]);
     for at in [T0, T0 + 10_000, late] {
-        assert_eq!(watch.due(Some(at), true, late), None, "{at}");
         assert_eq!(watch.silent(Some(at), late).len(), 0, "{at}");
     }
 }
 
 #[test]
-fn a_launch_waits_while_the_agent_works_and_is_nudged_once() {
-    let mut watch = Watch::default();
-    watch.on_signal(started("a"), T0);
-    let late = T0 + 10 * QUIET_MS;
-    assert_eq!(watch.due(None, false, late), None);
-    assert!(watch.due(None, true, late).is_some());
-    watch.nudged("a");
-    assert_eq!(watch.due(None, true, late + QUIET_MS), None);
-    assert_eq!(watch.silent(None, late).len(), 1, "the card stays until it reports or ends");
-}
-
-#[test]
-fn a_task_that_ended_needs_no_nudge_and_leaves_the_card() {
+fn a_task_that_ended_leaves_the_card_and_one_that_runs_stays_on_it() {
     let mut watch = Watch::default();
     watch.on_signal(started("a"), T0);
     watch.on_signal(started("b"), T0 + 1_000);
     watch.on_signal(ended("a"), T0 + 5_000);
     let late = T0 + 10 * QUIET_MS;
-    assert_eq!(watch.due(None, true, late).map(|l| l.tool_use_id.as_str()), Some("b"));
+    assert_eq!(ids(&watch, None, late), ["b"]);
+    assert_eq!(ids(&watch, None, late + 10 * QUIET_MS), ["b"], "the row stays until it ends");
     watch.on_signal(ended("b"), late);
-    assert_eq!(watch.due(None, true, late), None);
     assert_eq!(watch.silent(None, late).len(), 0);
     watch.on_signal(ended("never launched"), late);
 }
 
 #[test]
-fn launches_are_nudged_oldest_first_one_at_a_time_and_kept_to_a_cap() {
+fn launches_are_listed_oldest_first_once_each_and_kept_to_a_cap() {
     let mut watch = Watch::default();
     watch.on_signal(started("a"), T0);
     watch.on_signal(started("a"), T0 + 5);
     watch.on_signal(started("b"), T0 + 10);
     let late = T0 + 10 * QUIET_MS;
-    assert_eq!(watch.silent(None, late).len(), 2);
-    assert_eq!(watch.due(None, true, late).map(|l| l.tool_use_id.as_str()), Some("a"));
-    watch.nudged("a");
-    assert_eq!(watch.due(None, true, late).map(|l| l.tool_use_id.as_str()), Some("b"));
+    assert_eq!(ids(&watch, None, late), ["a", "b"]);
     for n in 0..40 {
         watch.on_signal(started(&format!("x{n}")), T0 + 100 + n);
     }
@@ -148,14 +134,4 @@ fn the_next_wake_is_the_quiet_moment_then_every_minute() {
     let quiet = T0 + QUIET_MS + 5_000;
     assert_eq!(watch.next_change_ms(None, quiet), Some(quiet + 60_000));
     assert_eq!(watch.next_change_ms(Some(T0 + 1), quiet), None);
-}
-
-#[test]
-fn the_text_states_the_command_and_how_long_it_was_quiet_and_asks_for_nothing() {
-    let text = quiet_text("./import.sh --all");
-    assert_eq!(
-        text,
-        "Your background command `./import.sh --all` hasn't reported progress in 90 s."
-    );
-    assert!(!text.contains('\n') && !text.contains('\u{2014}') && !text.contains('\u{2013}'));
 }

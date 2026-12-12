@@ -63,7 +63,7 @@ const PR_WATCH_OTHER: &str = "Read its new lines before you end your turn.";
 fn pr_section(turn_end: TurnEnd) -> String {
     let watch = match turn_end {
         TurnEnd::SentBack => PR_WATCH_CLAUDE,
-        TurnEnd::Reminded => PR_WATCH_OTHER,
+        TurnEnd::Unchecked => PR_WATCH_OTHER,
     };
     format!("\n{PR_HEAD} {PR_FEED} {watch}\n")
 }
@@ -460,7 +460,7 @@ mod tests {
             assert_eq!(WAKE_YOURSELF.matches(tool).count(), 1, "{tool}");
         }
         assert!(claude.contains(WAKE_YOURSELF) && !claude.contains(WAIT_IN_REPORT));
-        let other = with(TurnEnd::Reminded);
+        let other = with(TurnEnd::Unchecked);
         for tool in ["CronCreate", "Monitor", "wake yourself up"] {
             assert!(!other.contains(tool), "{tool}");
         }
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn no_built_in_text_names_a_method_unless_the_profile_filled_it() {
         for role in ROLES {
-            for turn_end in [TurnEnd::SentBack, TurnEnd::Reminded] {
+            for turn_end in [TurnEnd::SentBack, TurnEnd::Unchecked] {
                 let text = compose_for_cli(
                     DEFAULT_HOUSE_STYLE,
                     None,
@@ -586,7 +586,7 @@ mod tests {
     #[test]
     fn an_agent_is_told_to_watch_its_pull_request_and_how_depends_on_the_cli() {
         for role in ROLES {
-            for (turn_end, monitors) in [(TurnEnd::SentBack, true), (TurnEnd::Reminded, false)] {
+            for (turn_end, monitors) in [(TurnEnd::SentBack, true), (TurnEnd::Unchecked, false)] {
                 let text = compose_for_cli(
                     "be brief",
                     None,
