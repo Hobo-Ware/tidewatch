@@ -306,6 +306,7 @@ pub(crate) fn finish_open<T>(
                     run.started(started.notes_file.clone(), now);
                     if started.resumed {
                         run.resumed(now);
+                        run.waits_for_its_box(now);
                     }
                     let launched = started.launched(&opened.dir);
                     let mut reader = Reader::for_agent(
