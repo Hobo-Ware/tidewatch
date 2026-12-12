@@ -1,4 +1,6 @@
-//! The pull request card's state: Tidewatch asks the agent to open the pull request and only looks for it.
+//! Where the work stands before a pull request is open: Tidewatch asks the agent to open the pull request and only looks for it.
+
+use crate::next_step::{Next, Step};
 
 pub(crate) const RECHECK_SECS: f64 = 120.0;
 pub(crate) const TYPED_GRACE_SECS: f64 = 30.0;
@@ -33,20 +35,6 @@ pub(crate) enum Delivery {
     Missing {
         commits: usize,
     },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Dot {
-    Ready,
-    Asked,
-    Missing,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CardView {
-    pub(crate) text: String,
-    pub(crate) dot: Dot,
-    pub(crate) button: Option<String>,
 }
 
 impl Delivery {
@@ -139,29 +127,28 @@ impl Delivery {
         }
     }
 
-    pub(crate) fn card(&self, after_merge: bool, profile: &str) -> Option<CardView> {
-        match self {
-            Self::Ready { commits } => Some(CardView {
-                text: card_text(*commits, after_merge),
-                dot: Dot::Ready,
-                button: Some(if after_merge {
-                    format!("Ask {profile} to open a new PR")
-                } else {
-                    format!("Ask {profile} to open a PR")
-                }),
-            }),
-            Self::Asked { .. } => Some(CardView {
-                text: format!("Asked {profile} to open the pull request"),
-                dot: Dot::Asked,
-                button: None,
-            }),
-            Self::Missing { .. } => Some(CardView {
-                text: "No pull request yet".to_owned(),
-                dot: Dot::Missing,
-                button: Some("Ask again".to_owned()),
-            }),
-            Self::Hidden | Self::Probing => None,
-        }
+    /// What the chat header offers while no pull request is open.
+    pub(crate) fn next(&self, after_merge: bool, profile: &str) -> Option<Next> {
+        Some(match self {
+            Self::Ready { commits } => Next::button(
+                if after_merge { "Ask for a new PR" } else { "Ask for a PR" },
+                format!(
+                    "{}. Asks {profile} to open a pull request",
+                    card_text(*commits, after_merge)
+                ),
+                Step::AskForPr,
+            ),
+            Self::Asked { .. } => Next::Said {
+                text: "Asked for a PR".to_owned(),
+                tip: format!("Asked {profile} to open the pull request"),
+            },
+            Self::Missing { .. } => Next::button(
+                "Ask again",
+                format!("No pull request yet. Asks {profile} again"),
+                Step::AskForPr,
+            ),
+            Self::Hidden | Self::Probing => return None,
+        })
     }
 }
 
@@ -323,43 +310,40 @@ mod tests {
     }
 
     #[test]
-    fn the_card_says_what_it_is_waiting_for_and_offers_the_button_for_that_state() {
+    fn the_header_offers_the_ask_and_says_so_once_asked() {
+        let button = |label, tip: &str| Some(Next::button(label, tip.to_owned(), Step::AskForPr));
         let table = [
             (
                 ready(2),
                 false,
-                Some(("2 commits ready", Dot::Ready, Some("Ask Builder to open a PR"))),
+                button("Ask for a PR", "2 commits ready. Asks Builder to open a pull request"),
             ),
             (
                 ready(1),
                 true,
-                Some((
-                    "1 commit after the merge",
-                    Dot::Ready,
-                    Some("Ask Builder to open a new PR"),
-                )),
+                button(
+                    "Ask for a new PR",
+                    "1 commit after the merge. Asks Builder to open a pull request",
+                ),
             ),
             (
                 asked_and_typed(0.0),
                 false,
-                Some(("Asked Builder to open the pull request", Dot::Asked, None)),
+                Some(Next::Said {
+                    text: "Asked for a PR".to_owned(),
+                    tip: "Asked Builder to open the pull request".to_owned(),
+                }),
             ),
             (
                 Delivery::Missing { commits: 2 },
                 false,
-                Some(("No pull request yet", Dot::Missing, Some("Ask again"))),
+                button("Ask again", "No pull request yet. Asks Builder again"),
             ),
             (Delivery::Hidden, false, None),
             (Delivery::Probing, false, None),
         ];
-        for (card, after_merge, want) in table {
-            let got = card.card(after_merge, "Builder");
-            let want = want.map(|(text, dot, button)| CardView {
-                text: text.to_owned(),
-                dot,
-                button: button.map(str::to_owned),
-            });
-            assert_eq!(got, want, "{card:?}");
+        for (state, after_merge, want) in table {
+            assert_eq!(state.next(after_merge, "Builder"), want, "{state:?}");
         }
     }
 

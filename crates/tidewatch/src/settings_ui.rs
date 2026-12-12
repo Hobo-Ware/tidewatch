@@ -8,10 +8,11 @@ use egui::{
 };
 use kelp_ui::theme::semibold;
 
+use crate::icons::Icon;
 use crate::light::{self, Lift};
 use crate::screen_kit::TEXT_BODY;
 use crate::screen_kit::TEXT_SECONDARY;
-use crate::screen_kit::{self, Size, danger_button, primary_button, quiet_button};
+use crate::screen_kit::{self, Size, danger_button, icon_button, primary_button, quiet_button};
 use crate::segmented;
 
 pub(crate) mod editor;
@@ -113,7 +114,7 @@ pub(crate) fn path_room(total: f32, copy_w: f32) -> f32 {
 /// A path that stands alone: `path_line` and a Copy button at the right edge that puts the whole
 /// path on the clipboard.
 pub(crate) fn path_with_copy(ui: &mut Ui, path: &str, (size, ink): (f32, Color32)) {
-    let copy_w = screen_kit::button_width(ui, "Copy", Size::Compact);
+    let copy_w = Size::Compact.height();
     let (row, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), Size::Compact.height()), Sense::hover());
     let room = path_room(row.width(), copy_w);
@@ -122,8 +123,7 @@ pub(crate) fn path_with_copy(ui: &mut Ui, path: &str, (size, ink): (f32, Color32
     path_line(&mut text, path, (size, ink), room);
     let mut copy =
         ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::right_to_left(Align::Center)));
-    if quiet_button(&mut copy, "Copy", true, Size::Compact).on_hover_text("Copy the path").clicked()
-    {
+    if icon_button(&mut copy, Icon::Copy, "Copy the path", Size::Compact).clicked() {
         ui.ctx().copy_text(path.to_owned());
     }
 }

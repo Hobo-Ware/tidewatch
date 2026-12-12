@@ -481,23 +481,23 @@ fn the_custom_models_list_sits_under_model_with_a_row_per_model_and_an_add_butto
     let top = |text: &str| harness.on_card(text).unwrap_or_else(|| panic!("{text}")).rect.top();
     assert!(top("Model") < top("Custom models") && top("Custom models") < top("Effort"));
     assert!(
-        top("claude-next-beta") < top("claude-plain") && top("claude-plain") < top("+ Add model")
+        top("claude-next-beta") < top("claude-plain") && top("claude-plain") < top("Add model")
     );
-    assert!(top("+ Add model") < top("Effort"));
+    assert!(top("Add model") < top("Effort"));
 }
 
 #[test]
 fn a_draft_without_custom_models_shows_only_the_add_button() {
     let mut harness = Harness::new(claude_draft());
     harness.frame(vec![]);
-    assert!(harness.on_card("+ Add model").is_some());
+    assert!(harness.on_card("Add model").is_some());
     assert!(harness.on_card("Beta").is_none());
 }
 
 #[test]
 fn add_appends_a_blank_row_and_marks_the_page_unsaved() {
     let mut harness = Harness::new(two_custom_models());
-    harness.click_text("+ Add model");
+    harness.click_text("Add model");
     assert_eq!(harness.editor.drafts[0].custom_models.len(), 3);
     assert_eq!(harness.editor.drafts[0].custom_models[2], CustomModel::default());
     assert!(harness.editor.dirty);
@@ -529,7 +529,7 @@ fn the_remove_button_drops_only_its_row() {
     let crosses: Vec<Rect> = harness
         .seen
         .iter()
-        .filter(|painted| painted.text == "\u{d7}")
+        .filter(|painted| painted.text == crate::icons::Icon::Close.glyph())
         .map(|painted| painted.rect)
         .collect();
     assert_eq!(crosses.len(), 2);

@@ -34,6 +34,7 @@ On Linux a plain Ctrl chord would reach the shell, so Linux uses Ctrl+Shift or A
 | --- | --- | --- |
 | Overview | `Cmd+0` | `Alt+0` |
 | Focus mode | `Cmd+.` | `Ctrl+.` |
+| Fold or open the right panel | `Cmd+Shift+B` | `Ctrl+Shift+B` |
 | Interface bigger | `Cmd+=` | `Ctrl+Shift+=` |
 | Interface smaller | `Cmd+-` | `Ctrl+Shift+-` |
 | Interface size 100% | `Cmd+Shift+0` | `Ctrl+Shift+0` |

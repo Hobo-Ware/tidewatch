@@ -136,6 +136,10 @@ impl Tidewatch {
         frame: &FrameIntent,
     ) {
         let active_id = self.tabs.items()[self.tabs.active()].id;
+        if self.panel_folded(active_id) {
+            self.show_rail(ui, areas.history, active_id, ctx);
+            return;
+        }
         let pane_mode = self.pane_mode(active_id);
         let job_agent = self.job_agent(active_id);
         let stale = self.ledger_stale(active_id);
@@ -158,6 +162,7 @@ impl Tidewatch {
         let side = self.side_layout();
         let open: Vec<String> =
             self.open_tool_questions(active_id).into_iter().map(|question| question.text).collect();
+        let asked_in_chat = self.chat_shows_ask(active_id);
         let task_undo = self.task_undo_view(ctx, active_id);
         let view = self.views.get_mut(&active_id);
         let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref();
@@ -185,6 +190,7 @@ impl Tidewatch {
             let input = progress_view::Input {
                 ledger: known,
                 open: &open,
+                asked_in_chat,
                 stale,
                 jobs: &cards,
                 lead_job: agent
@@ -305,6 +311,9 @@ impl Tidewatch {
             self.open_review();
         }
         self.apply_progress_action(active_id, shown.progress, ctx);
+        if shown.fold {
+            self.fold_panel(active_id, true);
+        }
         let now = flow_glue::unix_now();
         if notes_changed || self.apply_dev_panes(active_id, now) {
             self.save_notes(active_id);
@@ -368,6 +377,9 @@ impl Tidewatch {
                 self.preview.close(active_id);
             }
             ctx.request_repaint();
+        }
+        if out.fold {
+            self.fold_panel(active_id, true);
         }
         if let Some(path) = out.files.open {
             self.open_preview(active_id, Source::File(path), ctx);

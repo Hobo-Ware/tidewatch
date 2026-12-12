@@ -115,6 +115,11 @@ impl Tidewatch {
         self.drive_settings_sync(ctx, now);
         self.drive_dev_draft(ctx, now);
         self.drive_dev_see();
+        self.drive_dev_fold();
+        self.drive_dev_left();
+        self.drive_dev_peek(ctx);
+        self.drive_dev_beside(ctx);
+        self.drop_gone_chats();
         self.drive_dev_form_start(ctx);
         self.drive_restore(ctx, now, None);
         self.drive_restarts(ctx, now);
@@ -129,8 +134,9 @@ impl Tidewatch {
     pub(super) fn read_shortcuts(&mut self, ctx: &egui::Context) -> FrameIntent {
         let typing_in_a_panel = ctx.text_edit_focused();
         let active_id = self.tabs.items()[self.tabs.active()].id;
-        self.clear_search_on_escape(ctx, active_id);
         let gate = self.key_gate(active_id, typing_in_a_panel);
+        self.peek_keys(ctx, gate.modal_open());
+        self.clear_search_on_escape(ctx, active_id);
         if gate.focus == Focus::Terminal && !gate.modal_open() && !self.overview {
             crate::screen_kit::esc_left_a_widget(ctx, false);
         }
@@ -263,6 +269,7 @@ impl Tidewatch {
             Command::FocusPane(dir) => self.focus_main_pane(dir),
             Command::Overview => self.toggle_overview(),
             Command::Focus => self.toggle_focus(ctx),
+            Command::FoldPanel => self.toggle_panel_fold(ctx),
             Command::ZoomIn => self.step_zoom(Direction::Bigger, ctx),
             Command::ZoomOut => self.step_zoom(Direction::Smaller, ctx),
             Command::ZoomReset => self.step_zoom(Direction::Reset, ctx),
@@ -318,6 +325,7 @@ impl Tidewatch {
             self.restart_to_update(ctx);
         }
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        self.watch_for_leaving(focused);
         if self.last_used.gained_focus(focused) && self.welcome.is_none() {
             self.last_used.record(&super::workspaces::remembered(&self.workspaces, &self.tabs));
         }

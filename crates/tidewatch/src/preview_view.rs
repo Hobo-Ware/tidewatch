@@ -9,16 +9,16 @@ use egui::{
 };
 
 use crate::history_pane;
+use crate::icons::Icon;
 use crate::layout::{CARD_MARGIN, CHROME_H};
 use crate::preview_load::Loaded;
 use crate::preview_model::Renderer;
 use crate::reader_view::ellipsized;
 use crate::screen_kit::{
-    Size, TEXT_SECONDARY, TEXT_TAG, TagFill, body, mono, paint_tag, quiet_button, tag_width,
+    Size, TEXT_SECONDARY, TEXT_TAG, TagFill, body, icon_button, mono, paint_tag, tag_width,
 };
 use crate::{brand, diff_pane};
 
-pub(crate) const BACK_LABEL: &str = "\u{2039} Back";
 const GAP: f32 = 10.0;
 const PAD: f32 = 8.0;
 const CHILD_INSET: f32 = 4.0;
@@ -121,26 +121,28 @@ fn show_header(ui: &mut Ui, header: Rect, facts: &Facts<'_>) -> Option<Out> {
         UiBuilder::new().max_rect(header).layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.spacing_mut().item_spacing.x = GAP;
-            if quiet_button(ui, BACK_LABEL, true, Size::Compact)
-                .on_hover_text("Back to the terminal (Esc)")
-                .clicked()
-            {
+            if icon_button(ui, Icon::Back, "Back to the terminal (Esc)", Size::Compact).clicked() {
                 out = Some(Out::Back);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if facts.is_file && quiet_button(ui, reveal_label(), true, Size::Compact).clicked()
+                if facts.is_file
+                    && icon_button(ui, Icon::Folder, reveal_label(), Size::Compact).clicked()
                 {
                     out = Some(Out::Reveal);
                 }
-                if quiet_button(ui, "Open", true, Size::Compact)
-                    .on_hover_text(open_tip(facts.renderer, facts.is_file))
-                    .clicked()
+                if icon_button(
+                    ui,
+                    Icon::OpenOut,
+                    open_tip(facts.renderer, facts.is_file),
+                    Size::Compact,
+                )
+                .clicked()
                 {
                     out = Some(Out::Open);
                 }
                 if facts.renderer.is_native_child()
-                    && quiet_button(ui, "Reload", true, Size::Compact).clicked()
+                    && icon_button(ui, Icon::Refresh, "Reload", Size::Compact).clicked()
                 {
                     out = Some(Out::Reload);
                 }

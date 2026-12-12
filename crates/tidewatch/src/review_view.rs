@@ -5,7 +5,7 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Align, Id, Key, KeyboardShortcut, Layout, Modifiers, Rect, ScrollArea, Sense, TextFormat, Ui,
+    Align, Key, KeyboardShortcut, Layout, Modifiers, Rect, ScrollArea, Sense, TextFormat, Ui,
     UiBuilder, pos2, vec2,
 };
 
@@ -180,7 +180,7 @@ fn header(ui: &mut Ui, rect: Rect, draft: &Draft, actions: &mut Vec<ReviewAction
 
 /// The Discard button: the first click arms it, the second discards, a click elsewhere disarms.
 fn discard(ui: &mut Ui) -> bool {
-    let id = Id::new("review-discard");
+    let id = ui.id().with("review-discard");
     let armed = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(false);
     let response = if armed {
         danger_button(ui, "Click again to discard", Size::Compact)
@@ -263,7 +263,7 @@ fn field_row(
     };
     let mut focus = false;
     let spec = Spec {
-        id: Id::new("review-message"),
+        id: child.id().with("review-message"),
         hint: "Add a message to the review (optional)",
         enabled: !held,
         commands: &[],

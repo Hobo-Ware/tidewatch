@@ -161,8 +161,8 @@ fn jobs_label(ui: &mut Ui, column: Column, age: &str) {
 
 /// A job that stopped moving: an orange left edge, orange text and a small ghost button.
 fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
-    let button_w = button_width(ui, ASK_TO_CHECK, Size::Compact);
     let inner_w = (column.width - 2.0 * STUCK_PAD_X).max(MIN_TEXT_W);
+    let button_w = button_width(ui, ASK_TO_CHECK, Size::Compact).min(inner_w);
     let beside = inner_w - button_w - STUCK_GAP >= MIN_STUCK_TEXT_W;
     let room = if beside { inner_w - button_w - STUCK_GAP } else { inner_w };
     let mut run = Text::new();

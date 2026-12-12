@@ -112,24 +112,30 @@ fn a_merged_or_closed_strip_goes_an_hour_after_github_ended_it_and_an_open_one_s
     }
 }
 
-/// Runs the strip over a few frames of pointer events and returns the last action it reported.
-fn frames(events: Vec<Vec<Event>>, strip: &Strip<'_>) -> (Vec<Option<Action>>, Rect) {
+/// Runs the chip over a few frames of pointer events and returns the action each one reported
+/// and the texts of the last.
+fn frames(
+    events: Vec<Vec<Event>>,
+    strip: &Strip<'_>,
+    room: f32,
+) -> (Vec<Option<Action>>, Vec<(String, Rect)>) {
     let ctx = Context::default();
     crate::fonts::install(&ctx);
-    let band = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, HEIGHT));
     let mut seen = Vec::new();
-    for batch in std::iter::once(Vec::new()).chain(events) {
+    let mut texts = Vec::new();
+    for batch in [Vec::new(), Vec::new()].into_iter().chain(events) {
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 200.0))),
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
             events: batch,
             focused: true,
             ..RawInput::default()
         };
         let mut action = None;
-        let _ = ctx.run_ui(raw, |ui| action = show(ui, band, strip));
+        let out = ctx.run_ui(raw, |ui| action = show_chip(ui, (880.0, 24.0), room, strip).1);
         seen.push(action);
+        texts = crate::screen_kit::painted_texts(&out);
     }
-    (seen, band)
+    (seen, texts)
 }
 
 fn click_at(pos: Pos2) -> Vec<Vec<Event>> {
@@ -143,38 +149,46 @@ fn click_at(pos: Pos2) -> Vec<Vec<Event>> {
 }
 
 #[test]
-fn a_click_on_open_on_github_asks_for_the_page_and_nothing_else_does() {
+fn the_popover_holds_the_title_the_pills_the_page_and_the_mode() {
     let summary = summary();
     let strip = Strip {
         summary: &summary,
         policy: GithubPrefs::default(),
-        dev_open_popover: false,
+        dev_open_popover: true,
         updates: updates_line(false, None),
     };
-    let (quiet, band) = frames(vec![vec![]], &strip);
-    assert_eq!(quiet, [None, None]);
-    let link = pos2(band.right() - INSET - 14.0 - 10.0, band.center().y);
-    let (clicked, _) = frames(click_at(link), &strip);
+    let (quiet, texts) = frames(vec![vec![]], &strip, 400.0);
+    assert!(quiet.iter().all(Option::is_none));
+    let at = |want: &str| {
+        let found = texts.iter().find(|(text, _)| text.contains(want));
+        found.unwrap_or_else(|| panic!("{want} in {texts:?}")).1
+    };
+    for want in ["#42 Retry a stage", "Checks running", "1 comment", "Auto", "Fix failed checks"] {
+        let _ = at(want);
+    }
+    let (clicked, _) = frames(click_at(at("Open on GitHub").center()), &strip, 400.0);
     assert_eq!(clicked.last().cloned().flatten(), Some(Action::Open(summary.url.clone())));
-    let on_the_title = pos2(band.left() + 200.0, band.center().y);
-    let (clicked, _) = frames(click_at(on_the_title), &strip);
-    assert!(clicked.iter().all(Option::is_none));
 }
 
 #[test]
-fn the_strip_draws_for_a_merged_closed_and_long_titled_pull_request() {
+fn the_chip_says_the_state_and_keeps_only_the_number_when_room_is_short() {
     let mut s = summary();
-    s.title = "x".repeat(400);
-    for state in [State::Open, State::Merged, State::Closed] {
+    let cases = [
+        (State::Open, 400.0, "#42 checks running"),
+        (State::Merged, 400.0, "#42 merged"),
+        (State::Closed, 400.0, "#42 closed"),
+        (State::Open, 60.0, "#42"),
+    ];
+    for (state, room, want) in cases {
         s.state = state;
         let strip = Strip {
             summary: &s,
             policy: GithubPrefs::default(),
-            dev_open_popover: true,
+            dev_open_popover: false,
             updates: updates_line(true, None),
         };
-        let (seen, _) = frames(vec![vec![], vec![]], &strip);
-        assert!(seen.iter().all(Option::is_none), "{state:?}");
+        let (_, texts) = frames(vec![], &strip, room);
+        assert!(texts.iter().any(|(text, _)| text == want), "{want}: {texts:?}");
     }
 }
 

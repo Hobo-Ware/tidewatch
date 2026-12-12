@@ -85,6 +85,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) waiting: bool,
     /// The running call that has run for long.
     pub(crate) long_step: Option<&'a LongStep>,
+    /// When the owner left, while the line over what came since is on screen.
+    pub(crate) left_ms: Option<i64>,
     /// Set in a sub-agent's chat: who wrote its prompt.
     pub(crate) parent: Option<Parent<'a>>,
 }

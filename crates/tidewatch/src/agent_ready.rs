@@ -85,10 +85,6 @@ pub(crate) fn empty_state(ui: &Ui, area: Rect, ready: Ready) {
     }
 }
 
-pub(crate) fn height(ui: &Ui, text: &str, column: Rect) -> f32 {
-    composer::height(ui, composer_id(), text, column)
-}
-
 pub(crate) fn plain_enter(event: &egui::Event) -> bool {
     matches!(
         event,
@@ -101,22 +97,18 @@ pub(crate) fn composer_id() -> Id {
     Id::new("agent-composer")
 }
 
-pub(crate) fn composer_has_focus(ctx: &egui::Context) -> bool {
-    ctx.memory(|memory| memory.has_focus(composer_id()))
-}
-
 /// The first message box: the Reader's composer, asking what the agent should do.
 pub(crate) fn composer(
     ui: &mut Ui,
     rect: Rect,
     draft: Draft<'_>,
-    (ready, files): (Ready, Option<at_files::Source<'_>>),
+    (ready, files, id): (Ready, Option<at_files::Source<'_>>, Id),
 ) -> Option<String> {
     let mut child =
         ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(INSET, composer::GAP_Y))));
     let hint = label(ready.profile);
     let spec = Spec {
-        id: composer_id(),
+        id,
         hint: &hint,
         enabled: true,
         commands: &[],
@@ -156,7 +148,7 @@ mod tests {
         let _ = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 200.0), vec2(800.0, 64.0));
             let draft = Draft { text, focus, recall: None };
-            sent = composer(ui, rect, draft, (ready(), None));
+            sent = composer(ui, rect, draft, (ready(), None, composer_id()));
         });
         sent
     }
@@ -242,7 +234,7 @@ mod tests {
         let out = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 200.0), vec2(800.0, 130.0));
             let draft = Draft { text: &mut text, focus: &mut focus, recall: None };
-            composer(ui, rect, draft, (ready(), None));
+            composer(ui, rect, draft, (ready(), None, composer_id()));
         });
         let chips = out
             .shapes
@@ -272,7 +264,7 @@ mod tests {
         let _ = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 200.0), vec2(800.0, 64.0));
             let draft = Draft { text: &mut text, focus: &mut focus, recall: None };
-            composer(ui, rect, draft, (ready(), None));
+            composer(ui, rect, draft, (ready(), None, composer_id()));
         });
         assert_eq!(text, "copied words");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -289,7 +281,7 @@ mod tests {
         let out = ctx.run_ui(raw, |ui| {
             let rect = Rect::from_min_size(pos2(0.0, 200.0), vec2(800.0, 64.0));
             let draft = Draft { text: &mut text, focus: &mut focus, recall: None };
-            composer(ui, rect, draft, (ready(), None));
+            composer(ui, rect, draft, (ready(), None, composer_id()));
         });
         let asked = out.shapes.iter().any(|clipped| {
             matches!(&clipped.shape, egui::Shape::Text(t) if t.galley.text() == "What should Builder do?")
@@ -366,6 +358,9 @@ mod tests {
                     agents: None,
                     account: None,
                     aside: false,
+                    seat: crate::reader_view::Seat::Main,
+                    move_on: None,
+                    keys_free: true,
                 };
                 crate::reader_view::show(
                     ui,

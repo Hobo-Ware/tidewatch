@@ -14,10 +14,13 @@ use tidewatch_core::notes::{NoteState, Notes, line_suffix};
 
 use crate::brand;
 use crate::commit_files::{split_dir, tail_fit};
+use crate::icons::Icon;
 use crate::note_send::{Gate, gate_reason};
 use crate::pr_state::{PostAbility, PrState};
 use crate::screen_kit::TEXT_TAG;
-use crate::screen_kit::{Size, TagFill, body, mono, paint_tag, quiet_button, tag_width};
+use crate::screen_kit::{
+    Size, TagFill, body, icon_button, mono, paint_tag, quiet_button, tag_width,
+};
 
 pub(crate) const MAX_ROWS: usize = 3;
 const CARD_H: f32 = 36.0;
@@ -232,8 +235,7 @@ fn draw_card(ui: &mut Ui, row: &NoteRow, now: i64, actions: &mut Vec<StripAction
     if post.clicked() {
         actions.push(StripAction::PostToPr(row.id));
     }
-    let more =
-        quiet_button(&mut buttons, "...", true, Size::Compact).on_hover_text("More for this note");
+    let more = icon_button(&mut buttons, Icon::More, "More for this note", Size::Compact);
     egui::Popup::menu(&more).show(|ui| {
         ui.set_max_width(MENU_W);
         style_menu(ui);

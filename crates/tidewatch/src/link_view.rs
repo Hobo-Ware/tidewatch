@@ -10,10 +10,10 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, OpenUrl, Pos2, Rect, Sense, Stroke, StrokeKind,
     TextEdit, Ui, UiBuilder, pos2, vec2,
 };
-use stdusk_egui::ui::icons;
 use tidewatch_core::link_board::{Link, LinkBoard};
 
 use crate::brand;
+use crate::icons::Icon;
 use crate::link_filter::{self, Bucket, Filter, Type, Visible};
 use crate::link_model::{self, Tone, ink, listed};
 use crate::reader_view::{ellipsized, paint_item};
@@ -564,7 +564,7 @@ fn row_of(
     let at =
         Rect::from_min_size(pos2(button_left, button_mid - button / 2.0), vec2(button, button));
     let mut child = ui.new_child(UiBuilder::new().id_salt(("link-copy", index)).max_rect(at));
-    icon_button(&mut child, icons::COPY, "Copy link", Size::Compact).clicked()
+    icon_button(&mut child, Icon::Copy, "Copy link", Size::Compact).clicked()
 }
 
 /// The state a plain row says at its right: the first pill that is not `live`.
@@ -628,7 +628,7 @@ fn plain_row(
         let at =
             Rect::from_min_size(pos2(right - button, mid - button / 2.0), vec2(button, button));
         let mut child = ui.new_child(UiBuilder::new().id_salt(("link-copy", index)).max_rect(at));
-        return icon_button(&mut child, icons::COPY, "Copy link", Size::Compact).clicked();
+        return icon_button(&mut child, Icon::Copy, "Copy link", Size::Compact).clicked();
     }
     if let Some((galley, ink)) = state {
         painter.galley(pos2(right - galley.size().x, mid - galley.size().y / 2.0), galley, ink);

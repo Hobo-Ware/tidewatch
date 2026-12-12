@@ -432,6 +432,7 @@ mod tests {
                 "Next agent that needs you",
                 "Overview",
                 "Focus mode",
+                "Fold or open the right panel",
                 "Interface bigger",
                 "Interface smaller",
                 "Interface size 100%",

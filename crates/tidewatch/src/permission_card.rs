@@ -17,7 +17,8 @@ use crate::reader_rows::ToolKind;
 use crate::reader_turns;
 use crate::reader_view::INSET;
 use crate::screen_kit::{
-    Size, body, button_width, danger_button, mono, primary_button, quiet_button,
+    Size, body, button_width, danger_button, danger_button_keyed, keyed_button_width, mono,
+    primary_button, primary_button_keyed, quiet_button, quiet_button_keyed,
 };
 use crate::selectable;
 
@@ -45,16 +46,19 @@ pub(crate) struct Ask<'a> {
     pub(crate) time: Option<&'a str>,
     pub(crate) answers: &'a [Answer],
     pub(crate) always: Option<&'a Always>,
+    /// The number keys answer: each answer shows its key.
+    pub(crate) keys: bool,
 }
 
-struct TextBox {
+/// A command or a path in its box, scrolling past `MAX_LINES`.
+pub(crate) struct TextBox {
     galley: Arc<Galley>,
     dollar: Option<Arc<Galley>>,
     view_h: f32,
 }
 
 impl TextBox {
-    fn lay_out(ui: &Ui, text: &str, command: bool, width: f32) -> Self {
+    pub(crate) fn lay_out(ui: &Ui, text: &str, command: bool, width: f32) -> Self {
         let painter = ui.painter();
         let dollar =
             command.then(|| painter.layout_no_wrap("$".to_owned(), mono(FONT), brand::faint()));
@@ -68,11 +72,11 @@ impl TextBox {
         Self { galley, dollar, view_h }
     }
 
-    fn height(&self) -> f32 {
+    pub(crate) fn height(&self) -> f32 {
         self.view_h + 2.0 * BOX_PAD_Y
     }
 
-    fn show(&self, ui: &mut Ui, id: &str) {
+    pub(crate) fn show(&self, ui: &mut Ui, id: &str) {
         let (rect, _) =
             ui.allocate_exact_size(vec2(ui.available_width(), self.height()), Sense::hover());
         ui.painter().rect(
@@ -104,6 +108,7 @@ impl TextBox {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Button {
     label: String,
+    key: Option<String>,
     click: PermissionClick,
 }
 
@@ -137,6 +142,13 @@ fn buttons_per_row(widths: &[f32], room: f32) -> Vec<usize> {
     rows.into_iter().map(|row| row.count).collect()
 }
 
+fn width_of(ui: &Ui, button: &Button) -> f32 {
+    match &button.key {
+        Some(key) => keyed_button_width(ui, &button.label, key, Size::Compact),
+        None => button_width(ui, &button.label, Size::Compact),
+    }
+}
+
 pub(crate) fn plan(ui: &Ui, strip_w: f32, ask: &Ask<'_>) -> Plan {
     let width = card_width(strip_w);
     let command = ask.tool.filter(|(_, argument)| !argument.is_empty()).map(|(name, argument)| {
@@ -150,8 +162,11 @@ pub(crate) fn plan(ui: &Ui, strip_w: f32, ask: &Ask<'_>) -> Plan {
     let always = ask
         .always
         .map(|always| if listed.is_some() { always.short_label() } else { always.label() });
-    let answer =
-        |answer: Answer, label: String| Button { label, click: PermissionClick::Answer(answer) };
+    let answer = |answer: Answer, label: String| Button {
+        label,
+        key: None,
+        click: PermissionClick::Answer(answer),
+    };
     let mut buttons = Vec::new();
     for given in ask.answers {
         match given {
@@ -163,11 +178,17 @@ pub(crate) fn plan(ui: &Ui, strip_w: f32, ask: &Ask<'_>) -> Plan {
             Answer::Always => {}
         }
     }
+    for (index, button) in buttons.iter_mut().enumerate().filter(|_| ask.keys) {
+        button.key = Some((index + 1).to_string());
+    }
     let terminal =
         if ask.answers.is_empty() { "Answer it in the terminal" } else { "Open in terminal" };
-    buttons.push(Button { label: terminal.to_owned(), click: PermissionClick::SwitchToTerminal });
-    let widths: Vec<f32> =
-        buttons.iter().map(|button| button_width(ui, &button.label, Size::Compact)).collect();
+    buttons.push(Button {
+        label: terminal.to_owned(),
+        key: None,
+        click: PermissionClick::SwitchToTerminal,
+    });
+    let widths: Vec<f32> = buttons.iter().map(|button| width_of(ui, button)).collect();
     let mut left = buttons.into_iter();
     let rows: Vec<Vec<Button>> = buttons_per_row(&widths, width)
         .into_iter()
@@ -203,11 +224,21 @@ fn header(ui: &mut Ui, ask: &Ask<'_>) {
 
 fn button(ui: &mut Ui, button: &Button, always: Option<&Always>) -> bool {
     let label = button.label.as_str();
+    let key = button.key.as_deref();
     match button.click {
-        PermissionClick::Answer(Answer::Allow) => primary_button(ui, label, true, Size::Compact),
-        PermissionClick::Answer(Answer::Deny) => danger_button(ui, label, Size::Compact),
+        PermissionClick::Answer(Answer::Allow) => match key {
+            Some(key) => primary_button_keyed(ui, label, key, true, Size::Compact),
+            None => primary_button(ui, label, true, Size::Compact),
+        },
+        PermissionClick::Answer(Answer::Deny) => match key {
+            Some(key) => danger_button_keyed(ui, label, key, Size::Compact),
+            None => danger_button(ui, label, Size::Compact),
+        },
         PermissionClick::Answer(Answer::Always) => {
-            let response = quiet_button(ui, label, true, Size::Compact);
+            let response = match key {
+                Some(key) => quiet_button_keyed(ui, label, key, Size::Compact),
+                None => quiet_button(ui, label, true, Size::Compact),
+            };
             match always {
                 Some(always) => response.on_hover_text(always.tooltip()),
                 None => response,
@@ -251,7 +282,22 @@ pub(crate) fn show(ui: &mut Ui, strip: Rect, ask: &Ask<'_>) -> Option<Permission
             }
         });
     });
-    clicked
+    clicked.or_else(|| pressed(ui, &plan, ask.keys))
+}
+
+/// The answer whose number key was pressed, while nothing else has the keyboard.
+fn pressed(ui: &Ui, plan: &Plan, keys: bool) -> Option<PermissionClick> {
+    if !keys || ui.memory(egui::Memory::focused).is_some() {
+        return None;
+    }
+    let digits = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3];
+    plan.rows
+        .iter()
+        .flatten()
+        .filter(|button| button.key.is_some())
+        .zip(digits)
+        .find(|(_, key)| ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, *key)))
+        .map(|(button, _)| button.click)
 }
 
 #[cfg(test)]
@@ -336,7 +382,13 @@ mod tests {
     }
 
     fn ask<'a>(command: &'a str, always: Option<&'a Always>) -> Ask<'a> {
-        Ask { tool: Some(("Bash", command)), time: Some("16:02"), answers: BOTH, always }
+        Ask {
+            tool: Some(("Bash", command)),
+            time: Some("16:02"),
+            answers: BOTH,
+            always,
+            keys: false,
+        }
     }
 
     #[test]

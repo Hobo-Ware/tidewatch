@@ -141,6 +141,12 @@ impl Memory {
         self.tabs.entry(id).or_default()
     }
 
+    /// The preview is what the right pane of `id` shows.
+    pub(crate) fn previews(&self, id: u64) -> bool {
+        let chosen = self.tabs.get(&id).and_then(|state| state.pane);
+        chosen == Some(crate::pane_tabs::PaneTab::Preview)
+    }
+
     pub(crate) fn shown(&self, id: u64) -> Option<Side> {
         self.tabs.get(&id).and_then(|state| state.shown)
     }
@@ -167,6 +173,8 @@ pub(crate) struct Input<'a> {
     pub(crate) ledger: Option<&'a TabLedger>,
     /// The questions the agent has open with its question tool, read from the Reader's rows.
     pub(crate) open: &'a [String],
+    /// The chat on screen shows the answer card, so the panel does not ask the same again.
+    pub(crate) asked_in_chat: bool,
     /// The agent works on after the ledger asked the owner something (`panel_rules.rs` in core).
     pub(crate) stale: bool,
     pub(crate) jobs: &'a [Card],
@@ -310,7 +318,7 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
             now_view::note_line(ui, column, note);
         }
     }
-    let asked = input.asked();
+    let asked = input.asked().filter(|_| !input.asked_in_chat);
     let you = ledger.map_or_else(Vec::new, model::you_steps);
     let asks = plan_asks::asks(asked.as_ref(), &you, input.links);
     if !asks.is_empty() {

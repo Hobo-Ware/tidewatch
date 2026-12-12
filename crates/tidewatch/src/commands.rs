@@ -75,6 +75,7 @@ pub(crate) enum Command {
     NextNeeds,
     Overview,
     Focus,
+    FoldPanel,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -116,6 +117,7 @@ impl Command {
             | Self::NextNeeds
             | Self::Overview
             | Self::Focus
+            | Self::FoldPanel
             | Self::ZoomIn
             | Self::ZoomOut
             | Self::ZoomReset
@@ -373,7 +375,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 48] = [
+pub(crate) const TABLE: [Entry; 49] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -503,6 +505,13 @@ pub(crate) const TABLE: [Entry; 48] = [
         Group::View,
         Command::Focus,
         (cmd(Key::Period), ctrl(Key::Period)),
+    ),
+    entry(
+        "fold-panel",
+        "Fold or open the right panel",
+        Group::View,
+        Command::FoldPanel,
+        (cmd(Key::B).shift(), ctrl(Key::B).shift()),
     ),
     entry(
         "zoom-in",
@@ -768,7 +777,9 @@ impl Gate {
             | Command::ZoomIn
             | Command::ZoomOut
             | Command::ZoomReset => self.dialog != Dialog::TabChoice,
-            Command::Reader | Command::CloseTab | Command::FileView => !modal && !self.overview,
+            Command::Reader | Command::CloseTab | Command::FileView | Command::FoldPanel => {
+                !modal && !self.overview
+            }
             Command::BackToTerminal
             | Command::PrevFile
             | Command::NextFile

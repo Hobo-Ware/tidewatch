@@ -1,5 +1,5 @@
-//! The strip under an agent tab's status line while its pull request is known (PLAN.md, D4
-//! follow-up): number, title, pills, the tab's GitHub mode with its popover, and Open on GitHub.
+//! The pull request chip of the chat header (PLAN.md, D4 follow-up): the number and its state, and
+//! a popover with the title, the pills, Open on GitHub and the tab's GitHub mode.
 
 use egui::{
     Align2, Color32, CornerRadius, Id, Key, Modifiers, Rect, Response, Sense, Stroke, StrokeKind,
@@ -10,21 +10,17 @@ use tidewatch_core::pr_status::{Decision, State, Summary, SummaryChecks, Tone};
 use tidewatch_core::prefs::{AutoJob, GithubPrefs, PrMode};
 
 use crate::brand;
-use crate::light::{self, Lift};
 use crate::pr_card_model::Icon;
 use crate::pr_cards_view::paint_icon;
 use crate::pr_watch::SLOW_SECS;
-use crate::reader_view::{INSET, ellipsized};
 use crate::screen_kit::{
-    Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, mono, paint_tag, tag_width,
+    Size, TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, TagFill, body, paint_tag, primary_button, tag_width,
 };
 use crate::segmented;
 
-pub(crate) const HEIGHT: f32 = 44.0;
-const CARD_H: f32 = 36.0;
-const TITLE_MAX_W: f32 = 300.0;
-const GAP: f32 = 8.0;
-const CHEVRON_ROOM: f32 = 12.0;
+const CHEVRON_ROOM: f32 = 14.0;
+const DOT_ROOM: f32 = 14.0;
+const POPOVER_PAD: f32 = 14.0;
 const POPOVER_W: f32 = 420.0;
 /// A merged or closed pull request's strip goes this long after GitHub's merge or close time.
 const ENDED_STRIP_MS: i64 = 60 * 60 * 1000;
@@ -153,157 +149,166 @@ fn mode_help(mode: PrMode) -> &'static str {
     }
 }
 
-pub(crate) fn show(ui: &mut Ui, band: Rect, strip: &Strip<'_>) -> Option<Action> {
-    let card = Rect::from_center_size(band.center(), vec2(band.width() - 2.0 * INSET, CARD_H));
-    let painter = ui.painter().clone();
-    light::raised(&painter, card, 10, (brand::card(), brand::card_line()), Lift::Card);
+/// What the chip says about the pull request: `Checks failed`, `Merged`, or just that it is open.
+fn headline(summary: &Summary) -> (Tone, &'static str) {
+    match summary.state {
+        State::Merged => (Tone::Good, "Merged"),
+        State::Closed => (Tone::Bad, "Closed"),
+        State::Open => summary.headline().unwrap_or((Tone::Quiet, "open")),
+    }
+}
+
+/// The pull request chip of the chat header, its right edge at `right`: a dot in the state's
+/// color, `#42 checks failed` (the number alone when `room` is short) and the popover with the
+/// rest. Returns where the chip starts and what was picked.
+pub(crate) fn show_chip(
+    ui: &mut Ui,
+    (right, y): (f32, f32),
+    room: f32,
+    strip: &Strip<'_>,
+) -> (f32, Option<Action>) {
+    let (tone, word) = headline(strip.summary);
+    let number = format!("#{}", strip.summary.number);
+    let whole = format!("{number} {}", word.to_lowercase());
+    let font = body(Size::Compact.font());
+    let width_of = |ui: &Ui, text: &str| {
+        let words = ui.painter().layout_no_wrap(text.to_owned(), font.clone(), brand::soft());
+        DOT_ROOM + words.size().x + CHEVRON_ROOM + 2.0 * Size::Compact.pad()
+    };
+    let text = if width_of(ui, &whole) <= room { whole } else { number };
+    let width = width_of(ui, &text);
+    let rect = Rect::from_min_size(
+        pos2(right - width, y - Size::Compact.height() / 2.0),
+        vec2(width, Size::Compact.height()),
+    );
+    let response = ui.interact(rect, ui.id().with("pr-chip"), Sense::click());
+    let hot = response.hovered();
+    let painter = ui.painter();
+    let line = if hot { brand::teal().gamma_multiply(0.5) } else { brand::field_line() };
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(Size::Compact.radius()),
+        Stroke::new(1.0, line),
+        StrokeKind::Inside,
+    );
+    let ink = if hot { brand::text() } else { brand::soft() };
+    let x = rect.left() + Size::Compact.pad();
+    painter.circle_filled(pos2(x + 3.5, y), 3.5, tone_ink(tone));
+    painter.text(pos2(x + DOT_ROOM, y), Align2::LEFT_CENTER, text, font.clone(), ink);
+    let chevron = pos2(rect.right() - Size::Compact.pad() - 3.0, y);
+    let stroke = Stroke::new(1.3, ink);
+    painter.line_segment([chevron + vec2(-3.0, -1.5), chevron + vec2(0.0, 1.5)], stroke);
+    painter.line_segment([chevron + vec2(0.0, 1.5), chevron + vec2(3.0, -1.5)], stroke);
+    kelp_ui::widgets::focus_ring(ui, &response, f32::from(Size::Compact.radius()));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!(
+        "{}\n{}. {}",
+        strip.summary.title,
+        mode_label(strip.policy.mode),
+        strip.updates
+    ));
+    if strip.dev_open_popover {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    }
+    (rect.left(), popover(&response, strip))
+}
+
+/// The pull request's title and everything GitHub says about it, over the mode the tab has.
+fn about(ui: &mut Ui, strip: &Strip<'_>) -> Option<Action> {
     let summary = strip.summary;
-    let y = card.center().y;
     let icon = match summary.state {
         State::Open => (Icon::Opened, brand::teal()),
         State::Merged => (Icon::Merged, brand::teal()),
         State::Closed => (Icon::Closed, brand::muted()),
     };
-    paint_icon(&painter, pos2(card.left() + 22.0, y), icon.0, icon.1);
-    let number =
-        painter.layout_no_wrap(format!("#{}", summary.number), mono(TEXT_SECONDARY), brand::text());
-    let number_w = number.size().x;
-    let number_rect = Rect::from_min_size(pos2(card.left() + 38.0, y - 11.0), vec2(number_w, 22.0));
-    painter.galley(pos2(card.left() + 38.0, y - number.size().y / 2.0), number, brand::text());
-    ui.interact(number_rect, ui.id().with("pr-strip-updates"), Sense::hover())
-        .on_hover_text(&strip.updates);
+    ui.horizontal(|ui| {
+        let (mark, _) = ui.allocate_exact_size(vec2(18.0, 20.0), Sense::hover());
+        paint_icon(ui.painter(), mark.center(), icon.0, icon.1);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("#{} {}", summary.number, summary.title))
+                    .size(TEXT_BODY)
+                    .color(brand::text()),
+            )
+            .wrap(),
+        );
+    });
+    let pills = pills(summary);
+    if !pills.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for pill in pills {
+                let ink = tone_ink(pill.tone);
+                let width = tag_width(ui.painter(), &pill.text);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(width, Size::Tag.height()), Sense::hover());
+                let fill = if pill.outlined {
+                    TagFill::Line(ink.gamma_multiply(0.6))
+                } else {
+                    TagFill::Tint(ink.gamma_multiply(0.12))
+                };
+                paint_tag(ui.painter(), (rect.left(), rect.center().y), &pill.text, ink, fill);
+            }
+        });
+    }
     let mut action = None;
-
-    let mut right = card.right() - 14.0;
-    let link = painter.layout_no_wrap(
-        "Open on GitHub".to_owned(),
-        body(TEXT_SECONDARY),
-        brand::teal_text(),
-    );
-    right -= link.size().x;
-    let link_rect = Rect::from_min_size(pos2(right, y - 11.0), vec2(link.size().x, 22.0));
-    let link_response = ui.interact(link_rect, ui.id().with("pr-strip-open"), Sense::click());
-    let link_ink = if link_response.hovered() { brand::text() } else { brand::teal_text() };
-    painter.galley(pos2(right, y - link.size().y / 2.0), link, link_ink);
-    if link_response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        action = Some(Action::Open(summary.url.clone()));
-    }
-    right -= GAP + 4.0;
-
-    let chip = mode_chip(ui, &painter, strip.policy.mode, right, y);
-    right = chip.rect.left() - GAP;
-    if strip.dev_open_popover {
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&chip));
-    }
-    if let Some(policy) = popover(&chip, summary.number, strip.policy) {
-        action = Some(Action::Policy(policy));
-    }
-
-    let title_left = card.left() + 38.0 + number_w + 10.0;
-    for (drawn, pill) in pills(summary).into_iter().enumerate() {
-        let ink = tone_ink(pill.tone);
-        let width = tag_width(&painter, &pill.text);
-        if right - width < title_left + 90.0 && drawn > 0 {
-            break;
+    ui.horizontal(|ui| {
+        if primary_button(ui, "Open on GitHub", true, Size::Compact).clicked() {
+            action = Some(Action::Open(summary.url.clone()));
+            ui.close();
         }
-        right -= width;
-        let fill = if pill.outlined {
-            TagFill::Line(ink.gamma_multiply(0.6))
-        } else {
-            TagFill::Tint(ink.gamma_multiply(0.12))
-        };
-        paint_tag(&painter, (right, y), &pill.text, ink, fill);
-        right -= GAP;
-    }
-    let room = (right - title_left - 4.0).min(TITLE_MAX_W);
-    if room > 30.0 {
-        let title = ellipsized(&painter, &summary.title, body(TEXT_BODY), brand::soft(), room);
-        painter.galley(pos2(title_left, y - title.size().y / 2.0), title, brand::soft());
-    }
+        ui.label(egui::RichText::new(&strip.updates).size(TEXT_SECONDARY).color(brand::faint()));
+    });
     action
 }
 
-fn mode_chip(ui: &mut Ui, painter: &egui::Painter, mode: PrMode, right: f32, y: f32) -> Response {
-    let label = mode_label(mode);
-    let galley =
-        painter.layout_no_wrap(label.to_owned(), body(Size::Compact.font()), brand::soft());
-    let width = galley.size().x + 2.0 * Size::Compact.pad() + CHEVRON_ROOM;
-    let rect = Rect::from_min_size(
-        pos2(right - width, y - Size::Compact.height() / 2.0),
-        vec2(width, Size::Compact.height()),
-    );
-    let response = ui.interact(rect, ui.id().with("pr-strip-mode"), Sense::click());
-    let line =
-        if response.hovered() { brand::teal().gamma_multiply(0.5) } else { brand::field_line() };
-    painter.rect(
-        rect,
-        CornerRadius::same(Size::Compact.radius()),
-        Color32::TRANSPARENT,
-        Stroke::new(1.0, line),
-        StrokeKind::Inside,
-    );
-    let ink = if response.hovered() { brand::text() } else { brand::soft() };
-    painter.galley(pos2(rect.left() + Size::Compact.pad(), y - galley.size().y / 2.0), galley, ink);
-    let chevron = pos2(rect.right() - Size::Compact.pad() - 3.0, y);
-    let stroke = Stroke::new(1.3, ink);
-    painter.line_segment([chevron + vec2(-3.0, -1.5), chevron + vec2(0.0, 1.5)], stroke);
-    painter.line_segment([chevron + vec2(0.0, 1.5), chevron + vec2(3.0, -1.5)], stroke);
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("What Tidewatch does when GitHub changes")
-}
-
-fn popover(chip: &Response, number: u64, policy: GithubPrefs) -> Option<GithubPrefs> {
-    let mut changed = None;
+fn popover(chip: &Response, strip: &Strip<'_>) -> Option<Action> {
+    let policy = strip.policy;
+    let mut action = None;
     egui::Popup::menu(chip).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(
         |ui| {
-            ui.set_width(POPOVER_W);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            ui.horizontal(|ui| {
+            egui::Frame::NONE.inner_margin(POPOVER_PAD).show(ui, |ui| {
+                ui.set_width(POPOVER_W);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                action = about(ui, strip);
+                crate::screen_kit::menu_divider(ui);
                 ui.label(
-                    egui::RichText::new(format!("PR #{number}"))
-                        .size(TEXT_BODY)
-                        .color(brand::text()),
+                    egui::RichText::new("What Tidewatch does when GitHub changes")
+                        .size(TEXT_SECONDARY)
+                        .color(brand::soft()),
+                );
+                let labels: Vec<&str> = MODES.iter().map(|(_, label)| *label).collect();
+                let active = MODES.iter().position(|(mode, _)| *mode == policy.mode).unwrap_or(0);
+                if let Some(index) = segmented::inline(ui, Id::new("pr-mode"), &labels, active) {
+                    action = Some(Action::Policy(GithubPrefs { mode: MODES[index].0, ..policy }));
+                }
+                ui.label(
+                    egui::RichText::new(mode_help(policy.mode))
+                        .size(TEXT_SECONDARY)
+                        .color(brand::soft()),
                 );
                 ui.label(
-                    egui::RichText::new("what Tidewatch does when GitHub changes")
+                    egui::RichText::new("AUTO MAY")
+                        .size(TEXT_TAG)
+                        .extra_letter_spacing(0.8)
+                        .color(brand::faint()),
+                );
+                for job in JOBS {
+                    let on = policy.allows(job.which);
+                    if tick_row(ui, job.label, on) {
+                        action = Some(Action::Policy(policy.with(job.which, !on)));
+                    }
+                }
+                ui.label(
+                    egui::RichText::new("Default for new tabs: Settings, General, GitHub")
                         .size(TEXT_SECONDARY)
                         .color(brand::faint()),
                 );
-            });
-            let labels: Vec<&str> = MODES.iter().map(|(_, label)| *label).collect();
-            let active = MODES.iter().position(|(mode, _)| *mode == policy.mode).unwrap_or(0);
-            if let Some(index) = segmented::inline(ui, Id::new("pr-mode"), &labels, active) {
-                changed = Some(GithubPrefs { mode: MODES[index].0, ..policy });
-            }
-            ui.label(
-                egui::RichText::new(mode_help(policy.mode))
-                    .size(TEXT_SECONDARY)
-                    .color(brand::soft()),
-            );
-            ui.label(
-                egui::RichText::new("AUTO MAY")
-                    .size(TEXT_TAG)
-                    .extra_letter_spacing(0.8)
-                    .color(brand::faint()),
-            );
-            for job in JOBS {
-                let on = policy.allows(job.which);
-                if tick_row(ui, job.label, on) {
-                    changed = Some(policy.with(job.which, !on));
+                if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                    ui.close();
                 }
-            }
-            ui.label(
-                egui::RichText::new("Default for new tabs: Settings, General, GitHub")
-                    .size(TEXT_SECONDARY)
-                    .color(brand::faint()),
-            );
-            if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
-                ui.close();
-            }
+            });
         },
     );
-    changed
+    action
 }
 
 fn tick_row(ui: &mut Ui, label: &str, on: bool) -> bool {

@@ -19,7 +19,7 @@ use crate::services_glue::{AgentPlace, Begin, Command, Row};
 use crate::services_view::{self, Action};
 use crate::wake::request_wake;
 
-const BACK_LABEL: &str = "\u{2039} Terminal";
+const BACK_LABEL: &str = "Back to terminal";
 const HEADER_GAP: f32 = 12.0;
 
 impl Tidewatch {

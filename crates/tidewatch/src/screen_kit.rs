@@ -2,6 +2,7 @@
 
 use crate::brand;
 use crate::commands::Platform;
+use crate::icons::{self, Icon};
 use crate::light::{self, Lift};
 use crate::reader_view::ellipsized;
 use crate::selectable;
@@ -11,12 +12,15 @@ use egui::{
 };
 use kelp_ui::theme::semibold;
 
-const BUTTON_RADIUS: u8 = 8;
+const BUTTON_RADIUS: u8 = 10;
 const DISABLED_INK: f32 = 0.4;
 const CAP_FONT: f32 = TEXT_TAG;
 const CAP_PAD: f32 = 6.0;
 const CAP_MIN_W: f32 = 22.0;
 const CAP_GAP: f32 = 8.0;
+const ICON_GAP: f32 = 6.0;
+const ICON_NUDGE: f32 = 2.0;
+const PRESS_DROP: f32 = 1.0;
 const CAP_RADIUS: u8 = 5;
 const FOOTER_GAP: f32 = 8.0;
 const HINT_GAP: f32 = 16.0;
@@ -172,16 +176,16 @@ impl Size {
     pub(crate) const fn height(self) -> f32 {
         match self {
             Self::Tag => 20.0,
-            Self::Compact => 28.0,
-            Self::Regular => 32.0,
+            Self::Compact => 30.0,
+            Self::Regular => 36.0,
         }
     }
 
     pub(crate) const fn pad(self) -> f32 {
         match self {
             Self::Tag => 8.0,
-            Self::Compact => 12.0,
-            Self::Regular => 14.0,
+            Self::Compact => 13.0,
+            Self::Regular => 16.0,
         }
     }
 
@@ -321,6 +325,8 @@ pub(crate) fn paint_tag(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Look {
+    /// Quiet with no line until the pointer is on it, for a button that is only an icon.
+    Bare,
     Quiet,
     Danger,
     Primary,
@@ -376,6 +382,10 @@ fn paint_of(look: Look, state: State) -> Paint {
             ink: dim(brand::teal_text()),
             cap: teal(0.08),
         },
+        (Look::Bare, State::Rest) => {
+            Paint { fill: clear, line: clear, ink: brand::soft(), cap: brand::button() }
+        }
+        (Look::Bare, _) => Paint { line: clear, ..paint_of(Look::Quiet, state) },
         (Look::Quiet, State::Rest) => Paint {
             fill: clear,
             line: brand::field_line(),
@@ -463,7 +473,7 @@ fn paint_body(
         let ink = match look {
             Look::Primary => brand::teal(),
             Look::Danger => brand::red(),
-            Look::Quiet => brand::faint(),
+            Look::Quiet | Look::Bare => brand::faint(),
         };
         light::glow(painter, rect, radius, ink, warm);
     }
@@ -474,12 +484,12 @@ fn paint_body(
         Stroke::new(1.0, paint.line),
         StrokeKind::Inside,
     );
-    let resting = matches!(state, State::Rest | State::Hover);
+    let resting = matches!(state, State::Rest | State::Hover) && look != Look::Bare;
     if resting && brand::mode() == brand::Mode::Dark {
         let (ink, strength) = match look {
             Look::Primary => (brand::teal(), 0.13),
             Look::Danger => (brand::red(), 0.08),
-            Look::Quiet => (brand::hover_wash(), 0.6),
+            Look::Quiet | Look::Bare => (brand::hover_wash(), 0.6),
         };
         painter.add(light::tint(rect.shrink(1.0), f32::from(radius) - 1.0, ink, strength));
     }
@@ -488,6 +498,18 @@ fn paint_body(
 
 fn cap_width(text_w: f32) -> f32 {
     (text_w + 2.0 * CAP_PAD).max(CAP_MIN_W)
+}
+
+/// The size of an icon beside or in place of a label of `size`.
+fn icon_font(size: Size) -> FontId {
+    FontId::proportional(size.font() + 2.0)
+}
+
+/// The room a label takes with the icon its words carry.
+fn face_width(ui: &Ui, label: &str, size: Size) -> f32 {
+    let icon = icons::of_words(label)
+        .map_or(0.0, |icon| text_width(ui, icon.glyph(), icon_font(size)) + ICON_GAP);
+    icon + text_width(ui, label, body(size.font()))
 }
 
 /// The width of a button whose label is `label_w` wide, with a key cap of `key_w` text when it has one.
@@ -501,12 +523,12 @@ fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
 }
 
 pub(crate) fn button_width(ui: &Ui, label: &str, size: Size) -> f32 {
-    width_of(size, text_width(ui, label, body(size.font())), None)
+    width_of(size, face_width(ui, label, size), None)
 }
 
 pub(crate) fn keyed_button_width(ui: &Ui, label: &str, key: &str, size: Size) -> f32 {
     let key_w = text_width(ui, key, key_font(CAP_FONT));
-    width_of(size, text_width(ui, label, body(size.font())), Some(key_w))
+    width_of(size, face_width(ui, label, size), Some(key_w))
 }
 
 struct Spec<'a> {
@@ -519,9 +541,15 @@ struct Spec<'a> {
 
 fn button(ui: &mut Ui, spec: &Spec) -> Response {
     let Spec { label, key, enabled, size, look } = *spec;
-    let label_w = text_width(ui, label, body(size.font()));
     let key_w = key.map(|key| text_width(ui, key, key_font(CAP_FONT)));
-    let width = width_of(size, label_w, key_w);
+    let room = ui.max_rect().width() + 0.5;
+    let whole = width_of(size, face_width(ui, label, size), key_w);
+    let icon = icons::of_words(label).filter(|_| whole <= room);
+    let width = if icon.is_some() {
+        whole
+    } else {
+        width_of(size, text_width(ui, label, body(size.font())), key_w).min(room.max(1.0))
+    };
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, size.height()),
         if enabled { Sense::click() } else { Sense::hover() },
@@ -529,18 +557,44 @@ fn button(ui: &mut Ui, spec: &Spec) -> Response {
     let paint = paint_body(ui, rect, &response, look, enabled, size);
     let painter = ui.painter();
     let mid = rect.center().y;
-    painter.text(
-        pos2(rect.left() + size.pad(), mid),
-        Align2::LEFT_CENTER,
-        label,
-        body(size.font()),
-        paint.ink,
-    );
+    let held = enabled && response.is_pointer_button_down_on();
+    let drop = if held { PRESS_DROP } else { 0.0 };
+    let mut x = rect.left() + size.pad();
+    if let Some(icon) = icon {
+        let ink = if look == Look::Quiet && enabled { brand::soft() } else { paint.ink };
+        let step = if icon == Icon::Go {
+            ICON_NUDGE * light::ease(ui.ctx(), response.id.with("nudge"), response.hovered())
+        } else {
+            0.0
+        };
+        let at = pos2(x + step, mid + drop);
+        let drawn = painter.text(at, Align2::LEFT_CENTER, icon.glyph(), icon_font(size), ink);
+        x += drawn.width() + ICON_GAP;
+    }
+    let end = rect.right() - size.pad() - key_w.map_or(0.0, |w| CAP_GAP + cap_width(w));
+    let font = body(size.font());
+    let words = crate::reader_view::ellipsized(painter, label, font, paint.ink, end - x + 0.5);
+    painter.galley(pos2(x, mid + drop - words.size().y / 2.0), words, paint.ink);
     if let (Some(key), Some(key_w)) = (key, key_w) {
         paint_key_cap(painter, (rect.right() - size.pad(), mid), (key, key_w), size, paint);
     }
     kelp_ui::widgets::focus_ring(ui, &response, f32::from(size.radius()));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// The icon and words of a compact button centered in `rect`, for a switch that draws its own body.
+pub(crate) fn paint_label(painter: &Painter, rect: Rect, label: &str, ink: Color32) {
+    let size = Size::Compact;
+    let words = painter.layout_no_wrap(label.to_owned(), body(size.font()), ink);
+    let icon = icons::of_words(label)
+        .map(|icon| painter.layout_no_wrap(icon.glyph().to_owned(), icon_font(size), ink));
+    let icon_w = icon.as_ref().map_or(0.0, |icon| icon.size().x + ICON_GAP);
+    let left = rect.center().x - f32::midpoint(icon_w, words.size().x);
+    let mid = rect.center().y;
+    if let Some(icon) = icon {
+        painter.galley(pos2(left, mid - icon.size().y / 2.0), icon, ink);
+    }
+    painter.galley(pos2(left + icon_w, mid - words.size().y / 2.0), words, ink);
 }
 
 /// The key cap inside a keyed button, its right edge at `right`, centered on `mid`.
@@ -576,22 +630,49 @@ pub(crate) fn quiet_button(ui: &mut Ui, label: &str, enabled: bool, size: Size) 
     plain(ui, label, enabled, size, Look::Quiet)
 }
 
-/// A quiet button that holds one glyph instead of a label: as tall as `size` and as wide, no fill
-/// at rest.
-pub(crate) fn icon_button(ui: &mut Ui, glyph: &str, tip: &str, size: Size) -> Response {
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(size.height(), size.height()), Sense::click());
-    let paint = paint_body(ui, rect, &response, Look::Quiet, true, size);
-    let painter = ui.painter();
-    painter.text(
-        rect.center(),
+/// A button that is only an icon, for an action everyone knows by its picture: a square as tall as
+/// `size`, with no line at rest. `tip` names the action on hover and for a screen reader.
+pub(crate) fn icon_button(ui: &mut Ui, icon: Icon, tip: &str, size: Size) -> Response {
+    icon_only(ui, icon, tip, true, size, Look::Bare)
+}
+
+/// `icon_button` for the main action of a view, in the accent with its line.
+pub(crate) fn primary_icon_button(
+    ui: &mut Ui,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    size: Size,
+) -> Response {
+    icon_only(ui, icon, tip, enabled, size, Look::Primary)
+}
+
+fn icon_only(
+    ui: &mut Ui,
+    icon: Icon,
+    tip: &str,
+    enabled: bool,
+    size: Size,
+    look: Look,
+) -> Response {
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(size.height(), size.height()), sense);
+    let paint = paint_body(ui, rect, &response, look, enabled, size);
+    let drop = if enabled && response.is_pointer_button_down_on() { PRESS_DROP } else { 0.0 };
+    ui.painter().text(
+        rect.center() + vec2(0.0, drop),
         Align2::CENTER_CENTER,
-        glyph,
-        FontId::proportional(size.font() + 2.0),
+        icon.glyph(),
+        FontId::proportional(size.font() + 3.0),
         paint.ink,
     );
     kelp_ui::widgets::focus_ring(ui, &response, f32::from(size.radius()));
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+    } else {
+        response.on_disabled_hover_text(tip)
+    }
 }
 
 /// A quiet button in red for an action that destroys something.
@@ -613,6 +694,16 @@ pub(crate) fn primary_button_keyed(
     size: Size,
 ) -> Response {
     button(ui, &Spec { label, key: Some(key), enabled, size, look: Look::Primary })
+}
+
+/// `danger_button` with its key cap.
+pub(crate) fn danger_button_keyed(ui: &mut Ui, label: &str, key: &str, size: Size) -> Response {
+    button(ui, &Spec { label, key: Some(key), enabled: true, size, look: Look::Danger })
+}
+
+/// `quiet_button` with its key cap.
+pub(crate) fn quiet_button_keyed(ui: &mut Ui, label: &str, key: &str, size: Size) -> Response {
+    button(ui, &Spec { label, key: Some(key), enabled: true, size, look: Look::Quiet })
 }
 
 /// The label over a field, a control row or a switch group in a form, dialog or popover: 13 px
@@ -1156,24 +1247,14 @@ pub(crate) fn paint_glyph(
     }
 }
 
-/// `icon_button` with a painted glyph: as tall as `size` and as wide, a line and no fill.
+/// `icon_button` with a painted glyph.
 pub(crate) fn glyph_button(ui: &mut Ui, glyph: Glyph, tip: &str, size: Size) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(vec2(size.height(), size.height()), Sense::click());
-    let paint = paint_of(
-        Look::Quiet,
-        State::pick(true, response.is_pointer_button_down_on(), response.hovered()),
-    );
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(size.radius()),
-        paint.fill,
-        Stroke::new(1.0, paint.line),
-        StrokeKind::Inside,
-    );
-    paint_glyph(painter, rect.center(), 16.0, glyph, paint.ink);
+    let paint = paint_body(ui, rect, &response, Look::Bare, true, size);
+    paint_glyph(ui.painter(), rect.center(), 16.0, glyph, paint.ink);
     kelp_ui::widgets::focus_ring(ui, &response, f32::from(size.radius()));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }
 
@@ -1346,7 +1427,7 @@ mod tests {
         let output = Context::default().run_ui(input, |ui| {
             rects.clear();
             for size in [Size::Tag, Size::Compact, Size::Regular] {
-                rects.push((size, icon_button(ui, "x", "tip", size).rect.size()));
+                rects.push((size, icon_button(ui, Icon::Close, "tip", size).rect.size()));
             }
         });
         for (size, rect) in &rects {
@@ -1364,8 +1445,8 @@ mod tests {
     fn each_size_is_the_height_text_and_corner_of_the_scale() {
         let table = [
             (Size::Tag, 20.0, 12.0, 10),
-            (Size::Compact, 28.0, 13.0, 8),
-            (Size::Regular, 32.0, 14.0, 8),
+            (Size::Compact, 30.0, 13.0, 10),
+            (Size::Regular, 36.0, 14.0, 10),
         ];
         for (size, height, font, radius) in table {
             assert_eq!(size.height(), height, "{size:?} height");
@@ -1412,10 +1493,10 @@ mod tests {
     #[test]
     fn padding_grows_a_button_and_a_key_cap_adds_its_width_and_a_gap() {
         let cases = [
-            (Size::Regular, 40.0, None, 68.0),
-            (Size::Compact, 40.0, None, 64.0),
-            (Size::Regular, 40.0, Some(8.0), 68.0 + CAP_GAP + 22.0),
-            (Size::Compact, 40.0, Some(30.0), 64.0 + CAP_GAP + 30.0 + 2.0 * CAP_PAD),
+            (Size::Regular, 40.0, None, 72.0),
+            (Size::Compact, 40.0, None, 66.0),
+            (Size::Regular, 40.0, Some(8.0), 72.0 + CAP_GAP + 22.0),
+            (Size::Compact, 40.0, Some(30.0), 66.0 + CAP_GAP + 30.0 + 2.0 * CAP_PAD),
         ];
         for (size, label, key, want) in cases {
             assert_eq!(width_of(size, label, key), want, "{size:?} {key:?}");
@@ -1514,7 +1595,7 @@ mod tests {
                 }
                 _ => None,
             })
-            .filter(|(text, _)| !["Go", "Cancel"].contains(&text.as_str()))
+            .filter(|(text, _)| !["Go", "Cancel", Icon::Close.glyph()].contains(&text.as_str()))
             .collect();
         (buttons, texts, left)
     }

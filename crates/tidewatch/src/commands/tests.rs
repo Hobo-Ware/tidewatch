@@ -193,6 +193,7 @@ fn the_palette_lists_what_a_person_would_look_for() {
             "prev-shell",
             "overview",
             "focus",
+            "fold-panel",
             "zoom-in",
             "zoom-out",
             "zoom-reset",

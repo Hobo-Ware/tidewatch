@@ -64,6 +64,7 @@ fn agent_tab(worktree: &Worktree, level: Level) -> SavedTab {
         stages: None,
         crashed: false,
         folder_repo: None,
+        panel_folded: false,
         chosen_name: None,
         state_key: None,
         account: None,

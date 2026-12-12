@@ -15,7 +15,7 @@ use crate::screen_kit::{
 use crate::subagent_chat::Open;
 use crate::subagents_model::head;
 
-pub(crate) const BACK_LABEL: &str = "\u{2039} Chat";
+pub(crate) const BACK_LABEL: &str = "Back to chat";
 const GAP: f32 = 12.0;
 const MIN_WHAT_W: f32 = 96.0;
 

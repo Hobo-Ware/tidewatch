@@ -18,8 +18,9 @@ use crate::commit_files::{split_dir, tail_fit};
 use crate::diff_pane::{PaneAction, PaneOut, SHORT_ID, message, set_layout, show_body};
 use crate::flow::PaneExtras;
 use crate::history_pane;
+use crate::icons::{self, Icon};
 use crate::layout::{CARD_MARGIN, CHROME_H};
-use crate::screen_kit::{Size, body, mono};
+use crate::screen_kit::{Size, body, icon_button, mono};
 use crate::tab_view::TabView;
 use crate::{file_nav, notes_strip, review, segmented};
 
@@ -32,10 +33,12 @@ const PAD_RIGHT: f32 = 10.0;
 pub(crate) const GAP: f32 = 10.0;
 const COUNT_GAP: f32 = 4.0;
 const PILL_PAD: f32 = Size::Compact.pad();
+const PILL_ICON_GAP: f32 = 6.0;
 const MIN_PATH_W: f32 = 100.0;
 const MIN_SHOWN_PATH_W: f32 = 40.0;
 const FONT: f32 = Size::Compact.font();
-const LAYOUTS: [&str; 2] = ["Unified", "Split"];
+pub(crate) const LAYOUTS: [(Icon, &str); 2] =
+    [(Icon::Rows, "Unified: one column"), (Icon::Columns, "Split: old and new side by side")];
 
 /// What the Terminal chip says about the agent behind the terminal: its profile and state.
 pub(crate) struct TerminalChip {
@@ -164,7 +167,9 @@ struct Pill {
 }
 
 fn pill_width(ui: &Ui, label: &str) -> f32 {
-    text_width(ui, label, &body(FONT)) + 2.0 * PILL_PAD
+    let icon = icons::of_words(label)
+        .map_or(0.0, |icon| text_width(ui, icon.glyph(), &body(FONT)) + PILL_ICON_GAP);
+    icon + text_width(ui, label, &body(FONT)) + 2.0 * PILL_PAD
 }
 
 /// One small bordered button with its right edge at `right`; returns the response and its left edge.
@@ -198,7 +203,13 @@ fn pill(ui: &mut Ui, id: Id, right: f32, center_y: f32, pill: &Pill) -> (Respons
         Stroke::new(1.0, line),
         StrokeKind::Inside,
     );
-    painter.text(rect.center(), Align2::CENTER_CENTER, &pill.label, body(FONT), ink);
+    let mut x = rect.left() + PILL_PAD;
+    if let Some(icon) = icons::of_words(&pill.label) {
+        let at = pos2(x, rect.center().y);
+        x = painter.text(at, Align2::LEFT_CENTER, icon.glyph(), body(FONT), ink).right()
+            + PILL_ICON_GAP;
+    }
+    painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, &pill.label, body(FONT), ink);
     let response = if pill.enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -234,27 +245,12 @@ pub(crate) fn arrow(ui: &mut Ui, id: Id, rect: Rect, up: bool, enabled: bool, ti
 }
 
 fn back_button(ui: &mut Ui, left: f32, center_y: f32, chip: &TerminalChip) -> Response {
-    let label = ui.painter().layout_no_wrap("Terminal".to_owned(), body(FONT), brand::soft());
-    let width = 7.0 + 12.0 + 6.0 + label.size().x + PILL_PAD;
-    let rect = Rect::from_min_size(pos2(left, center_y - BUTTON_H / 2.0), vec2(width, BUTTON_H));
-    let response = ui.interact(rect, Id::new("terminal-chip"), Sense::click());
-    let hot = response.hovered();
-    let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(BUTTON_RADIUS),
-        if hot { brand::button() } else { brand::segment() },
-        Stroke::new(1.0, brand::segment_line()),
-        StrokeKind::Inside,
-    );
-    let ink = if hot { brand::text() } else { brand::soft() };
-    let caret = pos2(rect.left() + 7.0 + 6.0, center_y);
-    let stroke = Stroke::new(1.6, ink);
-    painter.line_segment([caret + vec2(2.0, -3.5), caret + vec2(-1.5, 0.0)], stroke);
-    painter.line_segment([caret + vec2(-1.5, 0.0), caret + vec2(2.0, 3.5)], stroke);
-    let text_at = pos2(rect.left() + 7.0 + 12.0 + 6.0, center_y - label.size().y / 2.0);
-    painter.galley(text_at, label, ink);
-    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(chip.tip())
+    let side = Size::Compact.height();
+    let rect = Rect::from_min_size(pos2(left, center_y - side / 2.0), vec2(side, side));
+    ui.scope_builder(egui::UiBuilder::new().id_salt("terminal-chip").max_rect(rect), |ui| {
+        icon_button(ui, Icon::Back, &chip.tip(), Size::Compact)
+    })
+    .inner
 }
 
 /// Draws the header and returns whether the back button was clicked.
@@ -270,7 +266,7 @@ fn show_header(
     let back = back_button(ui, rect.left() + PAD_LEFT, center_y, chip);
 
     let active = usize::from(view.layout == DiffLayout::Split);
-    let switch = segmented::show(
+    let switch = segmented::show_icons(
         ui,
         Id::new("file-view-layout"),
         rect.right() - PAD_RIGHT,

@@ -14,6 +14,8 @@ pub(crate) const EDGE: f32 = 24.0;
 /// The height of the History card's header and of the status line above an agent tab, so both tops
 /// line up.
 pub(crate) const CHROME_H: f32 = 48.0;
+/// The right pane folded to its strip.
+pub(crate) const RAIL_W: f32 = 54.0;
 pub(crate) const MIN_TERMINAL_H: f32 = 260.0;
 
 /// In the side layout `diff` is the whole left column, the place a file's diff takes over from
@@ -33,6 +35,37 @@ pub(crate) fn split_side(area: Rect, fraction: f32) -> Layout {
         pos2(area.right() - CARD_MARGIN, area.bottom() - CARD_MARGIN),
     );
     Layout { terminal: left.shrink(TERMINAL_PAD), history, diff: left }
+}
+
+/// The side layout with the card folded to a strip `RAIL_W` wide.
+pub(crate) fn split_folded(area: Rect) -> Layout {
+    let history = Rect::from_min_max(
+        pos2(area.right() - CARD_MARGIN - RAIL_W, area.top() + CARD_MARGIN),
+        pos2(area.right() - CARD_MARGIN, area.bottom() - CARD_MARGIN),
+    );
+    let left = Rect::from_min_max(area.min, pos2(history.left(), area.bottom()));
+    Layout { terminal: left.shrink(TERMINAL_PAD), history, diff: left }
+}
+
+pub(crate) const COLUMN_GAP: f32 = 13.0;
+const MIN_COLUMN_W: f32 = 320.0;
+const MOST_CHATS: usize = 4;
+
+/// How many chats side by side stay readable in `width`.
+pub(crate) fn chats_that_fit(width: f32) -> usize {
+    (((width + COLUMN_GAP) / (MIN_COLUMN_W + COLUMN_GAP)) as usize).min(MOST_CHATS)
+}
+
+/// `area` in `count` equal columns, from left to right.
+pub(crate) fn columns(area: Rect, count: usize) -> Vec<Rect> {
+    let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
+    let width = (area.width() - gaps) / count.max(1) as f32;
+    (0..count)
+        .map(|n| {
+            let left = area.left() + n as f32 * (width + COLUMN_GAP);
+            Rect::from_min_max(pos2(left, area.top()), pos2(left + width, area.bottom()))
+        })
+        .collect()
 }
 
 /// The strip a pointer can grab to move the divider of the side layout.
@@ -76,15 +109,6 @@ fn split_at(area: Rect, wanted_h: f32) -> Layout {
     }
 }
 
-/// Takes a band of `height` off the bottom of the terminal area, for a card between the terminal and
-/// the panes, and returns it.
-pub(crate) fn band_below(terminal: &mut Rect, height: f32) -> Rect {
-    let top = (terminal.bottom() - height).max(terminal.top());
-    let band = Rect::from_min_max(pos2(terminal.left(), top), terminal.max);
-    terminal.max.y = top;
-    band
-}
-
 /// Takes a band of `height` off the top of the terminal area, for the stepper and its cards, and
 /// returns it.
 pub(crate) fn band_above(terminal: &mut Rect, height: f32) -> Rect {
@@ -124,6 +148,18 @@ mod tests {
         let grid = agent_grid(l.terminal);
         assert_eq!(grid.left(), EDGE);
         assert_eq!((grid.top(), grid.max), (l.terminal.top(), l.terminal.max));
+    }
+
+    #[test]
+    fn chats_share_the_width_and_only_as_many_as_stay_readable() {
+        let cases = [(500.0, 1), (652.0, 1), (653.0, 2), (978.0, 2), (1300.0, 3), (4000.0, 4)];
+        for (width, most) in cases {
+            assert_eq!(chats_that_fit(width), most, "{width}");
+        }
+        let columns = columns(area(), 3);
+        assert_eq!(columns[0].left(), area().left());
+        assert!((columns[2].right() - area().right()).abs() < 0.01);
+        assert!((columns[1].left() - columns[0].right() - COLUMN_GAP).abs() < 0.01);
     }
 
     #[test]
@@ -210,14 +246,6 @@ mod tests {
     }
 
     #[test]
-    fn a_band_comes_off_the_bottom_of_the_terminal() {
-        let mut terminal = Rect::from_min_max(pos2(10.0, 50.0), pos2(990.0, 400.0));
-        let band = band_below(&mut terminal, 40.0);
-        assert_eq!(terminal.bottom(), 360.0);
-        assert_eq!(band, Rect::from_min_max(pos2(10.0, 360.0), pos2(990.0, 400.0)));
-    }
-
-    #[test]
     fn a_band_comes_off_the_top_of_the_terminal() {
         let mut terminal = Rect::from_min_max(pos2(10.0, 50.0), pos2(990.0, 400.0));
         let band = band_above(&mut terminal, 40.0);
@@ -226,18 +254,6 @@ mod tests {
         let second = band_above(&mut terminal, 10.0);
         assert_eq!(second.top(), 90.0);
         assert_eq!(terminal.top(), 100.0);
-    }
-
-    #[test]
-    fn a_band_taller_than_the_terminal_leaves_it_empty_not_upside_down() {
-        let mut above = Rect::from_min_max(pos2(10.0, 50.0), pos2(990.0, 80.0));
-        let band = band_above(&mut above, 48.0);
-        assert_eq!(band.height(), 30.0);
-        assert_eq!((above.height(), above.top()), (0.0, 80.0));
-        let mut below = Rect::from_min_max(pos2(10.0, 50.0), pos2(990.0, 80.0));
-        let band = band_below(&mut below, 48.0);
-        assert_eq!(band.height(), 30.0);
-        assert_eq!((below.height(), below.bottom()), (0.0, 50.0));
     }
 
     #[test]

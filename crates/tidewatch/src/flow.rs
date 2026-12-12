@@ -726,6 +726,7 @@ pub(crate) fn pulled_text(report: MergeReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::next_step::Next;
     use tidewatch_core::pr::PullRequest;
     use tidewatch_core::status::Reason;
     use tidewatch_core::tools::GhError;
@@ -1279,7 +1280,7 @@ mod tests {
         };
         answer(&mut flow, Ok(Some(pr)), 50.5);
         assert_eq!(flow.tabs[&7].delivery, Delivery::Hidden);
-        assert_eq!(flow.tabs[&7].delivery.card(false, "Builder"), None);
+        assert_eq!(flow.tabs[&7].delivery.next(false, "Builder"), None);
         assert_eq!(flow.tabs[&7].pr.chip().map(|chip| chip.text), Some("PR #9 open".to_owned()));
     }
 
@@ -1314,17 +1315,16 @@ mod tests {
     fn the_dev_switches_show_the_asked_and_missing_cards_without_an_agent() {
         let mut flow = ready_tab(&done(), 3);
         flow.show_asked(7, 1.0);
-        assert_eq!(
-            flow.tabs[&7].delivery.card(false, "Builder").map(|card| card.text),
-            Some("Asked Builder to open the pull request".to_owned())
-        );
+        assert!(matches!(
+            flow.tabs[&7].delivery.next(false, "Builder"),
+            Some(Next::Said { text, .. }) if text == "Asked for a PR"
+        ));
         let mut missing = ready_tab(&done(), 3);
         missing.show_missing(7);
-        let card = missing.tabs[&7].delivery.card(false, "Builder").unwrap();
-        assert_eq!(
-            (card.text.as_str(), card.button.as_deref()),
-            ("No pull request yet", Some("Ask again"))
-        );
+        assert!(matches!(
+            missing.tabs[&7].delivery.next(false, "Builder"),
+            Some(Next::Button { label, .. }) if label == "Ask again"
+        ));
         assert_eq!(missing.asking(), [], "forcing a card sends nothing");
     }
 }

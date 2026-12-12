@@ -1,7 +1,7 @@
 //! The Overview (Cmd+0): it replaces the terminal area with a header (the title, the agent counts
-//! and the repo chips with two repos or more) over one column of cards, one per agent: Needs you,
-//! Working, Waiting, Idle folded, then Finished today folded. A count is drawn once: in its
-//! section's head. A click on a card jumps to its tab. Also the face and the count of the
+//! and the repo chips with two repos or more) over two columns that stack in a narrow window: Needs
+//! you, a card with what each agent asks and its answers, and Everyone else, one row each. Finished
+//! today sits folded under them. A click on a card or a row jumps to its tab. Also the face and the count of the
 //! Overview row in the chat list.
 
 use egui::{
@@ -16,7 +16,7 @@ use crate::commands::Command;
 use crate::light::{self, Lift};
 use crate::mascot::{self, Pose};
 use crate::overview::Row;
-use crate::overview::{Board, Overview, RepoChip, WORKING_CAP, capped, repo_ink};
+use crate::overview::{Board, Overview, RepoChip, repo_ink};
 use crate::overview_agents::finished_today;
 use crate::overview_cards::{self, Card, Group};
 use crate::overview_cards_view;
@@ -24,9 +24,10 @@ use crate::overview_rail;
 use crate::progress_view::flow;
 use crate::reader_view::ellipsized;
 use crate::screen_kit::TEXT_TAG;
-use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, button_width, heading};
+use crate::screen_kit::{Size, TEXT_PAGE, TEXT_SECONDARY, heading};
 use crate::status_view;
 use crate::today_folds::Fold;
+use crate::while_away;
 use tidewatch_core::panel_view::Tone;
 
 const SIDE: f32 = crate::layout::EDGE;
@@ -111,17 +112,23 @@ impl State {
 pub(crate) struct Sections {
     /// The wall clock in unix seconds: what Finished today counts as today.
     pub(crate) now_secs: i64,
+    /// What happened while the window was away.
+    pub(crate) news: Vec<while_away::News>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Out {
     /// The tab whose card was clicked.
     pub(crate) jump: Option<u64>,
-    /// The tab whose Needs you card had its main answer pressed, and the option's place.
+    /// The tab whose Needs you card had an answer pressed, and the option's place.
     pub(crate) answer: Option<(u64, usize)>,
+    /// The tab whose permission card was answered, and whether the owner allowed it.
+    pub(crate) permit: Option<(u64, bool)>,
     /// The tab whose Open chat or Answer button was pressed: opened with its reply box asking for
     /// the keyboard.
     pub(crate) chat: Option<u64>,
+    /// A click on the line about what happened while the window was away.
+    pub(crate) news: Option<while_away::Click>,
 }
 
 /// Draws the Overview in `area` and returns what the user clicked.
@@ -148,7 +155,11 @@ pub(crate) fn show(
     ScrollArea::vertical().auto_shrink([false, false]).show(&mut content, |ui| {
         let width = ui.available_width();
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-        main_column(ui, width, &board, state, &mut out);
+        out.news = while_away::show(ui, width, &sections.news);
+        if !sections.news.is_empty() {
+            ui.add_space(SECTION_GAP);
+        }
+        main_column(ui, width, &board, &mut out);
         overview_rail::show(ui, width, &done, (state, &zone), &mut out);
         ui.add_space(SECTION_GAP);
     });
@@ -347,67 +358,79 @@ fn empty(ui: &mut Ui) {
     });
 }
 
-fn cards_of<'a>(rows: &[&'a Row], group: Group) -> Vec<(&'a Row, Card)> {
-    rows.iter().map(|row| (*row, overview_cards::card(row, group))).collect()
-}
-
-/// What the main column draws, top to bottom: a grid of cards for each of Needs you (the agents
-/// that ask and the ones that failed), Working (capped, with Show all) and Waiting, then Idle
-/// folded.
-fn main_column(ui: &mut Ui, width: f32, board: &Board, state: &mut State, out: &mut Out) {
+/// What the main part draws: a card for each agent that needs the owner (the ones that ask and the
+/// ones that failed), and one row for everyone else, working first, then waiting, then idle. The
+/// two sit side by side where there is room.
+fn main_column(ui: &mut Ui, width: f32, board: &Board, out: &mut Out) {
     if board.total() == 0 {
         empty(ui);
         return;
     }
+    let repos = board.chips.len() > 1;
     let failed = |row: &&Row| row.tone == Tone::Failed;
-    let needs: Vec<&Row> = board.needs.iter().chain(board.idle.iter().filter(failed)).collect();
-    let working: Vec<&Row> = board.working.iter().collect();
-    let waiting: Vec<&Row> = board.waiting.iter().collect();
-    let idle: Vec<&Row> = board.idle.iter().filter(|row| !failed(row)).collect();
-    if !needs.is_empty() {
-        let cards = cards_of(&needs, Group::Needs);
-        overview_cards_view::section(ui, width, (Group::Needs, cards.len()), &cards, out);
-        ui.add_space(SECTION_GAP);
-    }
-    if !working.is_empty() {
-        let open = state.is_open(Fold::Working);
-        let (shown, _) = capped(&working, WORKING_CAP, open);
-        let cards = cards_of(shown, Group::Working);
-        overview_cards_view::section(ui, width, (Group::Working, working.len()), &cards, out);
-        if working.len() > WORKING_CAP {
-            ui.add_space(8.0);
-            let label = if open { "Show fewer" } else { "Show all" };
-            if ghost(ui, ui.cursor().min, label) {
-                state.toggle(Fold::Working);
-            }
-            ui.add_space(Size::Compact.height());
+    let card = |group: Group| move |row| (row, overview_cards::card(row, group));
+    let needs: Vec<(&Row, Card)> = board
+        .needs
+        .iter()
+        .chain(board.idle.iter().filter(failed))
+        .map(card(Group::Needs))
+        .collect();
+    let quiet = board.idle.iter().filter(|row| !failed(row));
+    let rest: Vec<(&Row, Card)> = (board.working.iter().map(card(Group::Working)))
+        .chain(board.waiting.iter().map(card(Group::Waiting)))
+        .chain(quiet.map(card(Group::Idle)))
+        .collect();
+    let both = !needs.is_empty() && !rest.is_empty();
+    if let Some((needs_w, rest_w)) = overview_cards_view::columns(width).filter(|_| both) {
+        let area = ui.available_rect_before_wrap();
+        let column = |left: f32, width: f32| {
+            Rect::from_min_size(pos2(left, area.top()), vec2(width, f32::INFINITY))
+        };
+        let mut left =
+            ui.new_child(UiBuilder::new().max_rect(column(area.left(), needs_w)).id_salt("needs"));
+        needs_list(&mut left, needs_w, &needs, repos, out);
+        let rest_left = area.left() + width - rest_w;
+        let mut right =
+            ui.new_child(UiBuilder::new().max_rect(column(rest_left, rest_w)).id_salt("rest"));
+        rest_list(&mut right, rest_w, "Everyone else", &rest, repos, out);
+        let height = left.min_rect().height().max(right.min_rect().height());
+        ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    } else {
+        if !needs.is_empty() {
+            needs_list(ui, width, &needs, repos, out);
         }
-        ui.add_space(SECTION_GAP);
+        if both {
+            ui.add_space(SECTION_GAP);
+        }
+        if !rest.is_empty() {
+            let title = if both { "Everyone else" } else { "Agents" };
+            rest_list(ui, width, title, &rest, repos, out);
+        }
     }
-    if !waiting.is_empty() {
-        let cards = cards_of(&waiting, Group::Waiting);
-        overview_cards_view::section(ui, width, (Group::Waiting, cards.len()), &cards, out);
-        ui.add_space(SECTION_GAP);
-    }
-    if !idle.is_empty() {
-        idle_section(ui, width, &idle, state, out);
-        ui.add_space(SECTION_GAP);
+    ui.add_space(SECTION_GAP);
+}
+
+fn needs_list(ui: &mut Ui, width: f32, cards: &[(&Row, Card)], repos: bool, out: &mut Out) {
+    let ink = overview_cards_view::head_ink(Group::Needs);
+    overview_cards_view::head(ui, width, ("Needs you", cards.len()), ink);
+    for (row, card) in cards {
+        overview_cards_view::needs_card(ui, width, (row, card), repos, out);
     }
 }
 
-/// Idle: its head alone while folded, its cards under it once open.
-fn idle_section(ui: &mut Ui, width: f32, rows: &[&Row], state: &mut State, out: &mut Out) {
-    let open = state.is_open(Fold::Idle);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, FOLD_HEAD_H), Sense::hover());
-    let painter = ui.painter_at(rect);
-    section_frame(&painter, rect, false);
-    let title = format!("{} \u{b7} {}", Group::Idle.title(), rows.len());
-    if fold_head(ui, &painter, rect, (&title, "nothing asked"), open) {
-        state.toggle(Fold::Idle);
-    }
-    if open {
-        ui.add_space(HEAD_GAP);
-        overview_cards_view::grid(ui, width, Group::Idle, &cards_of(rows, Group::Idle), out);
+fn rest_list(
+    ui: &mut Ui,
+    width: f32,
+    title: &str,
+    cards: &[(&Row, Card)],
+    repos: bool,
+    out: &mut Out,
+) {
+    let ink = overview_cards_view::head_ink(Group::Working);
+    overview_cards_view::head(ui, width, (title, cards.len()), ink);
+    for (index, (row, card)) in cards.iter().enumerate() {
+        let last = index + 1 == cards.len();
+        overview_cards_view::line(ui, width, (row, card), (repos, last), out);
     }
 }
 
@@ -470,15 +493,6 @@ fn chevron(painter: &Painter, at: Pos2, open: bool, ink: Color32) {
 pub(crate) fn in_rect<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
     add(&mut child)
-}
-
-/// A ghost button of `label` at the left of `rect`'s top; true when clicked.
-pub(crate) fn ghost(ui: &mut Ui, at: Pos2, label: &str) -> bool {
-    let width = button_width(ui, label, Size::Compact);
-    let rect = Rect::from_min_size(at, vec2(width, Size::Compact.height()));
-    in_rect(ui, rect, |ui| {
-        crate::screen_kit::quiet_button(ui, label, true, Size::Compact).clicked()
-    })
 }
 
 /// The repo's square and name, its left edge at `left` and centered on `mid`. Returns the right edge.

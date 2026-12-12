@@ -1,5 +1,8 @@
 //! The central panel: the overview, the settings page or the workspace, and the view toggles.
 
+use super::terminal::ReaderAt;
+use crate::reader_view::Seat;
+use crate::while_away;
 use std::time::Duration;
 
 use egui::Frame;
@@ -16,8 +19,8 @@ use crate::reader::Shown;
 use crate::tab_view::TabView;
 use crate::tabs::Action;
 use crate::{
-    agent_status_line, brand, delivery_view, layout, overview, overview_fake, overview_view,
-    reader_glue, terminal_strip, welcome_view,
+    brand, layout, overview, overview_fake, overview_view, reader_glue, reader_keys,
+    terminal_strip, welcome_view,
 };
 use tidewatch_core::question::{Given, Reply};
 
@@ -148,6 +151,7 @@ impl Tidewatch {
         }
         let sections = overview_view::Sections {
             now_secs: i64::try_from(tidewatch_core::clock::now_secs()).unwrap_or(0),
+            news: self.while_away.news().to_vec(),
         };
         let repo = self.workspace().dir().to_path_buf();
         let mut state = std::mem::take(&mut self.overview_state);
@@ -162,7 +166,22 @@ impl Tidewatch {
             let given = Given { picked: vec![index], other: None };
             self.answer_choice(tab, Reply::Answered(vec![given]), ctx, ctx.input(|i| i.time));
         }
+        if let Some((tab, allow)) = out.permit {
+            let answer = if allow { reader_keys::Answer::Allow } else { reader_keys::Answer::Deny };
+            let time = ctx.input(|i| i.time);
+            let said = vec![crate::reader_view::Action::Answer(answer)];
+            let toast = reader_glue::apply(said, &mut self.tabs, tab, &mut self.flow, ctx, time);
+            if let Some(text) = toast {
+                self.show_toast(text, ctx);
+            }
+        }
         let mut jump = out.jump;
+        if let Some(click) = &out.news {
+            self.while_away.take(click);
+            if let while_away::Click::Open(tab) = click {
+                jump = Some(*tab);
+            }
+        }
         if let Some(tab) = out.chat {
             self.open_reply_box_of(tab);
             jump = Some(tab);
@@ -183,6 +202,7 @@ impl Tidewatch {
         frame: &mut FrameIntent,
     ) {
         let active_id = frame.active_id;
+        self.chat_on_screen = None;
         let mut area = area;
         if self.terminal_showing() {
             let strip = layout::band_above(&mut area, terminal_strip::HEIGHT);
@@ -191,10 +211,13 @@ impl Tidewatch {
         let frame = &*frame;
         let panels = self.panes_showing();
         let side = self.side_layout();
-        if side && panels {
+        let folded = self.panel_folded(active_id);
+        if side && panels && !folded {
             self.drag_divider(ui, area);
         }
-        let mut areas = if side {
+        let mut areas = if side && folded {
+            layout::split_folded(area)
+        } else if side {
             layout::split_side(area, self.side_fraction)
         } else if self.awaiting_first_prompt() || self.active_is_draft() {
             layout::split_panels(area, EMPTY_PANELS_H)
@@ -204,6 +227,13 @@ impl Tidewatch {
         if !panels {
             areas.terminal = layout::terminal_only(area);
         }
+        let place = match self.show_chats_beside(ui, areas.terminal, active_id, frame, ctx) {
+            Some((column, place)) => {
+                areas.terminal = column;
+                Some(place)
+            }
+            None => None,
+        };
         let pane_mode = self.pane_mode(active_id);
         if self.file_view_showing(active_id) && !pane_mode {
             self.show_panes(ui, &areas, ctx, frame);
@@ -245,32 +275,28 @@ impl Tidewatch {
             self.show_toast_pill(ui);
             return;
         }
-        self.show_status_line(ui, &mut areas.terminal);
-        self.show_pr_strip(ui, &mut areas.terminal, ctx, active_id);
+        self.show_column_header(ui, &mut areas.terminal, active_id, ctx);
         self.show_restart_line(ui, &mut areas.terminal, ctx, active_id);
         let agent_name = self.tabs.items()[self.tabs.active()]
             .pane
             .agent
             .as_ref()
             .map(|agent| agent.agent_name.clone());
-        let card = agent_name.as_deref().and_then(|name| {
-            let state = self.flow.tab(active_id)?;
-            state.delivery.card(state.after_merge(), name)
-        });
-        let band =
-            card.as_ref().map(|_| layout::band_below(&mut areas.terminal, delivery_view::BAND_H));
         let grid_area =
             if agent_name.is_some() { layout::agent_grid(areas.terminal) } else { areas.terminal };
         let grid = TerminalGrid::measure(ui, grid_area, self.terminal_font.in_use());
         let shown = reader_glue::shown(self.tabs.active_pane_mut());
-        self.show_terminal(ui, &grid, agent_name.as_deref(), shown == Some(Shown::Reader), frame);
-        self.show_reader(ui, areas.terminal, shown, ctx, now, active_id, !frame.keys.modal_open);
+        let reader_on = shown == Some(Shown::Reader);
+        let tab = (active_id, true);
+        self.show_terminal(ui, &grid, tab, agent_name.as_deref(), reader_on, frame);
+        let at = ReaderAt {
+            area: areas.terminal,
+            tab: active_id,
+            seat: place.map_or(Seat::Main, |place| Seat::Beside { place, active: true }),
+            keys_free: !frame.keys.modal_open,
+        };
+        self.show_reader(ui, at, shown, ctx, now);
 
-        if let (Some(view), Some(band)) = (&card, band)
-            && delivery_view::show_card(ui, band, view).is_some()
-        {
-            self.flow.ask_to_open(active_id);
-        }
         if panels {
             self.show_panes(ui, &areas, ctx, frame);
         }
@@ -291,34 +317,5 @@ impl Tidewatch {
     pub(super) fn awaiting_first_prompt(&self) -> bool {
         let pane = &self.tabs.items()[self.tabs.active()].pane;
         pane.agent.as_ref().is_some_and(|agent| agent.first_prompt == FirstPrompt::Awaiting)
-    }
-
-    fn show_status_line(&mut self, ui: &mut egui::Ui, terminal: &mut egui::Rect) {
-        let pane = self.tabs.active_pane_mut();
-        let Some(shown) = reader_glue::shown(pane) else { return };
-        let (cli_name, available) = pane.agent.as_ref().map_or_else(Default::default, |agent| {
-            let cli = self.catalog.agent(&agent.run.agent_id);
-            (cli.map_or_default(|a| a.name.clone()), agent.reader.available())
-        });
-        let pane = &self.tabs.items()[self.tabs.active()].pane;
-        let Some(mut line) = agent_status_line::line_of(pane, shown, available, &cli_name) else {
-            return;
-        };
-        if line.label == agent_status_line::PAUSED {
-            let zone = jiff::tz::TimeZone::system();
-            let now_ms = tidewatch_core::clock::now_ms();
-            line.note = self.paused_note(self.tabs.items()[self.tabs.active()].id, now_ms, &zone);
-        }
-        line.facts = self.strip_facts(self.tabs.items()[self.tabs.active()].id);
-        let rect = layout::band_above(terminal, agent_status_line::HEIGHT);
-        let out = agent_status_line::show(ui, rect, &line);
-        if let Some(choice) = out.choice
-            && let Some(agent) = self.tabs.active_pane_mut().agent.as_mut()
-        {
-            agent.reader.set_wants_reader(choice == agent_status_line::Choice::Reader);
-        }
-        if out.open_review {
-            self.open_review();
-        }
     }
 }

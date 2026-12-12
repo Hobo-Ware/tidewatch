@@ -22,7 +22,7 @@ use super::terminal::paste_rules;
 
 fn composer_focused(ctx: &egui::Context) -> bool {
     crate::reader_view::reply_has_focus(ctx)
-        || crate::agent_ready::composer_has_focus(ctx)
+        || crate::reader_view::composer_has_focus(ctx)
         || ctx.memory(|memory| memory.has_focus(crate::new_tab_fields::text_id()))
 }
 

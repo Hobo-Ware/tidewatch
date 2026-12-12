@@ -695,7 +695,7 @@ fn start_stands_right_under_the_last_block_at_the_right_edge() {
     let harness = Harness::sized(Group::Repo, 980.0, 800.0);
     let placed = harness.placed();
     let start = placed.start.unwrap();
-    assert_eq!(start.height(), 32.0);
+    assert_eq!(start.height(), crate::screen_kit::Size::Regular.height());
     assert_eq!(start.right(), harness.area.right() - layout::SIDE_PAD);
     let gap = start.top() - placed.lane.unwrap().bottom();
     assert!((0.0..24.0).contains(&gap), "{gap}");

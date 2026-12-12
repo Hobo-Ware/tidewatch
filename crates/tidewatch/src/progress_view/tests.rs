@@ -95,6 +95,7 @@ impl Panel {
             let input = Input {
                 ledger,
                 open: &[],
+                asked_in_chat: false,
                 stale,
                 jobs,
                 lead_job: None,

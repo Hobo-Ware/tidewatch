@@ -162,6 +162,7 @@ fn row(id: u64, spec: &Spec) -> Row {
         idle_secs: spec.mins * 60.0,
         stamp: Stamp::default(),
         summary: None,
+        permission: None,
     }
 }
 
@@ -311,6 +312,10 @@ fn build_busy(working: usize) -> Fake {
         "Which loss should the recommendation model keep?",
         "Run 14 beat the others on held-out data",
         "Keep the new loss and rerun the whole benchmark on the replica before the rollout* | Keep the old loss | Blend both losses | Rerun the benchmark",
+    ));
+    needs_rows[1].permission = Some((
+        "Bash".to_owned(),
+        "bin/rails db:migrate VERSION=20261201093000 RAILS_ENV=staging".to_owned(),
     ));
     needs_rows[2].look = Some(ask_look("Keep the old URLs as redirects?", "", ""));
     let waits = [

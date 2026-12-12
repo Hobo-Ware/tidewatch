@@ -10,9 +10,11 @@ mod aside;
 mod autofetch;
 mod away;
 mod bar;
+mod beside;
 mod broadcast;
 mod budget;
 mod central;
+mod chat_header;
 pub(crate) mod chat_list;
 mod closed;
 mod dev;
@@ -22,15 +24,19 @@ mod frame;
 mod github_events;
 mod image_paste;
 mod keep_awake;
+mod leaving;
 mod merge_groups;
+mod moving_on;
 mod new_task;
 mod open_link;
 mod overlays;
 mod palette;
 mod panes;
+mod peek;
 mod pr;
 mod preview;
 mod progress;
+mod rail;
 mod repos;
 mod restart;
 mod restart_agent;
@@ -166,6 +172,15 @@ pub(crate) struct Tidewatch {
     dev_draft: Option<DevDraft>,
     dev_form_start: Option<(u64, Request)>,
     dev_panes: DevPanes,
+    dev_fold: Option<usize>,
+    dev_peek: Option<usize>,
+    dev_beside: Option<usize>,
+    peek: Option<peek::Peek>,
+    /// The chat row under the pointer and its top, as the list drew it last.
+    hovered_row: Option<(u64, f32)>,
+    beside: beside::Beside,
+    dev_left: Option<i64>,
+    while_away: crate::while_away::WhileAway,
     screenshot: Option<DevScreenshot>,
     views: HashMap<u64, TabView>,
     pane_jobs: Jobs<pane_jobs::Done>,
@@ -225,6 +240,9 @@ pub(crate) struct Tidewatch {
     overview_state: crate::overview_view::State,
     today_folds: crate::today_folds::Folds,
     ask_given: HashMap<u64, crate::ask_model::Answered>,
+    answered: Option<moving_on::Answered>,
+    /// The tab whose chat this frame drew in the middle, with its answer card when it has one.
+    chat_on_screen: Option<u64>,
     slash: slash_glue::Host,
     files: crate::files_glue::Host,
     branch_files: crate::branch_files_glue::Host,
@@ -436,6 +454,14 @@ impl Tidewatch {
             dev_draft: None,
             dev_form_start: None,
             dev_panes: DevPanes::from_env(),
+            dev_left: std::env::var("TIDEWATCH_DEV_LEFT").ok().and_then(|text| text.parse().ok()),
+            while_away: crate::while_away::WhileAway::default(),
+            dev_peek: dev_number("TIDEWATCH_DEV_PEEK"),
+            dev_beside: dev_number("TIDEWATCH_DEV_BESIDE"),
+            peek: None,
+            hovered_row: None,
+            beside: beside::Beside::default(),
+            dev_fold: dev_number("TIDEWATCH_DEV_FOLD").filter(|on| *on == 1),
             workspaces,
             paths,
             screenshot,
@@ -498,6 +524,8 @@ impl Tidewatch {
             overview_state: crate::overview_fake::initial_state(),
             today_folds: crate::today_folds::Folds::default(),
             ask_given: HashMap::new(),
+            answered: None,
+            chat_on_screen: None,
             slash: slash_glue::Host::new(),
             files: crate::files_glue::Host::new(),
             branch_files: crate::branch_files_glue::Host::new(),
@@ -655,6 +683,10 @@ fn take_over(
     }
 }
 
+fn dev_number(name: &str) -> Option<usize> {
+    std::env::var(name).ok().and_then(|text| text.parse().ok())
+}
+
 fn wall_ms() -> u128 {
     u128::try_from(tidewatch_core::clock::now_ms()).unwrap_or(0)
 }
@@ -672,8 +704,10 @@ impl eframe::App for Tidewatch {
         self.show_tab_strip(ui, now, &mut intent);
         self.show_chat_list(ui, now, &mut intent);
         self.show_central_panel(ui, &ctx, now, &mut intent);
-        let covered = intent.keys.modal_open;
+        let modal_open = intent.keys.modal_open;
+        let covered = modal_open || self.peek.is_some();
         self.apply_frame_intent(&ctx, intent);
+        self.show_peek(&ctx, modal_open);
         self.show_dialogs(&ctx);
         crate::preview_glue::claim_local_links(&ctx);
         self.end_preview_frame(&ctx, frame, covered);

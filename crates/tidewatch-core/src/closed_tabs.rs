@@ -172,6 +172,7 @@ impl Closed {
             stages: None,
             crashed: false,
             folder_repo: None,
+            panel_folded: false,
             chosen_name: self.chosen_name.clone(),
             state_key: None,
             account: None,

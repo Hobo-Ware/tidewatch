@@ -41,7 +41,7 @@ impl Parts {
 impl Tidewatch {
     /// The review of the active tab, when it is an agent tab whose notes are loaded.
     pub(super) fn review_parts(&self, active_id: u64) -> Option<Parts> {
-        let agent = self.tabs.items()[self.tabs.active()].pane.agent.as_ref()?;
+        let agent = self.tabs.agent(active_id)?;
         self.flow.tab(active_id)?;
         let view = self.views.get(&active_id).filter(|view| view.notes_ready)?;
         let me = view.loaded.as_ref().map_or("", |loaded| loaded.author.as_str());
