@@ -49,23 +49,15 @@ pub(crate) const fn folder_tabs(previewing: bool) -> &'static [PaneTab] {
     if previewing { &[Plan, Changes, Preview] } else { &[Plan, Changes] }
 }
 
-/// What the pane decides from: an open file shows in Changes, or in History when that is where it
-/// was opened from, then the preview while it is open and chosen, else the card's side.
+/// What the pane decides from: the preview while it is open and chosen, else the card's side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
-    pub(crate) file_open: bool,
     pub(crate) previewing: bool,
     pub(crate) chosen: Option<PaneTab>,
     pub(crate) side: Side,
 }
 
 pub(crate) fn shown(facts: Facts) -> PaneTab {
-    if facts.file_open {
-        return match PaneTab::of_side(facts.side) {
-            PaneTab::History => PaneTab::History,
-            _ => PaneTab::Changes,
-        };
-    }
     if facts.previewing && facts.chosen == Some(PaneTab::Preview) {
         return PaneTab::Preview;
     }
@@ -76,15 +68,14 @@ pub(crate) fn shown(facts: Facts) -> PaneTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Room {
     Preview,
-    File,
 }
 
 /// What a click in the tab row asks of the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
-    /// Show a card side, closing an open file first.
+    /// Show a card side.
     Side(Side),
-    /// Show the preview, closing an open file first.
+    /// Show the preview.
     Preview,
     /// Close the preview, which takes its tab away.
     ClosePreview,
@@ -116,19 +107,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_open_file_shows_changes_or_history_then_an_open_chosen_preview_then_the_card_side() {
-        let facts =
-            |file_open, previewing, chosen, side| Facts { file_open, previewing, chosen, side };
+    fn an_open_chosen_preview_shows_and_else_the_card_side() {
+        let facts = |previewing, chosen, side| Facts { previewing, chosen, side };
         let preview = Some(PaneTab::Preview);
         let cases = [
-            (facts(true, true, preview, Side::Progress), PaneTab::Changes),
-            (facts(true, false, None, Side::Changes), PaneTab::Changes),
-            (facts(true, false, None, Side::History), PaneTab::History),
-            (facts(false, true, preview, Side::History), PaneTab::Preview),
-            (facts(false, false, preview, Side::Progress), PaneTab::Plan),
-            (facts(false, true, None, Side::Progress), PaneTab::Plan),
-            (facts(false, false, None, Side::Changes), PaneTab::Changes),
-            (facts(false, false, None, Side::History), PaneTab::History),
+            (facts(true, preview, Side::History), PaneTab::Preview),
+            (facts(false, preview, Side::Progress), PaneTab::Plan),
+            (facts(true, None, Side::Progress), PaneTab::Plan),
+            (facts(false, None, Side::Changes), PaneTab::Changes),
+            (facts(false, None, Side::History), PaneTab::History),
         ];
         for (facts, want) in cases {
             assert_eq!(shown(facts), want, "{facts:?}");

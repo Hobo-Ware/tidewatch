@@ -20,7 +20,8 @@ use crate::pane_jobs::LineCounts;
 use crate::preview_glue;
 use crate::preview_model::Source as PreviewSource;
 use crate::reader_view::ellipsized;
-use crate::screen_kit::{TEXT_SECONDARY, TEXT_TAG};
+use crate::review_pane;
+use crate::screen_kit::{Size, TEXT_SECONDARY, TEXT_TAG, button_width, primary_button};
 use crate::screen_kit::{TagFill, body, heading, mono, paint_tag, selected_ink, selection_row};
 use crate::selectable;
 use crate::tab_view::TabView;
@@ -35,6 +36,7 @@ const DEL_W: f32 = 36.0;
 const COUNT_GAP: f32 = 8.0;
 const DIR_GAP: f32 = 8.0;
 const NOTE_GAP: f32 = 12.0;
+const START_H: f32 = 46.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -110,7 +112,10 @@ fn work_tree_totals(view: &TabView, files: usize) -> Option<LineCounts> {
 pub(crate) fn show(ui: &mut Ui, rect: Rect, view: &mut TabView, side: bool) {
     view.show_work_tree();
     let footer = Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOTER_H), rect.max);
-    let list = Rect::from_min_max(rect.min, pos2(rect.right(), footer.top()));
+    let mut list = Rect::from_min_max(rect.min, pos2(rect.right(), footer.top()));
+    if side && !view.files.is_empty() && view.shown_source == Some(Source::WorkTree) {
+        list.min.y = show_start(ui, list, view);
+    }
     let Some(groups) = view.groups.take() else {
         message(ui, list, "Loading changes...");
         paint_footer(ui, footer, "", None);
@@ -143,6 +148,35 @@ pub(crate) fn show(ui: &mut Ui, rect: Rect, view: &mut TabView, side: bool) {
         None => {}
     }
     paint_footer(ui, footer, &footer_text(files), work_tree_totals(view, diffable));
+}
+
+/// The line over the list that starts the review, with how far the owner got; returns its bottom.
+fn show_start(ui: &mut Ui, list: Rect, view: &mut TabView) -> f32 {
+    let line = Rect::from_min_size(list.min, vec2(list.width(), START_H));
+    let (seen, files) = (view.seen_count(), view.files.len());
+    let label = if seen == 0 || seen == files { "Review changes" } else { "Go on with the review" };
+    let size = Size::Compact;
+    let left = line.left() + SIDE_PAD + ROW_PAD;
+    let spot = Rect::from_min_size(
+        pos2(left, line.center().y - size.height() / 2.0),
+        vec2(button_width(ui, label, size), size.height()),
+    );
+    let clicked = ui
+        .scope_builder(UiBuilder::new().id_salt("start-review").max_rect(spot), |ui| {
+            primary_button(ui, label, true, size).clicked()
+        })
+        .inner;
+    if seen > 0 {
+        let text = review_pane::seen_text(seen, files);
+        let room = line.right() - spot.right() - 2.0 * ROW_PAD;
+        let text = ellipsized(ui.painter(), &text, body(TEXT_SECONDARY), brand::muted(), room);
+        let at = pos2(spot.right() + ROW_PAD, line.center().y - text.size().y / 2.0);
+        ui.painter().galley(at, text, brand::muted());
+    }
+    if clicked {
+        view.open_review();
+    }
+    line.bottom()
 }
 
 fn message(ui: &Ui, area: Rect, text: &str) {

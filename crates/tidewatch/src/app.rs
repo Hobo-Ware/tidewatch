@@ -41,6 +41,7 @@ mod repos;
 mod restart;
 mod restart_agent;
 mod review;
+mod reviewing;
 mod services;
 mod settings;
 mod shells;

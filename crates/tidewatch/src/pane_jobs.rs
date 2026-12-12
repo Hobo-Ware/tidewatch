@@ -3,6 +3,7 @@
 //! carry the ticket of the request that made them, so the view can drop an answer that a newer
 //! request has overtaken.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, PoisonError};
@@ -20,6 +21,7 @@ use crate::agent_events;
 use crate::agent_run::Finding;
 use crate::checkout::{self, Outcome};
 use crate::jobs::Jobs;
+use crate::seen_files::Print;
 
 pub(crate) enum Done {
     History { tab: u64, ticket: u64, scope: Scope, result: Result<Box<Loaded>, String> },
@@ -52,6 +54,7 @@ pub(crate) struct Files {
     pub(crate) list: Vec<FileChange>,
     pub(crate) shown: Option<(String, Result<FileDiff, String>)>,
     pub(crate) counts: Vec<Option<LineCounts>>,
+    pub(crate) prints: Vec<Print>,
 }
 
 /// Lines a file added and removed, the `+3 -1` of the tree's file rows.
@@ -116,34 +119,63 @@ pub(crate) fn load_files(
     source: Source,
     prefer: Option<String>,
     counted: bool,
+    seen: Vec<String>,
 ) {
     jobs.spawn(ctx, move || Done::Files {
         tab,
         ticket,
         source,
-        result: files(&dir, source, prefer.as_deref(), counted)
+        result: files(&dir, source, prefer.as_deref(), counted, &seen)
             .map(Box::new)
             .map_err(|e| format!("{e:#}")),
     });
 }
 
-fn files(dir: &Path, source: Source, prefer: Option<&str>, counted: bool) -> anyhow::Result<Files> {
+fn files(
+    dir: &Path,
+    source: Source,
+    prefer: Option<&str>,
+    counted: bool,
+    seen: &[String],
+) -> anyhow::Result<Files> {
     let list = history::changed_files(dir, source)?;
     let shown = pick_file(&list, prefer).map(|path| {
         let diff = history::file_diff(dir, source, path).map_err(|e| format!("{e:#}"));
         (path.to_owned(), diff)
     });
-    let counts = list
+    let most = if counted { COUNTED_FILES } else { 0 };
+    let (counts, prints) = list
         .iter()
-        .take(if counted { COUNTED_FILES } else { 0 })
-        .map(|change| match &shown {
-            Some((path, Ok(diff))) if *path == change.path => Some((diff.added, diff.removed)),
-            _ => history::file_diff(dir, source, &change.path)
-                .ok()
-                .map(|diff| (diff.added, diff.removed)),
+        .enumerate()
+        .map(|(index, change)| {
+            if index >= most && !seen.contains(&change.path) {
+                return (None, None);
+            }
+            let facts = |diff: &FileDiff| {
+                (Some((diff.added, diff.removed)), Some(print(dir, source, diff)))
+            };
+            match &shown {
+                Some((path, Ok(diff))) if *path == change.path => facts(diff),
+                _ => history::file_diff(dir, source, &change.path)
+                    .map_or((None, None), |diff| facts(&diff)),
+            }
         })
-        .collect();
-    Ok(Files { list, shown, counts })
+        .unzip();
+    Ok(Files { list, shown, counts, prints })
+}
+
+/// A number that changes when the file does. A picture or another file without text goes by its size
+/// and the time it was last written.
+fn print(dir: &Path, source: Source, diff: &FileDiff) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (&diff.old_text, &diff.new_text, diff.added, diff.removed).hash(&mut hasher);
+    if diff.new_text.is_none()
+        && source == Source::WorkTree
+        && let Ok(meta) = std::fs::metadata(dir.join(&diff.path))
+    {
+        (meta.len(), meta.modified().ok()).hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 pub(crate) fn pick_file<'a>(list: &'a [FileChange], prefer: Option<&str>) -> Option<&'a str> {

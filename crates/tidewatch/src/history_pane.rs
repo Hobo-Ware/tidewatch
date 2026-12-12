@@ -73,7 +73,6 @@ pub(crate) struct Panel<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct PaneIn {
-    pub(crate) file_open: bool,
     pub(crate) previewing: bool,
     /// The tab runs an agent, so Plan is a tab even before its first report.
     pub(crate) agent: bool,
@@ -134,14 +133,13 @@ pub(crate) fn show(
     let mut pick = None;
     let mut repo = None;
     let mut fold = false;
-    if let Some(PaneIn { file_open, previewing, agent }) = pane {
-        let facts = pane_tabs::Facts { file_open, previewing, chosen: state.pane, side: shown };
+    if let Some(PaneIn { previewing, agent }) = pane {
+        let facts = pane_tabs::Facts { previewing, chosen: state.pane, side: shown };
         let tab = pane_tabs::shown(facts);
         let row = TabRow {
             tabs: pane_tabs::tabs(agent || progress.is_some(), previewing),
             shown: tab,
             dot,
-            file_open,
             changes: view.changes().len(),
             files: false,
         };
@@ -149,7 +147,6 @@ pub(crate) fn show(
         pick = pane_tab_row(ui, header, right, &row);
         let room = match tab {
             PaneTab::Preview => Some(Room::Preview),
-            PaneTab::Changes | PaneTab::History if file_open => Some(Room::File),
             PaneTab::Plan | PaneTab::Changes | PaneTab::History => None,
         };
         if let Some(room) = room {
@@ -221,8 +218,6 @@ struct TabRow {
     tabs: &'static [PaneTab],
     shown: PaneTab,
     dot: bool,
-    /// A file's diff is open: a click on its lit tab closes it.
-    file_open: bool,
     changes: usize,
     /// The Changes tab is the Files list of a task folder.
     files: bool,
@@ -276,7 +271,7 @@ fn pane_tab_row(ui: &mut Ui, header: Rect, right: f32, row: &TabRow) -> Option<P
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         if closed {
             clicked = Some(Pick::ClosePreview);
-        } else if response.clicked() && (!on || row.file_open) {
+        } else if response.clicked() && !on {
             clicked = Some(pane_tabs::pick(tab));
         }
         x = rect.right() + TAB_GAP;
@@ -327,18 +322,13 @@ pub(crate) fn show_folder(
     let alerts = progress.as_ref().and_then(|input| input.link_alerts);
     let dot = shown != Side::Progress && (state.unseen(attention) || state.unseen_links(alerts));
     if let (Some(task), Some(pane)) = (&task, pane) {
-        let facts = pane_tabs::Facts {
-            file_open: false,
-            previewing: pane.previewing,
-            chosen: state.pane,
-            side: shown,
-        };
+        let facts =
+            pane_tabs::Facts { previewing: pane.previewing, chosen: state.pane, side: shown };
         let tab = pane_tabs::shown(facts);
         let row = TabRow {
             tabs: pane_tabs::folder_tabs(pane.previewing),
             shown: tab,
             dot,
-            file_open: false,
             changes: task.rows.len(),
             files: true,
         };
@@ -810,9 +800,9 @@ mod tests {
         }
     }
 
-    fn pane_card(file_open: bool, previewing: bool) -> Card {
+    fn pane_card(previewing: bool) -> Card {
         let mut card = Card::new(true);
-        card.pane = Some(PaneIn { file_open, previewing, agent: true });
+        card.pane = Some(PaneIn { previewing, agent: true });
         card.frame(Vec::new());
         card.frame(Vec::new());
         card
@@ -820,7 +810,7 @@ mod tests {
 
     #[test]
     fn the_right_pane_offers_plan_changes_and_history_and_opens_on_plan() {
-        let card = pane_card(false, false);
+        let card = pane_card(false);
         let plan = card.at("Plan").unwrap_or_else(|| panic!("{:?}", card.texts));
         let changes = card.at("Changes").unwrap_or_else(|| panic!("{:?}", card.texts));
         let history = card.at("History").unwrap_or_else(|| panic!("{:?}", card.texts));
@@ -835,12 +825,12 @@ mod tests {
     #[test]
     fn an_agent_that_has_not_reported_still_opens_on_plan_and_says_so() {
         let mut card = Card::new(false);
-        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: true });
+        card.pane = Some(PaneIn { previewing: false, agent: true });
         card.frame(Vec::new());
         assert!(card.at("Plan").is_some(), "{:?}", card.texts);
         assert_eq!(card.state.shown, Some(Side::Progress));
         assert!(card.at("No plan yet").is_some(), "{:?}", card.texts);
-        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: false });
+        card.pane = Some(PaneIn { previewing: false, agent: false });
         card.frame(Vec::new());
         assert!(card.at("Plan").is_none(), "a shell tab has no Plan: {:?}", card.texts);
         assert_eq!(card.state.shown, Some(Side::History));
@@ -848,7 +838,7 @@ mod tests {
 
     #[test]
     fn preview_appears_while_previewing_hands_its_room_to_the_window_and_its_x_closes_it() {
-        let mut card = pane_card(false, true);
+        let mut card = pane_card(true);
         let preview = card.at("Preview").expect("a Preview tab while something is previewed");
         assert!(card.at("History").unwrap().x < preview.x, "Preview comes last");
         card.click(preview);
@@ -859,7 +849,7 @@ mod tests {
         let close = card.at("\u{00d7}").expect("the close button");
         card.click(close);
         assert_eq!(card.picks.last(), Some(&Pick::ClosePreview));
-        card.pane = Some(PaneIn { file_open: false, previewing: false, agent: true });
+        card.pane = Some(PaneIn { previewing: false, agent: true });
         card.frame(Vec::new());
         assert!(card.at("Preview").is_none(), "the tab goes with the preview");
         assert_eq!(card.out.room, None);
@@ -870,25 +860,14 @@ mod tests {
     fn a_preview_that_opens_is_the_tab_that_shows() {
         let mut card = Card::new(true);
         card.state.pane = Some(PaneTab::Preview);
-        card.pane = Some(PaneIn { file_open: false, previewing: true, agent: true });
+        card.pane = Some(PaneIn { previewing: true, agent: true });
         card.frame(Vec::new());
         assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::Preview));
     }
 
     #[test]
-    fn an_open_file_shows_under_changes_and_a_click_on_a_tab_closes_it() {
-        let mut card = pane_card(true, false);
-        assert_eq!(card.out.room.map(|(room, _)| room), Some(Room::File));
-        assert!(card.at("Files").is_none() && card.at("Diff").is_none());
-        assert!(card.at("Write it").is_none());
-        let changes = card.at("Changes").unwrap();
-        card.click(changes);
-        assert_eq!(card.picks.last(), Some(&Pick::Side(Side::Changes)));
-    }
-
-    #[test]
     fn history_is_the_commit_graph_and_changes_is_its_own_tab() {
-        let mut card = pane_card(false, false);
+        let mut card = pane_card(false);
         let history = card.at("History").unwrap();
         card.click(history);
         assert_eq!(card.picks.last(), Some(&Pick::Side(Side::History)));

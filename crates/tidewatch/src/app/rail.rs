@@ -1,5 +1,5 @@
-//! Folding the right pane to its strip (`panel_rail.rs`), per agent. An open file or a chosen
-//! preview shows the pane for as long as it is open, then it folds again.
+//! Folding the right pane to its strip (`panel_rail.rs`), per agent. A chosen preview
+//! shows the pane for as long as it is open, then it folds again.
 
 use super::Tidewatch;
 use crate::pane_tabs::{self, PaneTab};
@@ -50,6 +50,11 @@ impl Tidewatch {
         let tab = self.tabs.items()[self.tabs.active()].id;
         if self.tabs.agent(tab).is_none() || !self.pane_mode(tab) {
             self.show_toast("Only an agent's right panel folds", ctx);
+            return;
+        }
+        if self.file_view_showing(tab) {
+            self.with_active_view(TabView::back_to_terminal);
+            self.fold_panel(tab, false);
             return;
         }
         self.fold_panel(tab, !self.panel_folded(tab));

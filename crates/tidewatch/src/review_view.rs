@@ -12,10 +12,12 @@ use egui::{
 use crate::brand;
 use crate::commands::Platform;
 use crate::composer::{self, Draft as ComposerDraft, Mode, Spec};
+use crate::icons::Icon;
 use crate::reader_view::{INSET, ellipsized, paint_item};
 use crate::review::{Draft, DraftNote, ReviewFacts, SendState};
 use crate::screen_kit::{
-    Size, body, button_width, danger_button, heading, mono, primary_button, quiet_button,
+    Size, body, button_width, danger_button, heading, icon_button, mono, primary_button,
+    primary_icon_button, quiet_button,
 };
 use crate::tokens;
 
@@ -33,6 +35,10 @@ const LINE_W: f32 = 46.0;
 const LINE_GAP: f32 = 8.0;
 const MIN_ROOM: f32 = 150.0;
 const BOTTOM_GAP: f32 = 6.0;
+/// The message field stays this wide: past it the send button is only its icon.
+const MIN_FIELD_W: f32 = 200.0;
+/// The long hint wraps and is cut in a field narrower than this.
+const LONG_HINT_W: f32 = 320.0;
 const FONT: f32 = 13.0;
 const SMALL: f32 = 12.0;
 
@@ -170,7 +176,8 @@ fn header(ui: &mut Ui, rect: Rect, draft: &Draft, actions: &mut Vec<ReviewAction
     let left = Rect::from_min_max(rect.min, pos2(child.min_rect().left() - GAP, rect.bottom()));
     let painter = ui.painter();
     let title = painter.layout_no_wrap("Your review".to_owned(), heading(14.0), brand::text());
-    let summary = painter.layout_no_wrap(draft.summary(), body(FONT - 0.5), brand::faint());
+    let room = (left.width() - title.size().x - 10.0).max(0.0);
+    let summary = ellipsized(painter, &draft.summary(), body(FONT - 0.5), brand::faint(), room);
     let title_at = pos2(left.left(), left.center().y - title.size().y / 2.0);
     let summary_at =
         pos2(title_at.x + title.size().x + 10.0, left.center().y - summary.size().y / 2.0);
@@ -238,6 +245,10 @@ fn note_line(ui: &mut Ui, note: &DraftNote) {
     painter.galley(at(x, text.size().y), text, brand::soft());
 }
 
+fn field_hint(width: f32) -> &'static str {
+    if width >= LONG_HINT_W { "Add a message to the review (optional)" } else { "Add a message" }
+}
+
 /// The message field with the send button. Returns whether the button was clicked.
 fn field_row(
     ui: &mut Ui,
@@ -247,24 +258,27 @@ fn field_row(
     held: bool,
 ) -> bool {
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
-    let button_w = if held {
-        button_width(&child, TAKE_BACK, Size::Compact)
-    } else {
-        button_width(&child, &send_label(facts.profile), Size::Compact)
-    };
+    let label = if held { TAKE_BACK.to_owned() } else { send_label(facts.profile) };
+    let words_w = button_width(&child, &label, Size::Compact);
+    let worded = rect.width() - words_w - GAP >= MIN_FIELD_W;
+    let button_w = if worded { words_w } else { Size::Regular.height() };
     let (message, button) = rect.split_left_right_at_x(rect.right() - button_w - GAP);
     let mut buttons = child
         .new_child(UiBuilder::new().max_rect(button).layout(Layout::right_to_left(Align::Center)));
-    let clicked = if held {
-        quiet_button(&mut buttons, TAKE_BACK, true, Size::Compact).clicked()
-    } else {
-        let enabled = matches!(facts.send, SendState::Ready | SendState::WhenIdle);
-        primary_button(&mut buttons, &send_label(facts.profile), enabled, Size::Compact).clicked()
+    let enabled = matches!(facts.send, SendState::Ready | SendState::WhenIdle);
+    let response = match (worded, held) {
+        (true, true) => quiet_button(&mut buttons, &label, true, Size::Compact),
+        (true, false) => primary_button(&mut buttons, &label, enabled, Size::Compact),
+        (false, true) => icon_button(&mut buttons, Icon::Undo, &label, Size::Regular),
+        (false, false) => {
+            primary_icon_button(&mut buttons, Icon::Send, &label, enabled, Size::Regular)
+        }
     };
+    let clicked = response.clicked();
     let mut focus = false;
     let spec = Spec {
         id: child.id().with("review-message"),
-        hint: "Add a message to the review (optional)",
+        hint: field_hint(message.width()),
         enabled: !held,
         commands: &[],
         ghost: None,
@@ -289,6 +303,12 @@ mod tests {
     use egui::{Event, PointerButton, RawInput};
     use kelp_core::review::{Anchor, Comment, Side};
     use tidewatch_core::notes::Notes;
+
+    #[test]
+    fn a_narrow_message_field_takes_the_short_hint() {
+        assert_eq!(field_hint(349.0), "Add a message to the review (optional)");
+        assert_eq!(field_hint(239.0), "Add a message");
+    }
 
     fn notes() -> Notes {
         let mut notes = Notes::default();

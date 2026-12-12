@@ -47,6 +47,26 @@ pub(crate) fn split_folded(area: Rect) -> Layout {
     Layout { terminal: left.shrink(TERMINAL_PAD), history, diff: left }
 }
 
+const REVIEW_CHAT: f32 = 0.3;
+const REVIEW_CHAT_W: std::ops::RangeInclusive<f32> = 300.0..=420.0;
+const MIN_REVIEW_W: f32 = 400.0;
+
+/// The review and the chat at its right, `None` when the window has no room for both.
+pub(crate) fn split_review(area: Rect) -> (Rect, Option<Rect>) {
+    let chat =
+        (area.width() * REVIEW_CHAT).clamp(*REVIEW_CHAT_W.start(), *REVIEW_CHAT_W.end()).round();
+    if area.width() - chat < MIN_REVIEW_W {
+        return (area, None);
+    }
+    let split = area.right() - chat;
+    let (review, chat) = area.split_left_right_at_x(split);
+    let chat = Rect::from_min_max(
+        pos2(chat.left(), chat.top() + TERMINAL_PAD),
+        chat.max - egui::Vec2::splat(TERMINAL_PAD),
+    );
+    (review, Some(chat))
+}
+
 pub(crate) const COLUMN_GAP: f32 = 13.0;
 const MIN_COLUMN_W: f32 = 320.0;
 const MOST_CHATS: usize = 4;
@@ -139,6 +159,17 @@ mod tests {
 
     fn area() -> Rect {
         Rect::from_min_max(pos2(0.0, 40.0), pos2(1000.0, 840.0))
+    }
+
+    #[test]
+    fn a_review_takes_the_wide_room_and_the_chat_stays_readable_or_waits() {
+        for (width, chat_w) in [(1220.0, Some(356.0)), (740.0, Some(290.0)), (680.0, None)] {
+            let area = Rect::from_min_size(pos2(220.0, 0.0), egui::vec2(width, 800.0));
+            let (review, chat) = split_review(area);
+            assert_eq!(chat.map(|chat| chat.width()), chat_w, "{width}");
+            assert!(review.width() >= MIN_REVIEW_W, "{width}");
+            assert_eq!(chat.map_or(area.right(), |chat| chat.left()), review.right());
+        }
     }
 
     #[test]

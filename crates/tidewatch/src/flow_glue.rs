@@ -357,7 +357,7 @@ pub(crate) fn pane_actions(
             PaneAction::SendReview => {
                 toasts.extend(flow.send(tab, Which::Review(String::new()), ctx, unix));
             }
-            PaneAction::OpenReview => view.back_to_terminal(),
+            PaneAction::OpenReview => {}
             PaneAction::PullPr => flow.pull_comments(tab, ctx),
             PaneAction::OpenUrl(url) => ctx.open_url(egui::OpenUrl::new_tab(url)),
             PaneAction::Strip(StripAction::Send(id)) => {

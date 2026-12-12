@@ -294,7 +294,7 @@ fn draw_task(screen: &mut Screen, rows: &[FileRow], undo: &task_undo::View, even
             face: None,
             folder: None,
             task: Some(FilesIn { rows, undo }),
-            pane: Some(history_pane::PaneIn { file_open: false, previewing: false, agent: true }),
+            pane: Some(history_pane::PaneIn { previewing: false, agent: true }),
         };
         history_pane::show_folder(ui, rect, &scan, now_ms(), panel)
     });
