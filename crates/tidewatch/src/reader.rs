@@ -206,6 +206,10 @@ impl Reader {
         let source = Source::from_agent_id(agent_id);
         let link = Self::first_link(source);
         let started_ms = now_ms();
+        let mut rows = Rows::default();
+        if source == Some(Source::Claude) {
+            rows.expect_receipts();
+        }
         Self {
             source,
             session_id,
@@ -223,7 +227,7 @@ impl Reader {
             session_title: None,
             own_title: None,
             first_message: None,
-            rows: Rows::default(),
+            rows,
             view: ViewState::started_at(started_ms),
             store: ReplyStore::default(),
             menu_watch: MenuWatch::Unseen,

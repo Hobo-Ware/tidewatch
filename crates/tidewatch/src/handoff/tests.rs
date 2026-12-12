@@ -875,6 +875,26 @@ fn the_name_an_agent_chose_crosses_the_handover() {
 }
 
 #[test]
+fn a_message_on_its_way_crosses_the_handover_and_is_not_called_lost() {
+    use crate::reader_sent::Standing;
+    let mut w = window();
+    w.tabs.agent_mut(w.agent_tab).unwrap().reader.rows.track("also run the tests", 1_000, None);
+    let (handover, _) = handover_of(&w);
+    let text = serde_json::to_string(&handover).unwrap();
+    let handover: Handover = serde_json::from_str(&text).unwrap();
+    let entry = handover
+        .groups
+        .iter()
+        .flat_map(|group| &group.tabs)
+        .find_map(|tab| tab.agent.as_ref().filter(|agent| !agent.on_their_way.is_empty()));
+    let tab = agent_tab(entry.unwrap(), Path::new("/w"), 0.0, &mut Vec::new());
+    let mut rows = tab.reader.rows;
+    assert_eq!(rows.look_for_overdue(999_000, true), None);
+    let waiting: Vec<_> = rows.queued().map(|q| (q.text.as_str(), q.standing(999_000))).collect();
+    assert_eq!(waiting, [("also run the tests", Standing::Sent)]);
+}
+
+#[test]
 fn a_window_from_0_4_10_hands_its_agents_over_with_their_old_field_name() {
     let w = window();
     let (handover, _) = handover_of(&w);

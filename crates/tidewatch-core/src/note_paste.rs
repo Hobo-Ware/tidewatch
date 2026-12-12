@@ -46,6 +46,18 @@ pub struct Parsed {
     pub message: String,
 }
 
+impl Parsed {
+    /// One line for a review: the owner's words with it, else how many notes it has.
+    #[must_use]
+    pub fn label(&self) -> String {
+        if self.message.is_empty() {
+            crate::text::plural(self.ids.len(), "review note", "review notes")
+        } else {
+            self.message.clone()
+        }
+    }
+}
+
 /// `None` unless `text` is the paste of a review: the Reader hides those in favour of a card.
 #[must_use]
 pub fn parse(text: &str) -> Option<Parsed> {

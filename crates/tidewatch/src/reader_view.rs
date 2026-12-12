@@ -15,6 +15,7 @@ use egui::{
 };
 use jiff::tz::TimeZone;
 use tidewatch_core::clock::now_ms;
+use tidewatch_core::note_paste;
 use tidewatch_core::question::Reply;
 use tidewatch_core::transcript::Source;
 
@@ -40,10 +41,11 @@ use crate::question_bulk;
 use crate::question_card::{Card, Effect};
 use crate::question_view::{self, Live};
 use crate::quiet_notes::{self, Entry};
-use crate::reader_chat_view::{self, Parent, Queue, Scene};
+use crate::reader_chat_view::{self, Parent, Scene};
 use crate::reader_keys::{self, Answer};
 use crate::reader_rows::{Kind, Origin, Row, Rows, ToolKind};
 use crate::reader_scroll::{self, Autoscroll, Heights};
+use crate::reader_sent::Standing;
 use crate::reader_turns::{self, Slot};
 use crate::ready_card::Finds;
 use crate::recall::Recall;
@@ -1230,17 +1232,22 @@ fn transcript(
             }
             let time = ui.input(|i| i.time);
             for (n, queued) in rows.queued().enumerate() {
-                let stale = queued.not_seen(now_ms());
-                let queue = if stale { Queue::NotSeen } else { Queue::Waiting(time) };
+                let standing = queued.standing(now_ms());
+                if queued.record.as_ref().is_some_and(Record::quiet) && !standing.needs_the_owner()
+                {
+                    continue;
+                }
+                let review = note_paste::parse(&queued.text).map(|review| review.label());
+                let words = review.as_deref().unwrap_or(&queued.text);
                 let drawn = ui.horizontal(|ui| {
                     ui.add_space(INSET);
                     ui.vertical(|ui| {
                         ui.set_width(width);
                         reader_chat_view::queued(
                             ui,
-                            &queued.text,
+                            (words, queued.record.as_ref()),
                             u64::MAX - n as u64,
-                            queue,
+                            (standing, time),
                             width,
                         )
                     })
@@ -1248,7 +1255,7 @@ fn transcript(
                 if let Some(click) = drawn.inner.inner {
                     bubbles.push((click, queued.text.clone(), Some(queued.id)));
                 }
-                if !stale {
+                if standing == Standing::Waiting {
                     ui.ctx().request_repaint_after(QUEUED_FRAME);
                 }
             }
@@ -4799,6 +4806,30 @@ mod tests {
         frames.actions.clear();
         click_tool(&mut frames, &rows, NOT_SEEN_SEQ, Tool::Dismiss);
         assert_eq!(frames.actions, [Action::Forget(id)]);
+    }
+
+    #[test]
+    fn a_message_claude_never_took_reads_not_received_with_a_resend_button() {
+        let mut rows = user_rows("start");
+        rows.track("lost one", now_ms(), None);
+        let mut frames = Frames::new();
+        settle(&mut frames, &rows);
+        assert!(frames.at("Sent").is_some());
+        assert!(frames.tool(NOT_SEEN_SEQ, Tool::Resend).is_none());
+        rows.entered(0);
+        rows.look_for_overdue(now_ms(), true);
+        settle(&mut frames, &rows);
+        assert!(frames.at("Not received").is_some(), "{:?}", frames.shapes);
+        click_tool(&mut frames, &rows, NOT_SEEN_SEQ, Tool::Resend);
+        let id = rows.queued().next().unwrap().id;
+        assert_eq!(
+            frames.actions,
+            [Action::SendAgain { text: "lost one".into(), forget: Some(id) }]
+        );
+        rows.receipt("lost one");
+        settle(&mut frames, &rows);
+        assert!(frames.at("Received").is_some() && frames.at("Not received").is_none());
+        assert!(frames.tool(NOT_SEEN_SEQ, Tool::Dismiss).is_none());
     }
 
     #[test]

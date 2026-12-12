@@ -107,6 +107,7 @@ pub(crate) struct AgentRun {
     last_activity_at: Option<f64>,
     unreported: bool,
     life: Vec<Life>,
+    heard_a_hook: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +153,7 @@ impl AgentRun {
             last_activity_at: None,
             unreported: false,
             life: Vec::new(),
+            heard_a_hook: false,
         }
     }
 
@@ -191,6 +193,18 @@ impl AgentRun {
 
     pub(crate) fn is_shell_hosted(&self) -> bool {
         matches!(self.host, Host::Shell { .. })
+    }
+
+    /// Whether a prompt taken now would be reported to this window: a hook of this agent has reached
+    /// it, and no menu is open that would take the keys.
+    pub(crate) fn reports_prompts(&self) -> bool {
+        self.heard_a_hook
+            && matches!(
+                self.status,
+                AgentStatus::Working
+                    | AgentStatus::Done
+                    | AgentStatus::NeedsYou(Reason::Quiet | Reason::Input | Reason::Attention)
+            )
     }
 
     /// The transcript shows a turn began and no hook said so. Returns whether a turn was opened.
@@ -340,6 +354,7 @@ impl AgentRun {
                 self.note_activity(now);
                 self.host = Host::Pty;
                 self.unreported = false;
+                self.heard_a_hook = true;
                 match (&hook.kind, &hook.message) {
                     (HookKind::TurnFailed(reason), _) => self.detail = Some(reason.clone()),
                     (HookKind::IdleWaiting, _) => {}
@@ -352,6 +367,7 @@ impl AgentRun {
                 self.report.finding = Some(Finding { file, line, blocking, text });
             }
             TabEvent::NoteReply { .. }
+            | TabEvent::Receipt { .. }
             | TabEvent::Progress { .. }
             | TabEvent::Links { .. }
             | TabEvent::Job { .. }

@@ -267,6 +267,21 @@ fn a_background_launch_and_its_task_notification_arrive_as_background_events() {
 }
 
 #[test]
+fn a_prompt_claude_took_arrives_as_a_receipt_with_its_exact_words() {
+    let h = Harness::start();
+    let hook = h.register(7, "a");
+    let mut client = h.client();
+    let text = "line one\n  line two [Image #3]";
+    let wrapped = format!("<pasted_content id=\"01ea\">\n{text}\n</pasted_content id=\"01ea\">\n");
+    for prompt in [text, &wrapped] {
+        let body = json!({"hook_event_name": "UserPromptSubmit", "prompt": prompt}).to_string();
+        client.request("POST", "/hook/claude", Some(&hook.token), &body);
+        assert!(matches!(h.next_event().event, TabEvent::Hook(_)));
+        assert_eq!(h.next_event().event, TabEvent::Receipt { prompt: text.into() });
+    }
+}
+
+#[test]
 fn a_curl_style_hook_post_with_expect_continue_works() {
     let h = Harness::start();
     let hook = h.register(1, "a");

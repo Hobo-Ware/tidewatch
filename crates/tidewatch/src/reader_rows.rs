@@ -13,7 +13,7 @@ use tidewatch_core::user_markup;
 
 use tidewatch_core::sent::{Reason, Record};
 
-use crate::reader_sent::Sent;
+use crate::reader_sent::{OnItsWay, Sent};
 
 pub(crate) const MAX_ROWS: usize = 400;
 const MCP_PREFIX: &str = "mcp__";
@@ -172,6 +172,7 @@ impl Rows {
         match entry.role {
             Role::User => {
                 if let Some(review) = note_paste::parse(&entry.text) {
+                    self.sent.landed(&entry.text);
                     self.add(Kind::Review(review.ids), review.message);
                 } else {
                     let seq = self.add(Kind::User, entry.text);
@@ -250,6 +251,44 @@ impl Rows {
         self.sent.queue(text, at_ms);
         self.settle_sent();
         self.revision += 1;
+    }
+
+    pub(crate) fn expect_receipts(&mut self) {
+        self.sent.expect_receipts();
+    }
+
+    /// `text` is being typed into the agent, which reports it with a receipt once it took it.
+    pub(crate) fn track(&mut self, text: &str, at_ms: i64, record: Option<Record>) {
+        self.sent.track(text, at_ms, record);
+        self.revision += 1;
+    }
+
+    pub(crate) fn entered(&mut self, now_ms: i64) {
+        self.sent.entered(now_ms);
+    }
+
+    pub(crate) fn receipt(&mut self, prompt: &str) {
+        if self.sent.receipt(prompt) {
+            self.revision += 1;
+        }
+    }
+
+    /// Marks the messages whose receipt is overdue and returns when the next one is.
+    pub(crate) fn look_for_overdue(&mut self, now_ms: i64, heard: bool) -> Option<i64> {
+        let (lost, next) = self.sent.look_for_overdue(now_ms, heard);
+        if lost {
+            self.revision += 1;
+        }
+        next
+    }
+
+    pub(crate) fn on_their_way(&self) -> Vec<OnItsWay> {
+        self.sent.on_their_way()
+    }
+
+    pub(crate) fn carry(&mut self, messages: Vec<OnItsWay>) {
+        self.sent.carry(messages);
+        self.settle_sent();
     }
 
     pub(crate) fn said_for(&self, seq: u64) -> Option<&Record> {
