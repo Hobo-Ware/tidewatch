@@ -7,7 +7,6 @@ use std::path::PathBuf;
 
 use stdusk_core::progress::Progress;
 use stdusk_core::terminal::{CmdState, PtyTerm};
-use tidewatch_core::agents::reports_by_hooks;
 use tidewatch_core::events::TabEvent;
 use tidewatch_core::panel_view::Tone;
 use tidewatch_core::progress::State;
@@ -16,6 +15,7 @@ use tidewatch_core::status::{
     AgentStatus, HookEvent, HookKind, ProgressSignal, REST_AFTER_SECS, Reason, StatusTracker,
     TerminalSignal, at_rest,
 };
+use tidewatch_core::support;
 
 use crate::outbox::Screen;
 
@@ -131,7 +131,7 @@ impl AgentRun {
     /// A tab whose worktree is still being made.
     pub(crate) fn setting_up(agent_id: String, now: f64) -> Self {
         let mut tracker = StatusTracker::setting_up(now);
-        tracker.set_hooked(reports_by_hooks(&agent_id));
+        tracker.set_hooked(support::of(&agent_id).turn_events.yes());
         Self {
             agent_id,
             notes_file: None,
@@ -327,7 +327,7 @@ impl AgentRun {
     }
 
     fn hooked(&self) -> bool {
-        reports_by_hooks(&self.agent_id)
+        support::of(&self.agent_id).turn_events.yes()
     }
 
     pub(crate) fn note_activity(&mut self, now: f64) {

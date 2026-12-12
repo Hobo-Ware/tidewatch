@@ -10,6 +10,7 @@ use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::clock::now_ms;
 use tidewatch_core::paths::sent_file_beside;
 use tidewatch_core::sent::{self, Reason, Record, because};
+use tidewatch_core::support;
 use tidewatch_core::transcript::Source;
 
 use crate::delivery_card::Delivery;
@@ -136,8 +137,9 @@ pub(crate) fn type_message(
     record: Option<Record>,
     now: f64,
 ) {
-    let claude = agent.filter(|agent| agent.reader.source() == Some(Source::Claude));
-    let pieces = match claude {
+    let with_receipts =
+        agent.filter(|agent| support::of_source(agent.reader.source()).receipts.yes());
+    let pieces = match with_receipts {
         Some(agent) => {
             if !typing::runs_in_the_cli(text) {
                 agent.reader.rows.track(text, now_ms(), record);

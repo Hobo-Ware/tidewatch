@@ -27,7 +27,7 @@ use kelp_core::review::Comment;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::agents::{Level, asks_by_itself};
+use crate::agents::Level;
 use crate::dead_tools;
 use crate::events::TabEvent;
 use crate::extra_worktree;
@@ -39,6 +39,7 @@ use crate::progress_mcp;
 use crate::question::{self, AskReply, Question, Reply};
 use crate::question_words;
 use crate::services_mcp::{self, Action};
+use crate::support;
 
 /// The protocol revision Tidewatch answers with when the client asks for one it does not know.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -105,7 +106,7 @@ pub struct Offer<'a> {
 impl Offer<'_> {
     /// Why the tab may not call `tool`, or `None` when it may.
     fn refusal(self, tool: &str) -> Option<&'static str> {
-        (tool == question::TOOL_NAME && asks_by_itself(self.agent)).then_some(
+        (tool == question::TOOL_NAME && support::of(self.agent).own_questions.yes()).then_some(
             "`ask_user` is not offered to this CLI: it has a question tool of its own. Ask with that.",
         )
     }

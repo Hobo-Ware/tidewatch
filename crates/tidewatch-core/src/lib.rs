@@ -133,6 +133,7 @@ pub mod statusline;
 pub mod statusline_run;
 pub mod strays;
 pub mod subagents;
+pub mod support;
 pub mod tab_name;
 pub mod task_folder;
 pub mod text;

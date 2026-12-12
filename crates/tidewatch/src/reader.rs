@@ -14,6 +14,7 @@ use tidewatch_core::question::{AskReply, Question};
 use tidewatch_core::restore::codex_session_id;
 use tidewatch_core::sent::{self, Record};
 use tidewatch_core::status::HookKind;
+use tidewatch_core::support;
 use tidewatch_core::token_usage::{self, Share, Tally};
 use tidewatch_core::transcript::{Entry, Role, Source};
 use tidewatch_core::transcript_facts::Timed;
@@ -207,7 +208,7 @@ impl Reader {
         let link = Self::first_link(source);
         let started_ms = now_ms();
         let mut rows = Rows::default();
-        if source == Some(Source::Claude) {
+        if support::of_source(source).receipts.yes() {
             rows.expect_receipts();
         }
         Self {

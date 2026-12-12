@@ -133,25 +133,6 @@ fn levels_from(lines: [&str; 5]) -> [Option<Vec<String>>; 5] {
     lines.map(|line| Some(split_line(line)))
 }
 
-/// Whether the CLI asks with a question tool of its own that Tidewatch reads from its session file.
-/// Codex and Gemini have one too, but nothing here reads a call of it, so they keep `ask_user`.
-#[must_use]
-pub fn asks_by_itself(id: &str) -> bool {
-    id == "claude"
-}
-
-/// Whether the CLI has tools to schedule its own wake-up (Claude Code's `CronCreate`, `Monitor`
-/// and background calls).
-#[must_use]
-pub fn wakes_itself(id: &str) -> bool {
-    id == "claude"
-}
-
-#[must_use]
-pub fn reports_by_hooks(id: &str) -> bool {
-    matches!(id, "claude" | "codex" | "gemini" | "copilot")
-}
-
 fn builtin_agents() -> Vec<Agent> {
     vec![
         Agent {
@@ -743,28 +724,5 @@ mod tests {
         ));
         assert_eq!(table.get("claude").unwrap().bin, "/opt/claude/bin/claude");
         assert!(table.get("claude").unwrap().verified);
-    }
-
-    #[test]
-    fn only_the_four_wired_clis_report_by_hooks() {
-        for id in ["claude", "codex", "gemini", "copilot"] {
-            assert!(reports_by_hooks(id), "{id}");
-        }
-        assert!(!reports_by_hooks("aider"));
-        assert!(!reports_by_hooks(""));
-    }
-
-    #[test]
-    fn only_claude_asks_with_a_tool_tidewatch_reads() {
-        let cases = [
-            ("claude", true),
-            ("codex", false),
-            ("gemini", false),
-            ("copilot", false),
-            ("aider", false),
-        ];
-        for (id, want) in cases {
-            assert_eq!(asks_by_itself(id), want, "{id}");
-        }
     }
 }

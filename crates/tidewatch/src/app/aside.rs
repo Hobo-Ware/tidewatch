@@ -8,6 +8,7 @@ use tidewatch_core::aside::{self, Aside, Ask};
 use tidewatch_core::clock::now_ms;
 use tidewatch_core::limited::Cancel;
 use tidewatch_core::paths::asides_file_beside;
+use tidewatch_core::support;
 
 use super::Tidewatch;
 use crate::aside_model::{Asides, Click};
@@ -78,7 +79,7 @@ impl Tidewatch {
     fn aside_command(&self, tab: u64, question: &str) -> Result<Ask, &'static str> {
         let saved = self.saved_agent(tab).ok_or("This tab has no conversation to ask")?;
         let agent = self.catalog.agent(&saved.agent).ok_or("Agents are still loading")?;
-        if !aside::supported(agent) {
+        if !support::of_agent(agent).just_ask.yes() {
             return Err("Just ask works with Claude Code only");
         }
         let session_id = saved.session_id.ok_or("This tab has no conversation to ask")?;

@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::agents::{Agent, Wiring};
 use crate::limited::{self, Cancel, Options};
 
 const LIMIT: Duration = Duration::from_secs(180);
@@ -20,12 +19,6 @@ const FRAME: &str = "(A side question from the owner. You are a read-only copy o
 made only to answer it: the agent itself goes on with its work and sees neither the question nor \
 your answer. Answer in a few short sentences from what you know and can read, and do not go on with \
 the work.)";
-
-/// Whether the agent's CLI can answer from a copy of its conversation.
-#[must_use]
-pub fn supported(agent: &Agent) -> bool {
-    agent.wiring == Wiring::Claude
-}
 
 #[derive(Clone, Debug)]
 pub struct Ask {

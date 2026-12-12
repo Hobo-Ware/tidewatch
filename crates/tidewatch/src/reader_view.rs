@@ -61,6 +61,7 @@ use crate::tidewatch_view::{self, Click, Clicked};
 use crate::tokens;
 use crate::turn_view;
 use tidewatch_core::sent::Record;
+use tidewatch_core::support;
 
 /// The side inset every inline item of the left column keeps.
 pub(crate) const INSET: f32 = 14.0;
@@ -692,7 +693,7 @@ pub(crate) fn show(
         }
     }
     if held_h > 0.0 {
-        let note = if facts.working && facts.source == Some(Source::Claude) {
+        let note = if facts.working && support::of_source(facts.source).mid_turn.yes() {
             "Held by Tidewatch \u{b7} sent when Claude's input box is free"
         } else if facts.working {
             "Held by Tidewatch \u{b7} sent when the agent finishes its turn"
