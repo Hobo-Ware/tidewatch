@@ -12,14 +12,16 @@ use tidewatch_core::panel_view::Tone;
 use tidewatch_core::progress::State;
 use tidewatch_core::resume_mode::exit_is_abnormal;
 use tidewatch_core::status::{
-    AgentStatus, HookEvent, HookKind, ProgressSignal, REST_AFTER_SECS, Reason, StatusTracker,
-    TerminalSignal, at_rest,
+    AgentStatus, HookEvent, HookKind, ProgressSignal, REST_AFTER_SECS, Reason, STATUS_QUIET_SECS,
+    StatusTracker, TerminalSignal, TitleSays, at_rest, title_says,
 };
 use tidewatch_core::support;
 
+use crate::long_step::{self, LongStep, Steps};
 use crate::outbox::Screen;
 
 pub(crate) const SETTLE_LOOK_SECS: f64 = 2.0;
+const AT_PROMPT_SECS: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Settle {
@@ -108,6 +110,14 @@ pub(crate) struct AgentRun {
     unreported: bool,
     life: Vec<Life>,
     heard_a_hook: bool,
+    steps: Steps,
+    /// The call the last permission prompt was about.
+    asked_call: Option<String>,
+    /// When the turn last opened or moved on.
+    moved_at: f64,
+    title_at_prompt_since: Option<f64>,
+    interrupted_at: Option<f64>,
+    rest_told: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +164,12 @@ impl AgentRun {
             unreported: false,
             life: Vec::new(),
             heard_a_hook: false,
+            steps: Steps::default(),
+            asked_call: None,
+            moved_at: now,
+            title_at_prompt_since: None,
+            interrupted_at: None,
+            rest_told: false,
         }
     }
 
@@ -176,6 +192,7 @@ impl AgentRun {
     /// The Reader sent the user's answer to a permission prompt.
     pub(crate) fn permission_answered(&mut self, now: f64) {
         self.tracker.on_permission_answered(now);
+        self.moved_at = now;
     }
 
     /// An `ask_user` call waits for the user (`Some(its first question)`) or does not any more.
@@ -221,6 +238,8 @@ impl AgentRun {
             },
             now,
         );
+        self.turn_moved(now);
+        self.steps.clear();
         true
     }
 
@@ -239,7 +258,82 @@ impl AgentRun {
             },
             now,
         );
+        self.steps.clear();
+        self.interrupted_at = None;
         true
+    }
+
+    fn turn_moved(&mut self, now: f64) {
+        self.moved_at = now;
+        self.interrupted_at = None;
+    }
+
+    /// The owner pressed Esc or Stop in this tab.
+    pub(crate) fn interrupted(&mut self, now: f64) {
+        if self.status == AgentStatus::Working {
+            self.interrupted_at = Some(now);
+        }
+    }
+
+    /// When the open turn counts as over though no event ends it, and the rule that says so. Claude
+    /// reports an Esc before its first answer only by its title going back to its prompt's star.
+    /// Other CLIs say nothing of an Esc, so there it takes the owner's Esc and a quiet screen.
+    fn ends_unsaid(&self) -> Option<(f64, &'static str)> {
+        if self.status != AgentStatus::Working || !self.tracker.turn_open() {
+            return None;
+        }
+        if self.agent_id == "claude" {
+            let since = self.title_at_prompt_since.filter(|since| *since > self.moved_at)?;
+            return Some((since + AT_PROMPT_SECS, "title at prompt"));
+        }
+        let pressed = self.interrupted_at?;
+        let printed = self.tracker.inputs().process.last_output_at.unwrap_or(pressed);
+        Some((printed.max(pressed) + STATUS_QUIET_SECS, "quiet after Esc"))
+    }
+
+    /// Closes a turn that ended with no event (see `ends_unsaid`), and says which rule did.
+    pub(crate) fn settle_unsaid(&mut self, now: f64) -> Option<&'static str> {
+        let (_, rule) = self.ends_unsaid().filter(|(at, _)| now >= *at)?;
+        self.settle_ended_turn(now).then_some(rule)
+    }
+
+    /// The rule that decided what this tab shows now when no event did, told once.
+    pub(crate) fn fallback_rule(&mut self, changed: bool, now: f64) -> Option<&'static str> {
+        if changed {
+            self.rest_told = false;
+            return self.tracker.fallback(now);
+        }
+        if self.rest_told || self.at_rest_status(now) == self.status {
+            return None;
+        }
+        self.rest_told = true;
+        Some("at rest")
+    }
+
+    /// The call that has run for long while the agent works.
+    pub(crate) fn long_step(&self, now: f64) -> Option<LongStep> {
+        self.steps.long(now).filter(|_| self.status == AgentStatus::Working)
+    }
+
+    pub(crate) fn put_long_step_away(&mut self, now: f64) {
+        self.steps.put_away(now);
+    }
+
+    /// Whether the screen should be read for new output of an open call.
+    pub(crate) fn wants_a_look(&self, now: f64) -> bool {
+        self.agent_id == "claude" && self.steps.wants_a_look(now)
+    }
+
+    pub(crate) fn looked(&mut self, screen: long_step::Screen, now: f64) {
+        self.steps.looked(screen, now);
+    }
+
+    /// Opens a turn whose one call has run for `ran` seconds, for a capture.
+    pub(crate) fn show_long_step(&mut self, command: &str, (ran, silent): (f64, f64), now: f64) {
+        let key = format!("Bash\n{command}");
+        self.on_event(TabEvent::Hook(HookEvent::bare(HookKind::TurnStarted)), now);
+        self.steps.began(&key, None, now - ran);
+        self.steps.looked(long_step::Screen::default(), now - silent);
     }
 
     #[cfg(test)]
@@ -257,6 +351,8 @@ impl AgentRun {
         self.notes_file = notes_file;
         self.exited_abnormally = false;
         self.tracker.agent_started(now);
+        self.steps.clear();
+        self.turn_moved(now);
         self.started_at = now;
         self.life.push(Life::Started);
     }
@@ -340,6 +436,9 @@ impl AgentRun {
     }
 
     pub(crate) fn at_rest_status(&self, now: f64) -> AgentStatus {
+        if self.tracker.by_events() {
+            return self.status.clone();
+        }
         at_rest(&self.status, now - self.heard_at())
     }
 
@@ -361,6 +460,7 @@ impl AgentRun {
                     (_, Some(message)) => self.detail = Some(message.clone()),
                     _ => {}
                 }
+                self.follow_steps(&hook.kind, now);
                 self.tracker.on_hook(&hook, now);
             }
             TabEvent::Finding { file, line, blocking, text } => {
@@ -379,6 +479,29 @@ impl AgentRun {
             | TabEvent::Ask { .. }
             | TabEvent::Permission { .. }
             | TabEvent::Services(_) => {}
+        }
+    }
+
+    /// Claude reports a message sent mid-turn as a new turn, though the call goes on: only a turn
+    /// that follows an end or an Esc starts with no open call.
+    fn follow_steps(&mut self, kind: &HookKind, now: f64) {
+        match kind {
+            HookKind::TurnStarted => {
+                if !self.tracker.turn_open() || self.interrupted_at.is_some() {
+                    self.steps.clear();
+                }
+                self.turn_moved(now);
+            }
+            HookKind::ToolStarted { key, id } => {
+                self.steps.began(key, id.as_deref(), now);
+                self.turn_moved(now);
+            }
+            HookKind::ToolFinished { key, id } => self.steps.ended(key, id.as_deref()),
+            HookKind::ToolPermission(key) => self.asked_call = Some(key.clone()),
+            HookKind::TurnDone | HookKind::TurnFailed(_) | HookKind::IdleWaiting => {
+                self.steps.clear();
+            }
+            _ => {}
         }
     }
 
@@ -418,6 +541,12 @@ impl AgentRun {
         self.tracker.on_terminal(TerminalSignal::Progress(progress_signal(snapshot.progress)), now);
         if snapshot.title != self.title_seen {
             self.title_seen = snapshot.title;
+            let says = self.title_seen.as_deref().and_then(|t| title_says(&self.agent_id, t));
+            if says != Some(TitleSays::AtPrompt) {
+                self.title_at_prompt_since = None;
+            } else if self.title_at_prompt_since.is_none() {
+                self.title_at_prompt_since = Some(now);
+            }
             self.tracker.on_terminal(TerminalSignal::TitleChanged, now);
         }
         if snapshot.bell {
@@ -433,6 +562,7 @@ impl AgentRun {
             && self.tracker.inputs().process.alive
         {
             self.tracker.on_exit(Some(code));
+            self.steps.clear();
             self.exited_abnormally = exit_is_abnormal(code);
         }
     }
@@ -458,6 +588,11 @@ impl AgentRun {
             return None;
         }
         let from = std::mem::replace(&mut self.status, next.clone());
+        if from == AgentStatus::NeedsYou(Reason::Permission)
+            && let Some(call) = self.asked_call.take()
+        {
+            self.steps.allowed(&call, now);
+        }
         let finished = matches!(next, AgentStatus::Done | AgentStatus::Failed(_));
         self.finished_at = finished.then_some(now);
         self.changed_at = now;
@@ -466,18 +601,23 @@ impl AgentRun {
 
     /// When the status next changes with no new input, in the egui clock.
     pub(crate) fn next_change_at(&self, now: f64) -> Option<f64> {
+        let working = self.status == AgentStatus::Working;
+        let due = self.steps.next_due(now).filter(|_| working);
+        let unsaid = self.ends_unsaid().map(|(at, _)| at).filter(|at| *at > now);
         let rest =
             matches!(self.status, AgentStatus::Working | AgentStatus::NeedsYou(Reason::Quiet))
                 .then(|| self.heard_at() + REST_AFTER_SECS)
-                .filter(|at| *at > now);
-        [self.tracker.next_change_at(now), rest].into_iter().flatten().min_by(f64::total_cmp)
+                .filter(|at| *at > now && !self.tracker.by_events());
+        [self.tracker.next_change_at(now), rest, due, unsaid]
+            .into_iter()
+            .flatten()
+            .min_by(f64::total_cmp)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tidewatch_core::status::{HookEvent, Reason, STATUS_QUIET_SECS};
 
     fn hook(kind: HookKind, message: Option<&str>) -> TabEvent {
         TabEvent::Hook(HookEvent {
@@ -552,9 +692,8 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_agent_is_at_rest_after_ten_minutes_and_any_sign_of_life_resets_it() {
+    fn a_silent_agent_no_hook_was_heard_from_is_at_rest_after_ten_minutes_and_life_resets_it() {
         let mut run = running(0.0);
-        run.on_event(hook(HookKind::TurnStarted, None), 1.0);
         run.refresh(1.0);
         run.feed(TermSnapshot { progress: Progress::Indeterminate, ..Default::default() }, 1.0);
         run.refresh(1.0);
@@ -565,14 +704,114 @@ mod tests {
         assert_eq!(run.at_rest_status(300.0 + REST_AFTER_SECS - 1.0), AgentStatus::Working);
         assert_eq!(run.at_rest_status(300.0 + REST_AFTER_SECS), AgentStatus::Done);
         assert_eq!(run.next_change_at(400.0), Some(300.0 + REST_AFTER_SECS));
+        assert_eq!(run.fallback_rule(false, 400.0), None);
+        assert_eq!(run.fallback_rule(false, 300.0 + REST_AFTER_SECS), Some("at rest"));
+        assert_eq!(run.fallback_rule(false, 301.0 + REST_AFTER_SECS), None, "told once");
     }
 
     #[test]
-    fn a_spinner_keeps_a_cli_with_no_hooks_busy_but_not_one_that_reports_by_hooks() {
-        for (id, rests) in [("claude", true), ("codex", true), ("aider", false)] {
+    fn a_silent_ten_minute_command_of_a_hooked_agent_still_reads_working() {
+        for id in ["claude", "codex", "aider"] {
             let mut run = AgentRun::setting_up(id.into(), 0.0);
             run.started(None, 0.0);
             run.on_event(hook(HookKind::TurnStarted, None), 1.0);
+            let key = "Bash\nsleep 600".to_owned();
+            run.on_event(hook(HookKind::ToolStarted { key, id: None }, None), 2.0);
+            run.refresh(2.0);
+            assert_eq!(run.next_change_at(3.0), Some(602.0), "{id}: only the long step notice");
+            for at in [30.0, 601.0, 7200.0] {
+                run.refresh(at);
+                assert_eq!(run.status(), &AgentStatus::Working, "{id} at {at}");
+                assert_eq!(run.at_rest_status(at), AgentStatus::Working, "{id} at {at}");
+            }
+            run.on_event(hook(HookKind::TurnDone, None), 7201.0);
+            run.refresh(7201.0);
+            assert_eq!((run.status(), run.long_step(7202.0)), (&AgentStatus::Done, None));
+        }
+    }
+
+    fn titled(title: &str) -> TermSnapshot {
+        TermSnapshot { title: Some(title.into()), activity: true, ..Default::default() }
+    }
+
+    #[test]
+    fn an_esc_before_claudes_first_answer_ends_the_turn_within_two_seconds_by_its_title() {
+        let mut run = running(0.0);
+        run.feed(titled("\u{2733} Claude Code"), 1.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 10.0);
+        run.refresh(10.0);
+        assert_eq!(run.settle_unsaid(15.0), None, "the star from before the turn says nothing");
+        run.feed(titled("\u{25d0} Claude Code"), 10.1);
+        assert_eq!(run.settle_unsaid(30.0), None);
+        run.feed(titled("\u{2733} Claude Code"), 31.0);
+        assert_eq!(run.next_change_at(31.0), Some(32.0));
+        assert_eq!(run.settle_unsaid(31.5), None);
+        assert_eq!(run.settle_unsaid(32.0), Some("title at prompt"));
+        run.refresh(32.0);
+        assert_eq!(run.status(), &AgentStatus::Done);
+        assert_eq!(run.settle_unsaid(40.0), None);
+    }
+
+    #[test]
+    fn claudes_title_changes_nothing_while_a_turn_goes_on_or_a_prompt_waits() {
+        let mut run = running(0.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 1.0);
+        run.feed(titled("\u{2733} x"), 2.0);
+        run.feed(titled("\u{25d1} x"), 2.4);
+        run.refresh(9.0);
+        assert_eq!(run.settle_unsaid(9.0), None, "the next turn began at once");
+        run.feed(titled("\u{2733} x"), 10.0);
+        run.on_event(hook(HookKind::PermissionNeeded, None), 10.2);
+        run.refresh(12.0);
+        assert_eq!(run.settle_unsaid(12.0), None);
+        assert_eq!(run.status(), &AgentStatus::NeedsYou(Reason::Permission));
+    }
+
+    #[test]
+    fn another_cli_settles_after_the_owners_esc_only_once_its_screen_is_quiet() {
+        let mut run = AgentRun::setting_up("gemini".into(), 0.0);
+        run.started(None, 0.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 1.0);
+        run.refresh(1.0);
+        assert_eq!(run.settle_unsaid(500.0), None, "silence alone ends nothing");
+        run.interrupted(500.0);
+        run.feed(TermSnapshot { activity: true, ..Default::default() }, 503.0);
+        assert_eq!(run.settle_unsaid(510.0), None);
+        assert_eq!(run.settle_unsaid(503.0 + STATUS_QUIET_SECS), Some("quiet after Esc"));
+    }
+
+    #[test]
+    fn a_long_step_survives_a_message_sent_mid_turn_and_leaves_out_the_wait_for_the_owner() {
+        let call = || HookKind::ToolStarted { key: "Bash\npytest".into(), id: Some("t".into()) };
+        let mut run = running(0.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 1.0);
+        run.on_event(hook(call(), None), 2.0);
+        run.refresh(2.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 300.0);
+        run.refresh(602.0);
+        assert_eq!(run.long_step(602.0).unwrap().line(), "pytest for 10m");
+        run.on_event(hook(HookKind::TurnDone, None), 700.0);
+        run.on_event(hook(HookKind::TurnStarted, None), 800.0);
+        run.on_event(hook(call(), None), 801.0);
+        run.on_event(hook(HookKind::ToolPermission("Bash\npytest".into()), None), 802.0);
+        run.refresh(802.0);
+        assert_eq!(run.long_step(2000.0), None, "it waits for the owner");
+        run.permission_answered(2000.0);
+        run.refresh(2000.0);
+        assert_eq!(run.long_step(2100.0), None);
+        assert!(run.long_step(2600.0).is_some());
+        run.on_event(
+            hook(HookKind::ToolFinished { key: "x".into(), id: Some("t".into()) }, None),
+            2601.0,
+        );
+        assert_eq!(run.long_step(2601.0), None);
+    }
+
+    #[test]
+    fn a_spinner_keeps_a_cli_with_no_hooks_busy_but_not_one_whose_hooks_were_not_heard() {
+        for (id, rests) in [("claude", true), ("codex", true), ("aider", false)] {
+            let mut run = AgentRun::setting_up(id.into(), 0.0);
+            run.started(None, 0.0);
             run.refresh(1.0);
             for second in 2..=661 {
                 run.feed(TermSnapshot { activity: true, ..Default::default() }, f64::from(second));

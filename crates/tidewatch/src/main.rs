@@ -118,6 +118,8 @@ mod link_text;
 mod link_view;
 mod links;
 mod login_item;
+mod long_step;
+mod long_step_view;
 mod macos;
 mod mascot;
 mod mascot_motion;

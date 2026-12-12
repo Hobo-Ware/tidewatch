@@ -307,7 +307,7 @@ fn stop_goes_out_at_once_between_two_pieces_of_a_message() {
     let text = long_message();
     fleet.broadcast(&[claude], &text);
     fleet.set(claude, AgentStatus::Working);
-    stop(&mut fleet.tabs, &mut fleet.flow, claude);
+    stop(&mut fleet.tabs, &mut fleet.flow, claude, fleet.now);
     fleet.pump_for(3.0);
     let got = fleet.wait_typed(claude, "\r");
     assert_eq!(got.matches('\u{1b}').count(), 1);

@@ -110,7 +110,8 @@ pub struct HookEvent {
 }
 
 impl HookEvent {
-    fn bare(kind: HookKind) -> Self {
+    #[must_use]
+    pub fn bare(kind: HookKind) -> Self {
         Self { kind, session_id: None, transcript_path: None, message: None }
     }
 }
@@ -513,16 +514,7 @@ fn from_hook(hook: &HookState, inputs: &StatusInputs, now: f64) -> AgentStatus {
         HookStatus::Failed(reason) => AgentStatus::Failed(reason.clone()),
         HookStatus::Paused => AgentStatus::Paused,
         HookStatus::Done => AgentStatus::Done,
-        HookStatus::Working => {
-            let busy = inputs.terminal.progress == ProgressSignal::Working;
-            let silent_for = now - process.last_output_at.unwrap_or(hook.at).max(hook.at);
-            let hung = process.silent_for(now) >= BUSY_QUIET_SECS;
-            if (!busy && silent_for >= STATUS_QUIET_SECS) || hung {
-                AgentStatus::NeedsYou(Reason::Quiet)
-            } else {
-                AgentStatus::Working
-            }
-        }
+        HookStatus::Working => AgentStatus::Working,
         HookStatus::NeedsYou(Reason::Permission) if hook.holds_permission() => {
             AgentStatus::NeedsYou(Reason::Permission)
         }
@@ -536,32 +528,78 @@ fn from_hook(hook: &HookState, inputs: &StatusInputs, now: f64) -> AgentStatus {
 }
 
 fn from_signals(inputs: &StatusInputs, now: f64) -> AgentStatus {
+    guess(inputs, now).0
+}
+
+/// What the terminal alone suggests, and the rule that said so.
+fn guess(inputs: &StatusInputs, now: f64) -> (AgentStatus, &'static str) {
     let (terminal, process) = (&inputs.terminal, &inputs.process);
     match terminal.progress {
         ProgressSignal::Working if process.silent_for(now) >= BUSY_QUIET_SECS => {
-            return AgentStatus::NeedsYou(Reason::Quiet);
+            return (AgentStatus::NeedsYou(Reason::Quiet), "busy bar cap");
         }
-        ProgressSignal::Working => return AgentStatus::Working,
-        ProgressSignal::Error => return AgentStatus::Failed("the agent reported an error".into()),
-        ProgressSignal::Paused => return AgentStatus::NeedsYou(Reason::Input),
+        ProgressSignal::Working => return (AgentStatus::Working, "busy bar"),
+        ProgressSignal::Error => {
+            let failed = AgentStatus::Failed("the agent reported an error".into());
+            return (failed, "error bar");
+        }
+        ProgressSignal::Paused => return (AgentStatus::NeedsYou(Reason::Input), "paused bar"),
         ProgressSignal::Off => {}
     }
     let unanswered_bell = terminal
         .bell_at
         .is_some_and(|bell| process.last_output_at.is_none_or(|t| t - bell <= BELL_SETTLE_SECS));
     if unanswered_bell {
-        return AgentStatus::NeedsYou(Reason::Attention);
+        return (AgentStatus::NeedsYou(Reason::Attention), "bell");
     }
     if terminal.title_changed_at.is_some_and(|t| now - t <= ACTIVE_WINDOW_SECS) {
-        return AgentStatus::Working;
+        return (AgentStatus::Working, "title");
     }
     if process.quiet_for(now) >= STATUS_QUIET_SECS {
-        AgentStatus::NeedsYou(Reason::Quiet)
+        (AgentStatus::NeedsYou(Reason::Quiet), "quiet")
     } else {
-        AgentStatus::Working
+        (AgentStatus::Working, "printing")
     }
 }
 
+/// The rule that decided the status at `now` when no event did, for the log that shows which of them
+/// are still used. `None` when a hook, the transcript or the process decided.
+#[must_use]
+pub fn fallback(inputs: &StatusInputs, now: f64) -> Option<&'static str> {
+    if inputs.lifecycle != Lifecycle::Agent || !inputs.process.alive {
+        return None;
+    }
+    match &inputs.hook {
+        None => Some(guess(inputs, now).1),
+        Some(HookState { status: HookStatus::NeedsYou(_), .. })
+            if resolve(inputs, now) == AgentStatus::Working =>
+        {
+            Some("prompt settled")
+        }
+        Some(_) => None,
+    }
+}
+
+/// What Claude Code's window title says: a turning half circle while a turn runs (2.1.346), a star
+/// at its prompt. The only sign of an Esc pressed before the first answer, which no hook and no
+/// transcript line reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleSays {
+    Turning,
+    AtPrompt,
+}
+
+#[must_use]
+pub fn title_says(agent_id: &str, title: &str) -> Option<TitleSays> {
+    match title.chars().next().filter(|_| agent_id == "claude")? {
+        '\u{25d0}'..='\u{25d3}' => Some(TitleSays::Turning),
+        '\u{2733}' => Some(TitleSays::AtPrompt),
+        _ => None,
+    }
+}
+
+/// The status of an agent that has been silent so long that it must be at its prompt. Only for an
+/// agent no hook has been heard from: silence never ends a turn an event opened.
 #[must_use]
 pub fn at_rest(status: &AgentStatus, silent_for: f64) -> AgentStatus {
     match status {
@@ -584,13 +622,6 @@ pub fn next_change(inputs: &StatusInputs, now: f64) -> Option<f64> {
     }
     let (process, terminal) = (&inputs.process, &inputs.terminal);
     let marks: Vec<f64> = match &inputs.hook {
-        Some(HookState { status: HookStatus::Working, at, .. }) => {
-            if terminal.progress == ProgressSignal::Working {
-                vec![busy_cap(process)]
-            } else {
-                vec![process.last_output_at.unwrap_or(*at).max(*at) + STATUS_QUIET_SECS]
-            }
-        }
         Some(hook) if hook.holds_permission() => Vec::new(),
         Some(HookState {
             status: HookStatus::NeedsYou(Reason::Permission | Reason::Question),
@@ -804,6 +835,18 @@ impl StatusTracker {
     #[must_use]
     pub fn status(&self, now: f64) -> AgentStatus {
         resolve(&self.inputs, now)
+    }
+
+    /// Whether events decide the status: a hook of this agent has been heard.
+    #[must_use]
+    pub fn by_events(&self) -> bool {
+        self.inputs.hook.is_some()
+    }
+
+    /// See [`fallback`].
+    #[must_use]
+    pub fn fallback(&self, now: f64) -> Option<&'static str> {
+        fallback(&self.inputs, now)
     }
 
     /// See [`next_change`].
@@ -1350,13 +1393,13 @@ mod tests {
                 want: Working,
             },
             Case {
-                name: "hook working then silence decays to needs you",
+                name: "hook working holds however long the silence",
                 inputs: with(|i| {
                     i.hook = hook(HookKind::TurnStarted, 1.0);
                     i.process.last_output_at = printing(2.0);
                 }),
-                now: 11.0,
-                want: NeedsYou(Reason::Quiet),
+                now: 7200.0,
+                want: Working,
             },
             Case {
                 name: "hook working with progress active never decays",
@@ -2018,13 +2061,12 @@ mod tests {
         let mut working = StatusTracker::agent(0.0);
         working.on_hook(&event(HookKind::TurnStarted), 2.0);
         working.on_output(3.0);
-        assert_eq!(quiet_until_next_change(&working, 4.0), Some(3.0 + STATUS_QUIET_SECS));
-        assert_eq!(working.status(3.0 + STATUS_QUIET_SECS), AgentStatus::NeedsYou(Reason::Quiet));
+        assert_eq!(quiet_until_next_change(&working, 4.0), None);
 
         let mut busy = StatusTracker::agent(0.0);
         busy.on_hook(&event(HookKind::TurnStarted), 2.0);
         busy.on_terminal(TerminalSignal::Progress(ProgressSignal::Working), 2.0);
-        assert_eq!(quiet_until_next_change(&busy, 4.0), Some(2.0 + BUSY_QUIET_SECS));
+        assert_eq!(quiet_until_next_change(&busy, 4.0), None);
 
         let mut prompt = StatusTracker::agent(0.0);
         prompt.on_hook(&event(HookKind::PermissionNeeded), 10.0);
@@ -2048,43 +2090,19 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_progress_bar_holds_working_only_until_the_quiet_cap() {
-        let event = |kind| HookEvent::bare(kind);
-
-        let mut hooked = StatusTracker::agent(0.0);
-        hooked.on_hook(&event(HookKind::TurnStarted), 2.0);
-        hooked.on_terminal(TerminalSignal::Progress(ProgressSignal::Working), 2.0);
-        hooked.on_output(10.0);
-        let cap = 10.0 + BUSY_QUIET_SECS;
-        assert_eq!(hooked.status(cap - 1.0), AgentStatus::Working);
-        assert_eq!(quiet_until_next_change(&hooked, 20.0), Some(cap));
-        assert_eq!(hooked.status(cap), AgentStatus::NeedsYou(Reason::Quiet));
-        hooked.on_output(cap + 1.0);
-        assert_eq!(hooked.status(cap + 2.0), AgentStatus::Working);
-
+    fn a_busy_progress_bar_with_no_hooks_holds_working_only_until_the_quiet_cap() {
         let mut bare = StatusTracker::agent(0.0);
         bare.on_terminal(TerminalSignal::Progress(ProgressSignal::Working), 1.0);
         assert_eq!(bare.next_change_at(2.0), Some(BUSY_QUIET_SECS));
         assert_eq!(bare.status(BUSY_QUIET_SECS - 1.0), AgentStatus::Working);
         assert_eq!(bare.status(BUSY_QUIET_SECS), AgentStatus::NeedsYou(Reason::Quiet));
-    }
-
-    #[test]
-    fn a_hook_counts_as_hearing_from_the_agent_for_the_quiet_cap() {
-        let mut busy = StatusTracker::agent(0.0);
-        busy.on_hook(&HookEvent::bare(HookKind::TurnStarted), 2.0);
-        busy.on_terminal(TerminalSignal::Progress(ProgressSignal::Working), 2.0);
-        let started = HookKind::ToolStarted { key: "Bash\nsleep".into(), id: None };
-        busy.on_hook(&HookEvent::bare(started), 1000.0);
-        assert_eq!(busy.next_change_at(1001.0), Some(1000.0 + BUSY_QUIET_SECS));
-        assert_eq!(busy.status(BUSY_QUIET_SECS + 1.0), AgentStatus::Working);
-        assert_eq!(busy.status(1000.0 + BUSY_QUIET_SECS), AgentStatus::NeedsYou(Reason::Quiet));
+        bare.on_output(BUSY_QUIET_SECS + 1.0);
+        assert_eq!(bare.status(BUSY_QUIET_SECS + 2.0), AgentStatus::Working);
     }
 
     fn spinning(hooked: bool) -> StatusTracker {
         let mut tracker = StatusTracker::agent(0.0);
         tracker.set_hooked(hooked);
-        tracker.on_hook(&HookEvent::bare(HookKind::TurnStarted), 2.0);
         tracker.on_terminal(TerminalSignal::Progress(ProgressSignal::Working), 2.0);
         let mut at = 3.0;
         while at < BUSY_QUIET_SECS + 60.0 {
@@ -2095,20 +2113,72 @@ mod tests {
     }
 
     #[test]
-    fn a_spinner_on_a_hooked_cli_still_reaches_the_quiet_cap() {
-        let tracker = spinning(true);
+    fn a_spinner_on_a_hooked_cli_not_heard_yet_still_reaches_the_quiet_cap() {
+        let mut tracker = spinning(true);
+        tracker.on_transcript(2.0);
         let cap = 2.0 + BUSY_QUIET_SECS;
         assert_eq!(tracker.status(cap - 1.0), AgentStatus::Working);
         assert_eq!(tracker.status(cap), AgentStatus::NeedsYou(Reason::Quiet));
         assert_eq!(tracker.next_change_at(10.0), Some(cap));
+        tracker.on_transcript(1500.0);
+        assert_eq!(tracker.status(cap), AgentStatus::Working);
+        assert_eq!(tracker.status(1500.0 + BUSY_QUIET_SECS), AgentStatus::NeedsYou(Reason::Quiet));
     }
 
     #[test]
-    fn a_transcript_line_keeps_a_hooked_cli_past_the_quiet_cap() {
-        let mut tracker = spinning(true);
-        tracker.on_transcript(1500.0);
-        assert_eq!(tracker.status(2.0 + BUSY_QUIET_SECS), AgentStatus::Working);
-        assert_eq!(tracker.status(1500.0 + BUSY_QUIET_SECS), AgentStatus::NeedsYou(Reason::Quiet));
+    fn once_a_hook_is_heard_silence_never_ends_the_turn_and_a_stop_ends_it_at_once() {
+        for busy in [ProgressSignal::Off, ProgressSignal::Working] {
+            let mut tracker = spinning(true);
+            tracker.on_terminal(TerminalSignal::Progress(busy), 2.0);
+            tracker.on_hook(&HookEvent::bare(HookKind::TurnStarted), 2.0);
+            let started = HookKind::ToolStarted { key: "Bash\nsleep 600".into(), id: None };
+            tracker.on_hook(&HookEvent::bare(started), 3.0);
+            assert_eq!(tracker.status(603.0), AgentStatus::Working, "{busy:?}");
+            assert_eq!(tracker.status(10.0 * BUSY_QUIET_SECS), AgentStatus::Working, "{busy:?}");
+            assert_eq!((tracker.next_change_at(4.0), tracker.fallback(603.0)), (None, None));
+            tracker.on_hook(&HookEvent::bare(HookKind::TurnDone), 604.0);
+            assert_eq!(tracker.status(604.0), AgentStatus::Done, "{busy:?}");
+        }
+    }
+
+    #[test]
+    fn the_log_names_the_rule_that_decided_only_when_no_event_did() {
+        let signal = |signal| {
+            let mut tracker = StatusTracker::agent(0.0);
+            tracker.on_terminal(signal, 1.0);
+            tracker
+        };
+        let cases = [
+            (StatusTracker::agent(0.0), 2.0, Some("printing")),
+            (StatusTracker::agent(0.0), 9.0, Some("quiet")),
+            (signal(TerminalSignal::Bell), 2.0, Some("bell")),
+            (signal(TerminalSignal::TitleChanged), 1.5, Some("title")),
+            (signal(TerminalSignal::Progress(ProgressSignal::Working)), 2.0, Some("busy bar")),
+            (StatusTracker::shell(), 2.0, None),
+        ];
+        for (tracker, at, want) in cases {
+            assert_eq!(tracker.fallback(at), want);
+        }
+        let mut prompt = StatusTracker::agent(0.0);
+        prompt.on_hook(&HookEvent::bare(HookKind::PermissionNeeded), 10.0);
+        assert_eq!(prompt.fallback(11.0), None);
+        prompt.on_output(14.0);
+        assert_eq!(prompt.fallback(14.1), Some("prompt settled"));
+    }
+
+    #[test]
+    fn only_claudes_title_says_whether_a_turn_runs() {
+        let cases = [
+            ("claude", "\u{25d0} Fix the login", Some(TitleSays::Turning)),
+            ("claude", "\u{25d1} Fix the login", Some(TitleSays::Turning)),
+            ("claude", "\u{2733} Fix the login", Some(TitleSays::AtPrompt)),
+            ("claude", "Fix the login", None),
+            ("claude", "", None),
+            ("codex", "\u{2733} Fix the login", None),
+        ];
+        for (agent, title, want) in cases {
+            assert_eq!(title_says(agent, title), want, "{agent} {title}");
+        }
     }
 
     #[test]

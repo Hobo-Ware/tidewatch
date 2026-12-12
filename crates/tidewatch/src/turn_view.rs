@@ -15,6 +15,7 @@ use tidewatch_core::branch_files::FileStat;
 use crate::brand;
 use crate::emoji_motion;
 use crate::job_model::clock_label;
+use crate::long_step::LongStep;
 use crate::progress_ring::paint_spinner;
 use crate::reader_chat_view::{
     self, AVATAR_GAP, LIVE_H, META_GAP, META_H, OUTER, Scene, agent_markdown, agent_width,
@@ -317,7 +318,9 @@ fn live_pill(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], group: &Group, colum
         _ => None,
     });
     let waiting = scene.waiting && tool.is_some_and(|tool| !tool.done);
+    let long = scene.long_step.filter(|_| !waiting);
     let (lead, lead_ink) = match tool {
+        _ if long.is_some() => ("Running".to_owned(), brand::orange()),
         _ if waiting => ("Waiting for permission".to_owned(), brand::orange()),
         Some(tool) => (reader_turns::live_verb(tool.kind).to_owned(), brand::teal_text()),
         None => ("Working".to_owned(), brand::teal_text()),
@@ -326,8 +329,10 @@ fn live_pill(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], group: &Group, colum
         let line = split_label(&tool.label, scene.root);
         format!("{}{}", line.dir, line.leaf)
     });
-    let elapsed =
-        group.started_ms.map(|from| reader_turns::duration_label((scene.now_ms - from).max(0)));
+    let command = long.map(|long| long.what.clone()).or(command);
+    let of_turn =
+        || group.started_ms.map(|from| reader_turns::duration_label((scene.now_ms - from).max(0)));
+    let elapsed = long.map(LongStep::timer).or_else(of_turn);
     let painter = ui.painter().clone();
     let font = body(TEXT_SECONDARY);
     let dot = painter.layout_no_wrap(" \u{b7} ".to_owned(), font.clone(), brand::faint());
@@ -351,10 +356,11 @@ fn live_pill(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], group: &Group, colum
         pos2(row.left(), row.center().y - Size::Compact.height() / 2.0),
         vec2(width, Size::Compact.height()),
     );
-    let line = if waiting { brand::orange().gamma_multiply(0.5) } else { brand::item_line() };
+    let loud = waiting || long.is_some();
+    let line = if loud { brand::orange().gamma_multiply(0.5) } else { brand::item_line() };
     painter.rect_stroke(pill, CornerRadius::same(255), Stroke::new(1.0, line), StrokeKind::Inside);
     let time = ui.input(|input| input.time);
-    let spin_ink = if waiting { brand::orange() } else { brand::teal() };
+    let spin_ink = if loud { brand::orange() } else { brand::teal() };
     paint_spinner(
         &painter,
         pos2(pill.left() + pad + SPIN / 2.0, pill.center().y),

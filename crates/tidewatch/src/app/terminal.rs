@@ -226,6 +226,13 @@ impl Tidewatch {
                     {
                         agent.resume_note = None;
                         agent.base_note = None;
+                        let stops = |input: &egui::InputState| {
+                            input.key_pressed(egui::Key::Escape)
+                                || (input.modifiers.ctrl && input.key_pressed(egui::Key::C))
+                        };
+                        if ui.input(stops) {
+                            agent.run.interrupted(now);
+                        }
                     }
                     copied = out.is_some_and(|out| out.copied.is_some());
                 }

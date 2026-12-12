@@ -27,6 +27,7 @@ use crate::job_model::clock_label;
 use crate::light::{self, Lift};
 use crate::link_text::{Laid, Text};
 use crate::links;
+use crate::long_step::LongStep;
 use crate::me_face;
 use crate::pictures::{self, Source};
 use crate::progress_ring::paint_spinner;
@@ -47,6 +48,8 @@ const USER_SHARE: f32 = 0.62;
 const AGENT_SHARE: f32 = 0.82;
 const AVATAR: f32 = 32.0;
 pub(crate) const AVATAR_GAP: f32 = 12.0;
+/// Where the agent's text starts, beside its face.
+pub(crate) const TEXT_LEFT: f32 = AVATAR + AVATAR_GAP;
 pub(crate) const META_H: f32 = 16.0;
 const QUEUED_OPACITY: f32 = 0.55;
 const QUEUED_SPIN: f32 = 11.0;
@@ -83,6 +86,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) fresh_after_ms: Option<i64>,
     /// A tool call waits for the user's permission.
     pub(crate) waiting: bool,
+    /// The running call that has run for long.
+    pub(crate) long_step: Option<&'a LongStep>,
     /// Set in a sub-agent's chat: who wrote its prompt.
     pub(crate) parent: Option<Parent<'a>>,
 }

@@ -83,6 +83,8 @@ pub(crate) struct TabExtras<'a> {
     pub(crate) avatar: Option<Arc<Avatar>>,
     pub(crate) can_draw: bool,
     pub(crate) line: String,
+    /// One command has run for long: an orange dot takes the place of the status.
+    pub(crate) long: bool,
     /// The lead job's share done and whether it stalled, drawn as a ring at the row's end.
     pub(crate) ring: Option<(f32, bool)>,
 }
@@ -146,7 +148,7 @@ impl Tidewatch {
         let today = Today { on: self.overview, line: self.today_line(), needs: &needs };
         let now_ms = wall_ms() as i64;
         let table = self.catalog.table();
-        let extras = |id| self.row_extras(id, now_ms, table);
+        let extras = |id| self.row_extras(id, (now, now_ms), table);
         let mut out = ListOut::default();
         egui::Panel::left("chat-list")
             .exact_size(LIST_W)
@@ -257,7 +259,7 @@ impl Tidewatch {
     fn row_extras<'s>(
         &'s self,
         id: u64,
-        now_ms: i64,
+        (now, now_ms): (f64, i64),
         table: &'s tidewatch_core::agents::AgentTable,
     ) -> TabExtras<'s> {
         let agent = self.tabs.agent(id);
@@ -275,7 +277,9 @@ impl Tidewatch {
         });
         let plan = self.progress.ledger(id).and_then(|known| short_position(&known.ledger));
         let job_line = board.and_then(|board| lane_line(board, now_ms, job_agent));
-        let line = row_line([telling.then(|| status.clone()), plan, job_line], status);
+        let long = agent.and_then(|agent| agent.run.long_step(now)).map(|long| long.line());
+        let said = long.clone().or_else(|| telling.then(|| status.clone()));
+        let line = row_line([said, plan, job_line], status);
         TabExtras {
             tip: Some(Box::new(move || TabTip {
                 ring: self
@@ -292,6 +296,7 @@ impl Tidewatch {
             avatar: self.avatar_live.get(id).cloned(),
             can_draw,
             line,
+            long: long.is_some(),
             ring: job.map(|job| (job.fraction, job.stalled)),
         }
     }
@@ -573,7 +578,7 @@ where
     let tab = &inputs.tabs.items()[index];
     let agent = tab.pane.agent.as_ref();
     let draft = matches!(tab.pane.body, Body::Draft(_));
-    let TabExtras { tip, avatar, can_draw, line, ring } =
+    let TabExtras { tip, avatar, can_draw, line, long, ring } =
         agent.map_or_default(|_| (inputs.extras)(tab.id));
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let resp = ui.interact(rect, Id::new(("chat-row", tab.id)), Sense::click_and_drag());
@@ -624,6 +629,8 @@ where
             ink,
         );
         close = close_resp.on_hover_text(format!("Close ({})", Command::CloseTab.keys())).clicked();
+    } else if long {
+        painter.circle_filled(side.center(), status_view::DOT / 2.0, brand::orange());
     } else if let Some((fraction, stalled)) = ring {
         paint_ring(&painter, side.center(), fraction, stalled);
     } else if let Some(agent) = agent {

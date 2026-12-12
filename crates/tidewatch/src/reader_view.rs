@@ -33,6 +33,8 @@ use crate::held_view;
 use crate::job_model::clock_label;
 use crate::light::{self, Lift};
 use crate::permission_card::{self, PermissionClick};
+use crate::long_step::LongStep;
+use crate::long_step_view;
 use crate::pr_card_model::CardAction;
 use crate::pr_cards_view::{self, Data as PrData, Heights as PrHeights};
 use crate::pr_timeline::{self, Place};
@@ -108,6 +110,8 @@ pub(crate) struct ViewState {
     body_h: f32,
     seen_rows: u64,
     pub(crate) fresh_after_ms: Option<i64>,
+    /// The call that has run for long, as of this frame.
+    pub(crate) long_step: Option<LongStep>,
     stick_pending: bool,
     last_pass: Option<u64>,
     #[cfg(test)]
@@ -141,6 +145,7 @@ impl Default for ViewState {
             held_edit: None,
             focus_held_edit: false,
             pastes: None,
+            long_step: None,
             ghost: Ghost::default(),
             review: review_view::CardState::default(),
             agents_folded: crate::subagents_glue::fake_folded(),
@@ -397,6 +402,10 @@ pub(crate) enum Action {
     /// Type the keys of this answer into the agent's prompt.
     Answer(Answer),
     SwitchToTerminal,
+    /// Show the terminal with the output of the call that has run for long.
+    SeeOutput,
+    /// Put this question about the running call in the reply box.
+    AskAside(String),
     Review(ReviewAction),
     /// A click on a pull request card.
     Pr(CardAction),
@@ -949,6 +958,7 @@ fn transcript(
         pastes,
         fresh_after_ms,
         asides,
+        long_step,
         ..
     } = state;
     let Some((_, _, layout)) = turns.as_ref() else { return };
@@ -961,6 +971,7 @@ fn transcript(
         now_ms: now_ms(),
         fresh_after_ms: *fresh_after_ms,
         waiting,
+        long_step: long_step.as_ref().filter(|_| !waiting),
         parent,
     };
     let ready_card = !running && live_seq.is_none() && !waiting && parent.is_none();
@@ -1232,6 +1243,16 @@ fn transcript(
                 }
             }
             let time = ui.input(|i| i.time);
+            if let Some(long) = scene.long_step.filter(|long| long.row) {
+                let drawn = ui.horizontal(|ui| {
+                    ui.add_space(INSET + reader_chat_view::TEXT_LEFT);
+                    ui.vertical(|ui| {
+                        ui.set_width(reader_chat_view::agent_width(width));
+                        long_step_view::row(ui, long)
+                    })
+                });
+                actions.extend(drawn.inner.inner);
+            }
             for (n, queued) in rows.queued().enumerate() {
                 let standing = queued.standing(now_ms());
                 if queued.record.as_ref().is_some_and(Record::quiet) && !standing.needs_the_owner()
@@ -2966,16 +2987,20 @@ mod tests {
         }
 
         fn click(&mut self, rows: &Rows, at: egui::Pos2) {
+            self.click_during(rows, Turn::Finished, at);
+        }
+
+        fn click_during(&mut self, rows: &Rows, turn: Turn, at: egui::Pos2) {
             let button = |pressed| Event::PointerButton {
                 pos: at,
                 button: egui::PointerButton::Primary,
                 pressed,
                 modifiers: Modifiers::NONE,
             };
-            self.run(rows, Turn::Finished, vec![Event::PointerMoved(at)]);
-            self.run(rows, Turn::Finished, vec![button(true)]);
-            self.run(rows, Turn::Finished, vec![button(false)]);
-            self.run(rows, Turn::Finished, vec![]);
+            self.run(rows, turn, vec![Event::PointerMoved(at)]);
+            self.run(rows, turn, vec![button(true)]);
+            self.run(rows, turn, vec![button(false)]);
+            self.run(rows, turn, vec![]);
         }
     }
 
@@ -3201,6 +3226,43 @@ mod tests {
         }
         assert!(frames.at("src/auth.rs").is_some(), "the call it is on");
         assert!(drawn(&frames, "\u{b7} working"));
+    }
+
+    #[test]
+    fn a_long_step_times_its_command_on_the_pill_and_offers_three_ways_on() {
+        use crate::long_step_view::{ASK, OUTPUT, STOP};
+        let long = LongStep {
+            what: "pytest tests/import".into(),
+            short: "pytest".into(),
+            is_command: true,
+            ran_secs: 860.0,
+            silent_secs: Some(680.0),
+            row: true,
+        };
+        let rows = notes_turn(&["Running the tests."], "Started.", true);
+        let mut frames = Frames::new();
+        frames.state.long_step = Some(long.clone());
+        show_turn(&mut frames, &rows, Turn::Running);
+        for text in [&long.sentence(), "Running", "pytest tests/import", "this command 14m 20s"] {
+            assert!(frames.at(text).is_some(), "{text}: {:?}", frames.shapes);
+        }
+        let cases = [
+            (ASK, Action::AskAside(long.question())),
+            (OUTPUT, Action::SeeOutput),
+            (STOP, Action::Stop),
+        ];
+        for (label, want) in cases {
+            frames.actions.clear();
+            let at = frames.at(label).expect(label);
+            frames.click_during(&rows, Turn::Running, at);
+            assert_eq!(frames.actions, [want], "{label}");
+        }
+        frames.state.long_step = Some(LongStep { row: false, ..long });
+        show_turn(&mut frames, &rows, Turn::Running);
+        assert!(frames.at(ASK).is_none() && frames.at("this command 14m 20s").is_some());
+        frames.state.long_step = None;
+        show_turn(&mut frames, &rows, Turn::Running);
+        assert!(frames.at("this command 14m 20s").is_none());
     }
 
     #[test]

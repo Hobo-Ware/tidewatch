@@ -8,7 +8,7 @@ use tidewatch_core::panel_view::Tone;
 use tidewatch_core::progress::State;
 use tidewatch_core::status::{AgentStatus, Reason};
 
-const DOT: f32 = 8.0;
+pub(crate) const DOT: f32 = 8.0;
 const PULSE_HZ: f64 = 0.8;
 const PULSE_LOW: f32 = 0.45;
 

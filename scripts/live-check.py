@@ -30,6 +30,7 @@ ENTER_DELAY = 0.5
 HOOKS = ["UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Stop"]
 ALLOWED_BY_HOOK = "touch allowed-by-hook.txt"
 INTERRUPT_LINE = "[Request interrupted by user"
+AT_PROMPT_TITLE = "\u2733"
 
 
 def record_hook(folder):
@@ -64,6 +65,7 @@ class Claude:
         env = clean_env()
         env |= {"TERM": "xterm-256color", "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE": "1"}
         self.screen = b""
+        self.esc_after = -1
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(cwd)
@@ -116,6 +118,14 @@ class Claude:
         self.pump(ENTER_DELAY)
         self.write(b"\r")
 
+    def press_esc(self):
+        self.esc_after = len(self.events())
+        self.write(ESC)
+
+    def at_prompt(self):
+        titles = re.findall(rb"\x1b\]0;([^\x07\x1b]*)", self.screen)
+        return bool(titles) and titles[-1].decode(errors="ignore").startswith(AT_PROMPT_TITLE)
+
     def prompts(self):
         return [row["payload"].get("prompt", "") for row in self.events("UserPromptSubmit")]
 
@@ -136,14 +146,14 @@ class Claude:
         return sum(INTERRUPT_LINE in text for text in texts)
 
     def settle(self, seconds=90):
-        """Waits until no hook has fired for a few seconds after a Stop."""
+        """Waits until no hook has fired for a few seconds after a Stop or an Esc."""
         end = time.time() + seconds
         seen, since = -1, time.time()
         while time.time() < end:
             events = self.events()
             if len(events) != seen:
                 seen, since = len(events), time.time()
-            over = not events or events[-1]["payload"]["hook_event_name"] == "Stop"
+            over = len(events) in (0, self.esc_after) or events[-1]["payload"]["hook_event_name"] == "Stop"
             if over and time.time() - since > 3:
                 return
             self.pump(0.2)
@@ -213,9 +223,22 @@ def check_esc_writes_the_interrupt_line(claude):
         return False
     claude.pump(6)
     events, before = len(claude.events()), claude.interrupts()
-    claude.write(ESC)
+    claude.press_esc()
     claude.pump(2)
     return len(claude.events()) == events and claude.interrupts() == before + 1
+
+
+def check_early_esc_shows_in_the_title(claude):
+    """Esc before the first answer is told by the title alone: its spinner becomes the star"""
+    prompts = len(claude.prompts())
+    claude.send("Think hard, then write a 600 word story about a hen. Use no tools.")
+    if not claude.wait("UserPromptSubmit", prompts + 1):
+        return False
+    claude.pump(0.4)
+    was_at_prompt = claude.at_prompt()
+    claude.press_esc()
+    claude.pump(1.5)
+    return not was_at_prompt and claude.at_prompt()
 
 
 def check_permission_hook_answers(claude):
@@ -301,6 +324,7 @@ CHECKS = [
     check_picture_path_becomes_a_picture,
     check_receipt_mid_turn,
     check_esc_writes_the_interrupt_line,
+    check_early_esc_shows_in_the_title,
     check_permission_hook_answers,
     check_copy_leaves_the_session_alone,
     check_resume_keeps_the_conversation,
