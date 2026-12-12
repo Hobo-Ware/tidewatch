@@ -28,6 +28,7 @@ use crate::stopped_view;
 use crate::terminal_font::InUse;
 use crate::{layout, reader_glue};
 use tidewatch_core::status::AgentStatus;
+use tidewatch_core::support;
 
 const MOST_PRS: usize = 3;
 const CAUGHT_H: f32 = 72.0;
@@ -418,6 +419,19 @@ impl Tidewatch {
                     .partition(|action| restart && matches!(action, Action::Resume));
                 if !restarts.is_empty() {
                     self.restart_agent(active_id, ctx);
+                }
+                let copies = self
+                    .tabs
+                    .agent(active_id)
+                    .is_some_and(|agent| support::of_source(agent.reader.source()).just_ask.yes());
+                let (step_asks, asked): (Vec<_>, Vec<_>) = asked
+                    .into_iter()
+                    .partition(|action| copies && matches!(action, Action::AskAside(_)));
+                for action in step_asks {
+                    if let Action::AskAside(question) = action {
+                        self.ask_aside(active_id, &question, ctx);
+                        reader_glue::put_long_step_away(&mut self.tabs, active_id, now);
+                    }
                 }
                 let toast =
                     reader_glue::apply(asked, &mut self.tabs, active_id, &mut self.flow, ctx, now);

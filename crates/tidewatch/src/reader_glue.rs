@@ -614,7 +614,7 @@ pub(crate) fn apply(
                 continue;
             }
             Action::AskAside(question) => {
-                ask_aside(tabs, tab, &question, ctx);
+                ask_in_the_reply_box(tabs, tab, &question, ctx);
                 put_long_step_away(tabs, tab, now);
                 continue;
             }
@@ -728,6 +728,9 @@ fn offer_reply(
         .get(tab)
         .and_then(|found| found.pane.agent.as_ref())
         .is_some_and(|agent| support::of_source(agent.reader.source()).mid_turn.yes());
+    if mid_turn && starts_up(tabs, tab, now) {
+        return Offer::Wait;
+    }
     let send = if mid_turn { Send::reply(text).mid_turn() } else { Send::reply(text) };
     let screen = match tabs.get(tab) {
         Some(_) if !mid_turn || *status != AgentStatus::Working => Screen::Free,
@@ -736,6 +739,14 @@ fn offer_reply(
         None => Screen::Free,
     };
     flow.outbox.offer(tab, &send, Some(status), screen, now)
+}
+
+/// Whether the tab's Claude was just started again and its input box does not show yet.
+fn starts_up(tabs: &Tabs<Pane<PtyTerm>>, tab: u64, now: f64) -> bool {
+    tabs.get(tab).is_some_and(|found| {
+        let starting = found.pane.agent.as_ref().is_some_and(|agent| agent.run.is_starting(now));
+        starting && flow_glue::screen_of(found, Some(&AgentStatus::Done), true) == Screen::NoBox
+    })
 }
 
 /// A message the owner sent. It goes at once when the agent can take it. Claude Code takes it
@@ -906,13 +917,13 @@ fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64, now: f64) {
 }
 
 /// A question about what the agent does right now. It waits in the reply box: the owner sends it.
-pub(crate) fn ask_aside(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, question: &str, ctx: &Context) {
+fn ask_in_the_reply_box(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, question: &str, ctx: &Context) {
     if let Some(agent) = tabs.agent_mut(tab) {
         agent.reader.view.prefill(ctx, question);
     }
 }
 
-fn put_long_step_away(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, now: f64) {
+pub(crate) fn put_long_step_away(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64, now: f64) {
     if let Some(agent) = tabs.agent_mut(tab) {
         agent.run.put_long_step_away(now);
     }
@@ -2195,6 +2206,24 @@ mod tests {
         assert_eq!(queued(&mut tabs, id), 1);
         assert_eq!(*tabs.agent_mut(id).unwrap().run.status(), AgentStatus::Working);
         assert!(flow.enter_pending(id));
+    }
+
+    #[test]
+    fn a_message_to_a_claude_that_starts_again_waits_for_its_input_box_or_half_a_minute() {
+        for (box_shows, at) in [(true, 3.0), (false, 31.5)] {
+            let (mut tabs, id, mut flow) = agent_in(AgentStatus::Done);
+            show_screen(&mut tabs, id, idle_pty());
+            tabs.agent_mut(id).unwrap().run.waits_for_its_box(1.0);
+            say(&mut tabs, &mut flow, id, "go on", 1.5);
+            release(&mut tabs, &mut flow, 2.0);
+            assert_eq!(held(&mut tabs, id), ["go on"]);
+            if box_shows {
+                show_screen(&mut tabs, id, claude_box("", Screen::Free));
+            }
+            release(&mut tabs, &mut flow, at);
+            assert_eq!(held(&mut tabs, id), Vec::<String>::new(), "box {box_shows}");
+            assert!(flow.enter_pending(id));
+        }
     }
 
     #[test]

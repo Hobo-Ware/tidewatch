@@ -22,6 +22,7 @@ use crate::outbox::Screen;
 
 pub(crate) const SETTLE_LOOK_SECS: f64 = 2.0;
 const AT_PROMPT_SECS: f64 = 1.0;
+const STARTING_SECS: f64 = 30.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Settle {
@@ -117,7 +118,10 @@ pub(crate) struct AgentRun {
     moved_at: f64,
     title_at_prompt_since: Option<f64>,
     interrupted_at: Option<f64>,
-    rest_told: bool,
+    rest_told_at: Option<f64>,
+    /// When the process of a resumed conversation started: until its input box shows, text typed
+    /// into it can be lost.
+    starting_at: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +173,8 @@ impl AgentRun {
             moved_at: now,
             title_at_prompt_since: None,
             interrupted_at: None,
-            rest_told: false,
+            rest_told_at: None,
+            starting_at: None,
         }
     }
 
@@ -300,13 +305,13 @@ impl AgentRun {
     /// The rule that decided what this tab shows now when no event did, told once.
     pub(crate) fn fallback_rule(&mut self, changed: bool, now: f64) -> Option<&'static str> {
         if changed {
-            self.rest_told = false;
+            self.rest_told_at = None;
             return self.tracker.fallback(now);
         }
-        if self.rest_told || self.at_rest_status(now) == self.status {
+        if self.rest_told_at.is_some() || self.at_rest_status(now) == self.status {
             return None;
         }
-        self.rest_told = true;
+        self.rest_told_at = Some(now);
         Some("at rest")
     }
 
@@ -386,6 +391,14 @@ impl AgentRun {
     pub(crate) fn resumed(&mut self, now: f64) {
         self.tracker.agent_resumed(now);
         self.life.push(Life::Resumed);
+    }
+
+    pub(crate) fn waits_for_its_box(&mut self, now: f64) {
+        self.starting_at = Some(now);
+    }
+
+    pub(crate) fn is_starting(&self, now: f64) -> bool {
+        self.starting_at.is_some_and(|at| now - at < STARTING_SECS)
     }
 
     /// The tab never got an agent: it shows this error as its status.
