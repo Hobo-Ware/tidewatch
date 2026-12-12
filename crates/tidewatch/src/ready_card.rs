@@ -8,6 +8,7 @@ use tidewatch_core::branch_files::FileStat;
 use tidewatch_core::text::plural;
 
 use crate::brand;
+use crate::light;
 use crate::preview_model::{self, Source};
 use crate::reader_turns::{self, Group};
 use crate::reader_view::{ellipsized, item_frame};
@@ -157,7 +158,7 @@ fn button(ui: &mut Ui, open: &Open, main: bool, files: &[FileStat]) -> bool {
 pub(crate) fn show(ui: &mut Ui, ready: &Ready, files: &[FileStat], column: f32) -> bool {
     let mut picked = None;
     let width = column.min(MAX_W) - 2.0 * f32::from(PAD) - 2.0;
-    item_frame().inner_margin(Margin::same(PAD)).show(ui, |ui| {
+    light::lit_frame(ui, item_frame().inner_margin(Margin::same(PAD)), |ui| {
         ui.set_width(width);
         ui.spacing_mut().item_spacing = vec2(BUTTON_GAP, BUTTON_GAP);
         ui.vertical(|ui| {

@@ -24,6 +24,7 @@ use crate::code_block::{self, Look};
 use crate::emoji_motion;
 use crate::emoji_text;
 use crate::job_model::clock_label;
+use crate::light::{self, Lift};
 use crate::link_text::{Laid, Text};
 use crate::links;
 use crate::me_face;
@@ -372,12 +373,15 @@ fn user_bubble(
                     vec2(max_w, META_H),
                 );
                 ui.set_opacity(dim);
+                let mut light_slot = None;
+                let shadow_slot = ui.painter().add(egui::Shape::Noop);
                 let bubble = Frame::new()
                     .fill(user_fill())
                     .stroke(Stroke::new(1.0, brand::user_line()))
                     .corner_radius(USER_RADIUS)
                     .inner_margin(USER_PAD)
                     .show(ui, |ui| {
+                        light_slot = Some(ui.painter().add(egui::Shape::Noop));
                         let room = max_w - f32::from(USER_PAD.left + USER_PAD.right) - 2.0;
                         if let Some(pairs) = question::parse_answers(&row.text) {
                             answers_block(ui, &pairs, room, row.seq);
@@ -440,6 +444,12 @@ fn user_bubble(
                             }
                         });
                     });
+                let shadow = light::shadow(Lift::Card).as_shape(bubble.response.rect, USER_RADIUS);
+                ui.painter().set(shadow_slot, shadow);
+                if let Some(slot) = light_slot {
+                    let inside = bubble.response.rect.shrink(1.0);
+                    ui.painter().set(slot, light::tint(inside, 15.0, brand::teal(), 0.10));
+                }
                 if let Voice::Told(record) = voice {
                     caption(ui, record, max_w);
                 }
@@ -773,8 +783,9 @@ fn pill(ui: &mut Ui, verb: &str, command: Option<&str>, waiting: bool, max_w: f3
     let painter = ui.painter();
     let radius = CornerRadius::same(crate::screen_kit::Size::Tag.radius());
     painter.rect_filled(body_rect, radius, fill);
+    painter.add(light::tint(body_rect, body_rect.height() / 2.0, ink, 0.10));
     painter.rect_stroke(body_rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
-    painter.circle_filled(pos2(body_rect.left() + 12.0 + 4.0, body_rect.center().y), 4.0, ink);
+    light::dot(painter, pos2(body_rect.left() + 12.0 + 4.0, body_rect.center().y), 3.5, ink);
     let mut x = body_rect.left() + lead;
     painter.galley(
         pos2(x, body_rect.center().y - verb_galley.size().y / 2.0),
@@ -1144,6 +1155,7 @@ mod tests {
             .collect();
         let inside = shapes
             .iter()
+            .filter(|shape| !matches!(shape, Shape::Mesh(_)))
             .map(Shape::visual_bounding_rect)
             .filter(|rect| rect.top() > bubble.top() && rect.bottom() < bubble.bottom())
             .collect();
@@ -1334,7 +1346,11 @@ mod tests {
         let bubble = shapes
             .iter()
             .find_map(|shape| match shape {
-                Shape::Rect(rect) if rect.corner_radius == USER_RADIUS => Some(rect.rect),
+                Shape::Rect(rect)
+                    if rect.blur_width == 0.0 && rect.corner_radius == USER_RADIUS =>
+                {
+                    Some(rect.rect)
+                }
                 _ => None,
             })
             .expect("the bubble is drawn");
@@ -1557,7 +1573,11 @@ mod tests {
             .shapes
             .iter()
             .find_map(|shape| match shape {
-                Shape::Rect(rect) if rect.corner_radius == USER_RADIUS => Some(rect.rect),
+                Shape::Rect(rect)
+                    if rect.blur_width == 0.0 && rect.corner_radius == USER_RADIUS =>
+                {
+                    Some(rect.rect)
+                }
                 _ => None,
             })
             .expect("the bubble is drawn");

@@ -16,6 +16,7 @@ use tidewatch_core::question::{Question, QuestionOption, Select};
 use crate::brand;
 use crate::choice::{CHAT_LABEL, Route};
 use crate::composer::{self, Draft, Mode, Spec};
+use crate::light::{self, Lift};
 use crate::question_card::{Card, CardKey, Effect, MAX_KEYED, Row};
 use crate::reader_rows::{Asked, QuestionRow};
 use crate::reader_view::{INSET, ellipsized};
@@ -47,7 +48,8 @@ const ANSWER_ROW_PAD_X: i8 = 14;
 const ANSWER_ROW_PAD_Y: i8 = 12;
 pub(crate) const FOLDED_H: f32 = 44.0;
 const FOLDED_RADIUS: u8 = 12;
-const FOLDED_BAR: f32 = 3.0;
+const FOLDED_LINE: f32 = 0.45;
+const ROW_LIGHT: f32 = 0.10;
 const FOLDED_PAD: f32 = 14.0;
 const FOLDED_GAP: f32 = 12.0;
 const FOLDED_MIN_TEXT: f32 = 96.0;
@@ -149,7 +151,7 @@ pub(crate) fn card_frame(top: i8, bottom: i8) -> Frame {
 }
 
 fn paint_dot(painter: &Painter, at: Pos2, color: Color32) {
-    painter.circle_filled(at, DOT / 2.0, color);
+    light::dot(painter, at, DOT / 2.0, color);
 }
 
 fn paint_key_badge(painter: &Painter, right_top: Pos2, text: &str) {
@@ -278,6 +280,11 @@ fn paint_mark(painter: &Painter, at: Pos2, mark: Mark, selected: bool) {
 }
 
 fn paint_row_box(painter: &Painter, rect: Rect, selected: bool, cursor: bool) {
+    if selected {
+        let light =
+            light::tint(rect.shrink(1.0), f32::from(ROW_RADIUS) - 1.0, brand::teal(), ROW_LIGHT);
+        painter.add(light);
+    }
     let line = match (selected, cursor) {
         (true, _) => brand::teal(),
         (false, true) => brand::soft().gamma_multiply(0.5),
@@ -887,23 +894,12 @@ fn folded_line(
     }
     let line = line.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
     let painter = ui.painter().clone();
-    let radius = CornerRadius::same(FOLDED_RADIUS);
-    painter.rect(
-        region,
-        radius,
-        brand::item(),
-        Stroke::new(1.0, brand::item_line()),
-        StrokeKind::Inside,
-    );
-    let bar = Rect::from_min_size(region.min, vec2(FOLDED_BAR, region.height()));
-    painter.with_clip_rect(bar).rect_filled(region, radius, brand::orange());
+    let inks = (brand::card(), brand::orange().gamma_multiply(FOLDED_LINE));
+    light::raised(&painter, region, FOLDED_RADIUS, inks, Lift::Card);
+    light::wash(&painter, region, FOLDED_RADIUS, brand::orange());
     let mid = region.center().y;
-    paint_dot(
-        &painter,
-        pos2(region.left() + FOLDED_BAR + FOLDED_PAD + DOT / 2.0, mid),
-        brand::orange(),
-    );
-    let text_left = region.left() + FOLDED_BAR + FOLDED_PAD + DOT + 8.0;
+    paint_dot(&painter, pos2(region.left() + FOLDED_PAD + DOT / 2.0, mid), brand::orange());
+    let text_left = region.left() + FOLDED_PAD + DOT + 8.0;
     let button_w = Size::Compact.pad() * 2.0
         + painter
             .layout_no_wrap("Answer".to_owned(), body(Size::Compact.font()), brand::text())

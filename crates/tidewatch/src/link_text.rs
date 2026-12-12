@@ -15,6 +15,7 @@ use egui::{
 use crate::brand;
 use crate::emoji_paint;
 use crate::emoji_text;
+use crate::inline_code;
 use crate::links;
 
 fn link_format(format: &TextFormat) -> TextFormat {
@@ -67,11 +68,12 @@ impl Text {
 
     pub(crate) fn show(self, ui: &mut Ui, id: Id, ink: Color32, wrap: TextWrapMode) -> Response {
         let Self { job, spans } = self;
-        let label = Label::new(emoji_text::slot_job(ui.ctx(), job.clone()))
-            .selectable(true)
-            .wrap_mode(wrap);
+        let mut laid_job = emoji_text::slot_job(ui.ctx(), job.clone());
+        let plates = inline_code::take(&mut laid_job);
+        let label = Label::new(laid_job).selectable(true).wrap_mode(wrap);
         let (pos, galley, response) = label.layout_in_ui(ui);
         if ui.is_rect_visible(response.rect) {
+            ui.painter().add(inline_code::shape(&plates, &galley, pos));
             LabelSelectionState::label_text_selection(
                 ui,
                 &response,

@@ -20,7 +20,7 @@ use crate::composer_md::{self, Look, Shown, Tint};
 use crate::emoji_paint;
 use crate::emoji_pick::{self, Hit, MAX_ROWS, Query, Usage};
 use crate::emoji_view;
-use crate::light;
+use crate::light::{self, Lift};
 use crate::reader_chat_view::BODY_PX;
 use crate::reader_view::INSET;
 use crate::recall::Recall;
@@ -542,7 +542,9 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
         let measured = measure(ui, text, room.width(), (room.height(), mode, stop, account), &lit);
         let Fit { box_h, pad_y, .. } = measured.fit;
         let boxed = Rect::from_min_size(room.min, vec2(room.width(), box_h));
+        let under = ui.painter().add(Shape::Noop);
         let background = ui.painter().add(Shape::Noop);
+        let over = ui.painter().add(Shape::Noop);
         let ring = ui.painter().add(Shape::Noop);
         let whole = ui.interact(boxed, id.with("box"), Sense::click());
         let edge = send_edge();
@@ -688,21 +690,21 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
         }
         let dropping = crate::file_drop::hovering(ui.ctx());
         let line = if has_focus || dropping { brand::teal() } else { brand::field_line() };
-        let radius = CornerRadius::same(RADIUS);
+        let fill = if dropping {
+            brand::card().lerp_to_gamma(brand::teal(), DROP_FILL)
+        } else {
+            brand::card()
+        };
+        let warm = light::ease(ui.ctx(), id.with("focus-light"), has_focus || dropping);
+        let corner = CornerRadius::same(RADIUS);
+        let shadow = light::shadow(Lift::Card).as_shape(boxed, corner);
+        let glow = light::glow_shape(boxed, RADIUS, brand::teal(), 0.8 * warm);
+        ui.painter().set(under, Shape::Vec(vec![shadow.into(), glow]));
         ui.painter().set(
             background,
-            RectShape::new(
-                boxed,
-                radius,
-                if dropping {
-                    brand::card().lerp_to_gamma(brand::teal(), DROP_FILL)
-                } else {
-                    brand::card()
-                },
-                Stroke::new(BORDER, line),
-                StrokeKind::Inside,
-            ),
+            RectShape::new(boxed, corner, fill, Stroke::new(BORDER, line), StrokeKind::Inside),
         );
+        ui.painter().set(over, light::lit(boxed, f32::from(RADIUS)));
         if has_focus || dropping {
             let (width, alpha) = if dropping { DROP_RING } else { FOCUS_RING };
             ui.painter().set(

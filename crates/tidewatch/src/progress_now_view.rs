@@ -2,11 +2,12 @@
 //! rows the timeline shows under the lit step: stuck jobs in orange, the wait line, running and
 //! finished jobs.
 
-use egui::{CornerRadius, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
+use egui::{CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::brand;
 use crate::job_model::{BarCard, Card, Segment, SegmentsCard, StalledCard};
 use crate::job_view;
+use crate::light::{self, Lift};
 use crate::link_text::Text;
 use crate::panel_blocks;
 use crate::progress_blocks::Column;
@@ -26,7 +27,7 @@ const JOB_BAR_H: f32 = 5.0;
 const JOB_GAP: f32 = 8.0;
 const SEGMENT_GAP: f32 = 3.0;
 const QUIET_H: f32 = 20.0;
-const STUCK_EDGE: f32 = 2.0;
+const STUCK_RADIUS: u8 = 10;
 const STUCK_PAD_X: f32 = 10.0;
 const STUCK_PAD_Y: f32 = 8.0;
 const STUCK_GAP: f32 = 10.0;
@@ -161,7 +162,7 @@ fn jobs_label(ui: &mut Ui, column: Column, age: &str) {
 /// A job that stopped moving: an orange left edge, orange text and a small ghost button.
 fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
     let button_w = button_width(ui, ASK_TO_CHECK, Size::Compact);
-    let inner_w = (column.width - STUCK_EDGE - 2.0 * STUCK_PAD_X).max(MIN_TEXT_W);
+    let inner_w = (column.width - 2.0 * STUCK_PAD_X).max(MIN_TEXT_W);
     let beside = inner_w - button_w - STUCK_GAP >= MIN_STUCK_TEXT_W;
     let room = if beside { inner_w - button_w - STUCK_GAP } else { inner_w };
     let mut run = Text::new();
@@ -175,19 +176,10 @@ fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
     };
     let (rect, _) =
         ui.allocate_exact_size(vec2(column.width, content_h + 2.0 * STUCK_PAD_Y), Sense::hover());
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(8),
-        brand::struggle_fill(),
-        Stroke::new(1.0, brand::struggle_line()),
-        StrokeKind::Inside,
-    );
-    let edge = Rect::from_min_max(
-        pos2(rect.left(), rect.top() + 4.0),
-        pos2(rect.left() + STUCK_EDGE, rect.bottom() - 4.0),
-    );
-    ui.painter().rect_filled(edge, CornerRadius::same(1), brand::orange());
-    let left = rect.left() + STUCK_EDGE + STUCK_PAD_X;
+    let inks = (brand::struggle_fill(), brand::struggle_line());
+    light::raised(ui.painter(), rect, STUCK_RADIUS, inks, Lift::Card);
+    light::wash(ui.painter(), rect, STUCK_RADIUS, brand::orange());
+    let left = rect.left() + STUCK_PAD_X;
     let top = rect.top() + STUCK_PAD_Y;
     let text_top = if beside { top + (content_h - text.size().y) / 2.0 } else { top };
     let text_h = text.size().y;
@@ -281,11 +273,7 @@ fn bar_row(ui: &mut Ui, column: Column, bar: &BarCard) {
     painter.rect_filled(track, radius, brand::item_line());
     let fill = track.width() * bar.fraction.clamp(0.0, 1.0);
     if fill > 0.0 {
-        painter.rect_filled(
-            Rect::from_min_size(track.min, vec2(fill, JOB_BAR_H)),
-            radius,
-            brand::teal(),
-        );
+        light::bar(painter, Rect::from_min_size(track.min, vec2(fill, JOB_BAR_H)), brand::teal());
     }
     let tip: Vec<&str> =
         [bar.detail.as_str(), bar.stats.as_str()].into_iter().filter(|t| !t.is_empty()).collect();

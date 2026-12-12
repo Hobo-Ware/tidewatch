@@ -30,6 +30,7 @@ use crate::choice::Route;
 use crate::composer::{self, Draft, Outcome, Spec};
 use crate::held_view;
 use crate::job_model::clock_label;
+use crate::light::{self, Lift};
 use crate::permission_card::{self, PermissionClick};
 use crate::pr_card_model::CardAction;
 use crate::pr_cards_view::{self, Data as PrData, Heights as PrHeights};
@@ -61,13 +62,11 @@ use tidewatch_core::sent::Record;
 
 /// The side inset every inline item of the left column keeps.
 pub(crate) const INSET: f32 = 14.0;
-const CARD_RADIUS: u8 = 8;
+const CARD_RADIUS: u8 = 10;
 const OVERSCAN: f32 = 600.0;
 const QUEUED_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 const STRIP_H: f32 = 48.0;
 const AGENTS_SHARE: f32 = 0.4;
-const BAR_W: f32 = 2.0;
-const BAR_INSET: f32 = 7.0;
 const JUMP_W: f32 = 140.0;
 const JUMP_H: f32 = Size::Compact.height();
 const JUMP_STRIP: f32 = JUMP_H + 12.0;
@@ -442,19 +441,9 @@ pub(crate) fn item_frame() -> Frame {
 
 /// Paints `rect` as an inline item; a hot one (hovered) takes the stronger line.
 pub(crate) fn paint_item(painter: &Painter, rect: Rect, hot: bool) {
-    let line = if hot { brand::field_line() } else { brand::item_line() };
-    let radius = CornerRadius::same(CARD_RADIUS);
-    painter.rect_filled(rect, radius, brand::item());
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, line), StrokeKind::Inside);
-}
-
-/// The short accent bar on the left edge of an inline item that needs attention.
-pub(crate) fn paint_bar(painter: &Painter, rect: Rect, color: Color32) {
-    let bar = Rect::from_min_max(
-        rect.left_top() + vec2(0.0, BAR_INSET),
-        rect.left_bottom() + vec2(BAR_W, -BAR_INSET),
-    );
-    painter.rect_filled(bar, CornerRadius::same(1), color);
+    let (line, lift) =
+        if hot { (brand::field_line(), Lift::Hover) } else { (brand::item_line(), Lift::Card) };
+    light::raised(painter, rect, CARD_RADIUS, (brand::item(), line), lift);
 }
 
 /// One line of `text` cut with an ellipsis to fit `max_w`.
@@ -1464,7 +1453,7 @@ fn prompt_strip(
     }
     let card = strip.shrink2(vec2(INSET, 4.0));
     paint_item(ui.painter(), card, false);
-    paint_bar(ui.painter(), card, brand::orange());
+    light::wash(ui.painter(), card, CARD_RADIUS, brand::orange());
     let mut buttons = ui.new_child(
         UiBuilder::new()
             .max_rect(card.shrink2(vec2(12.0, 0.0)))
