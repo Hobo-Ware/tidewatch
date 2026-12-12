@@ -1,10 +1,7 @@
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
 
 use super::*;
 use crate::progress::Ledger;
-
-const MINUTE_MS: i64 = 60_000;
 
 #[test]
 fn goal_words_pick_the_icon_of_their_group_and_anything_else_gets_the_generic_one() {
@@ -65,28 +62,17 @@ fn the_color_is_from_the_list_and_stays_the_same_for_the_same_goal() {
 }
 
 #[test]
-fn the_rule_waits_two_minutes_after_the_ask_and_never_touches_a_fixed_or_settled_tab() {
-    let ready = Facts {
-        face: Face::Letter,
-        settled: false,
-        has_words: true,
-        asked_at_ms: Some(10 * MINUTE_MS),
-    };
-    let at = |minutes: i64| 10 * MINUTE_MS + minutes;
+fn the_icon_is_due_at_once_and_never_touches_a_fixed_or_settled_tab() {
+    let ready = Facts { face: Face::Letter, settled: false, has_words: true };
     let cases = [
-        ("right after the ask", ready, at(0), Due::In(WAIT_MS)),
-        ("halfway through the wait", ready, at(WAIT_MS / 2), Due::In(WAIT_MS / 2)),
-        ("just before the wait ends", ready, at(WAIT_MS - 1), Due::In(1)),
-        ("when the wait ends", ready, at(WAIT_MS), Due::Now),
-        ("long after", ready, at(60 * MINUTE_MS), Due::Now),
-        ("a fixed face", Facts { face: Face::Fixed, ..ready }, at(WAIT_MS), Due::Never),
-        ("settled", Facts { settled: true, ..ready }, at(WAIT_MS), Due::Never),
-        ("an icon is there", Facts { face: Face::Picture, ..ready }, at(WAIT_MS), Due::Later),
-        ("no words to pick from", Facts { has_words: false, ..ready }, at(WAIT_MS), Due::Later),
-        ("never asked", Facts { asked_at_ms: None, ..ready }, at(WAIT_MS), Due::Later),
+        ("a letter with words", ready, Due::Now),
+        ("a fixed face", Facts { face: Face::Fixed, ..ready }, Due::Never),
+        ("settled", Facts { settled: true, ..ready }, Due::Never),
+        ("an icon is there", Facts { face: Face::Picture, ..ready }, Due::Later),
+        ("no words to pick from", Facts { has_words: false, ..ready }, Due::Later),
     ];
-    for (what, facts, now, want) in cases {
-        assert_eq!(due(&facts, now), want, "{what}");
+    for (what, facts, want) in cases {
+        assert_eq!(due(&facts), want, "{what}");
     }
 }
 
@@ -103,83 +89,64 @@ fn tab(goal: &str) -> Tab {
     Tab { _dir: dir, notes }
 }
 
-fn ask_at(notes: &Path, ms: i64) {
-    let marker = avatar_asked_file_beside(notes);
-    avatar_store::mark_asked(&marker).unwrap();
-    let at = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap());
-    std::fs::File::options().write(true).open(&marker).unwrap().set_modified(at).unwrap();
-}
-
-const ASKED_MS: i64 = 1_800_000_000_000;
-
 #[test]
-fn before_the_wait_nothing_is_saved_and_after_it_the_picked_icon_is() {
+fn the_picked_icon_is_saved_at_once_and_only_once() {
     let tab = tab("Fix the crash on startup");
-    ask_at(&tab.notes, ASKED_MS);
     let file = avatar_file_beside(&tab.notes);
-
-    assert_eq!(apply(&tab.notes, false, ASKED_MS + WAIT_MS / 2), Outcome::Wait(WAIT_MS / 2));
-    assert!(!file.exists());
-
-    let Outcome::Saved(avatar) = apply(&tab.notes, false, ASKED_MS + WAIT_MS) else {
-        panic!("the icon is due")
-    };
+    let Outcome::Saved(avatar) = apply(&tab.notes, false, None) else { panic!("the icon is due") };
     assert_eq!(Some(avatar.clone()), face("Fix the crash on startup"));
     assert_eq!(avatar.reason, REASON);
     assert_eq!(avatar_store::load(&file), Some(avatar));
-    assert_eq!(apply(&tab.notes, false, ASKED_MS + 10 * WAIT_MS), Outcome::Never);
+    assert_eq!(apply(&tab.notes, false, None), Outcome::Never);
 }
 
 #[test]
 fn an_icon_the_agent_set_is_never_replaced_and_a_later_one_replaces_the_fallback() {
     let tab = tab("Fix the crash on startup");
-    ask_at(&tab.notes, ASKED_MS);
     let file = avatar_file_beside(&tab.notes);
     let own = face("Release it").unwrap();
     let own = Avatar { reason: "the agent's own".into(), ..own };
     avatar_store::save(&file, &own).unwrap();
-    assert_eq!(apply(&tab.notes, false, ASKED_MS + 5 * WAIT_MS), Outcome::Later);
+    assert_eq!(apply(&tab.notes, false, None), Outcome::Later);
     assert_eq!(avatar_store::load(&file), Some(own.clone()));
 
     avatar_store::clear(&file).unwrap();
-    assert!(matches!(apply(&tab.notes, false, ASKED_MS + 5 * WAIT_MS), Outcome::Saved(_)));
+    assert!(matches!(apply(&tab.notes, false, None), Outcome::Saved(_)));
     avatar_store::save(&file, &own).unwrap();
-    assert_eq!(apply(&tab.notes, false, ASKED_MS + 6 * WAIT_MS), Outcome::Never);
+    assert_eq!(apply(&tab.notes, false, None), Outcome::Never);
     assert_eq!(avatar_store::load(&file), Some(own));
 }
 
 #[test]
-fn a_fixed_face_a_settled_tab_a_tab_never_asked_and_a_tab_with_no_goal_get_nothing() {
-    let later = ASKED_MS + 5 * WAIT_MS;
-
+fn a_fixed_face_a_settled_tab_and_a_tab_with_no_words_get_nothing() {
     let fixed = tab("Fix the crash");
-    ask_at(&fixed.notes, ASKED_MS);
-    assert_eq!(apply(&fixed.notes, true, later), Outcome::Never);
+    assert_eq!(apply(&fixed.notes, true, None), Outcome::Never);
 
     let letter = tab("Fix the crash");
-    ask_at(&letter.notes, ASKED_MS);
     settle(&letter.notes).unwrap();
-    assert_eq!(apply(&letter.notes, false, later), Outcome::Never);
+    assert_eq!(apply(&letter.notes, false, Some("Fix the crash")), Outcome::Never);
 
-    let never_asked = tab("Fix the crash");
-    assert_eq!(apply(&never_asked.notes, false, later), Outcome::Later);
+    let wordless = tab("");
+    avatar_store::mark_asked(&avatar_asked_file_beside(&wordless.notes)).unwrap();
+    assert_eq!(apply(&wordless.notes, false, Some("  ")), Outcome::Later);
 
-    let no_goal = tab("");
-    ask_at(&no_goal.notes, ASKED_MS);
-    assert_eq!(apply(&no_goal.notes, false, later), Outcome::Later);
-
-    for tab in [fixed, letter, never_asked, no_goal] {
+    for tab in [fixed, letter, wordless] {
         assert!(!avatar_file_beside(&tab.notes).exists());
     }
 }
 
 #[test]
-fn with_no_goal_yet_the_icon_is_picked_from_the_message_the_ask_went_with() {
-    let tab = tab("");
-    let marker = avatar_asked_file_beside(&tab.notes);
-    avatar_store::mark_asked_for(&marker, "Fix the crash on startup").unwrap();
-    let at = SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ASKED_MS).unwrap());
-    std::fs::File::options().write(true).open(&marker).unwrap().set_modified(at).unwrap();
+fn with_no_goal_yet_the_icon_is_picked_from_the_first_message_the_app_or_the_marker_holds() {
     let want = face("Fix the crash on startup").unwrap();
-    assert_eq!(apply(&tab.notes, false, ASKED_MS + WAIT_MS), Outcome::Saved(want));
+    let seen = tab("");
+    let words = Some("Fix the crash on startup");
+    assert_eq!(apply(&seen.notes, false, words), Outcome::Saved(want.clone()));
+
+    let marked = tab("");
+    let marker = avatar_asked_file_beside(&marked.notes);
+    avatar_store::mark_asked_for(&marker, "Fix the crash on startup").unwrap();
+    assert_eq!(apply(&marked.notes, false, None), Outcome::Saved(want.clone()));
+
+    let with_goal = tab("Fix the crash on startup");
+    assert_eq!(apply(&with_goal.notes, false, Some("hello")), Outcome::Saved(want));
 }

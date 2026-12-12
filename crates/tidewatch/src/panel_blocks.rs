@@ -10,6 +10,7 @@ use tidewatch_core::panel_event::{Source, StepBy};
 use tidewatch_core::panel_state::{CheckSeen, MarkSeen};
 use tidewatch_core::panel_view::{PanelView, Quiet, ReportMark, Why};
 use tidewatch_core::progress::Mark;
+use tidewatch_core::status::{AgentStatus, Reason};
 
 use crate::brand;
 use crate::job_model::clock_label;
@@ -28,6 +29,28 @@ pub(crate) fn age_text(now_ms: i64, at_ms: i64) -> String {
         3_600..86_400 => format!("{}h ago", secs / 3_600),
         _ => format!("{}d ago", secs / 86_400),
     }
+}
+
+/// How far the agent's work must run past its report before the panel says the plan is behind.
+const BEHIND_MS: i64 = 60_000;
+
+/// `Plan updated 12 min ago`, when the agent worked after it saved the plan.
+fn behind_text(view: &PanelView, saved_ms: i64, now_ms: i64) -> Option<String> {
+    let works = match view.status {
+        AgentStatus::Working => true,
+        AgentStatus::NeedsYou(Reason::Quiet) => view.turn.running,
+        _ => false,
+    };
+    let worked_ms = if works { Some(now_ms) } else { view.turn.ended_ms };
+    worked_ms.filter(|at| at - saved_ms >= BEHIND_MS)?;
+    let mins = (now_ms - saved_ms) / 60_000;
+    let ago = match mins {
+        0..60 => format!("{mins} min"),
+        60..1_440 => format!("{} h", mins / 60),
+        1_440..2_880 => "1 day".to_owned(),
+        _ => format!("{} days", mins / 1_440),
+    };
+    Some(format!("Plan updated {ago} ago"))
 }
 
 pub(crate) fn quiet_text(since_ms: i64, zone: &TimeZone) -> String {
@@ -77,6 +100,7 @@ pub(crate) struct Blocks {
     pub(crate) jobs: Option<String>,
     pub(crate) links: Option<String>,
     pub(crate) since: Option<String>,
+    pub(crate) behind: Option<String>,
 }
 
 /// The newest time a block's own data holds, for a block whose source has not spoken since the app
@@ -105,6 +129,7 @@ impl Blocks {
             jobs: quiet(Block::Jobs, age(ages.jobs.as_ref().map(|age| age.at_ms).or(kept.jobs_ms))),
             links: age(ages.links.as_ref().map(|age| age.at_ms).or(kept.links_ms)),
             since: report_at.and_then(|_| since_text(view.answers, view.since)),
+            behind: report_at.and_then(|at| behind_text(view, at, now_ms)),
         }
     }
 

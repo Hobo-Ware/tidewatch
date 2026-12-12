@@ -761,7 +761,7 @@ fn refresh_line(shared: &Shared, entry: &Entry, payload: &serde_json::Value, why
 /// The answer to a prompt: the refresh line a resume left due when no `SessionStart` took it, what
 /// an update changed for an agent that ran through it, and the repo's services when they changed since the tab last heard. Nothing else rides on a prompt.
 /// The owner's first prompt also writes the avatar marker, which keeps the prompt's text for the
-/// fallback icon and starts its clock; the marker is written first, so a tab whose state folder
+/// fallback icon; the marker is written first, so a tab whose state folder
 /// cannot be written is not marked on every prompt.
 fn prompt_reply(
     shared: &Shared,
@@ -1261,7 +1261,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_prompt_starts_the_fallback_clock_and_carries_no_context() {
+    fn the_first_prompt_is_kept_for_the_fallback_icon_and_carries_no_context() {
         let f = fixture();
         let token = f.register(1, "a");
         let notes = notes_of(&f, &token);

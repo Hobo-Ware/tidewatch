@@ -8,7 +8,7 @@ use crate::agents::Wiring;
 const REPORT_FORMAT: &str = "\
 ## Report
 
-Call `update_progress` once real work starts and again before your final reply. The tool tells you what it needs. Steps are the user's checklist for the whole goal: done and left, each later one with a `when`. {turn_end} Give the first report a `name` and an `icon` for your tab.
+Call `update_progress` once real work starts and again before your final reply. The tool tells you what it needs. Steps are the user's checklist for the whole goal: done and left, each later one with a `when`. {turn_end}Give the first report a `name` and an `icon` for your tab.
 After a context reset, call `get_progress` first. If `update_progress` is missing, look for `mcp__tidewatch__update_progress` with tool search once. If it is still missing, tell the user that Tidewatch reporting is down.
 ";
 
@@ -16,27 +16,25 @@ const MUST_DOS_INTRO: &str = "\
 Must-do steps from the user or this repo. Add each as a step under the stage where it fits. They are a flat list, not stages:
 ";
 
-/// Who answers a turn that ends with no report saved: Claude's Stop hook, or a pasted reminder.
+/// What a turn that ends with no report saved meets: Claude's Stop hook, or nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnEnd {
     SentBack,
-    Reminded,
+    Unchecked,
 }
 
 impl TurnEnd {
     #[must_use]
     pub fn of(wiring: Wiring) -> Self {
-        if wiring == Wiring::Claude { Self::SentBack } else { Self::Reminded }
+        if wiring == Wiring::Claude { Self::SentBack } else { Self::Unchecked }
     }
 
     fn sentence(self) -> &'static str {
         match self {
             Self::SentBack => {
-                "A turn that ends with no report saved in it is sent back to write one."
+                "A turn that ends with no report saved in it is sent back to write one. "
             }
-            Self::Reminded => {
-                "A turn that ends with no report saved in it gets a reminder pasted to you, to write one."
-            }
+            Self::Unchecked => "",
         }
     }
 }
@@ -149,10 +147,9 @@ mod tests {
         assert!(!sent_back.contains("reminder"));
         for wiring in [Wiring::Codex, Wiring::Gemini, Wiring::Copilot] {
             let text = section(None, TurnEnd::of(wiring));
-            assert!(text.contains("gets a reminder pasted to you, to write one."), "{wiring:?}");
-            assert!(!text.contains("sent back"), "{wiring:?}");
+            assert!(!text.contains("A turn that ends") && !text.contains("remind"), "{wiring:?}");
         }
-        for turn_end in [TurnEnd::SentBack, TurnEnd::Reminded] {
+        for turn_end in [TurnEnd::SentBack, TurnEnd::Unchecked] {
             assert!(!section(None, turn_end).contains("{turn_end}"));
         }
     }
@@ -162,11 +159,7 @@ mod tests {
         let claude = section(None, TurnEnd::of(Wiring::Claude));
         for wiring in [Wiring::Codex, Wiring::Gemini, Wiring::Copilot] {
             let other = section(None, TurnEnd::of(wiring));
-            assert_eq!(
-                other.replace(TurnEnd::Reminded.sentence(), TurnEnd::SentBack.sentence()),
-                claude,
-                "{wiring:?}"
-            );
+            assert_eq!(other, claude.replace(TurnEnd::SentBack.sentence(), ""), "{wiring:?}");
         }
     }
 
@@ -183,7 +176,7 @@ mod tests {
     #[test]
     fn it_is_plain_ascii_and_names_both_tools() {
         for text in
-            [section(None, TurnEnd::SentBack), section(Some("- [ ] a\n"), TurnEnd::Reminded)]
+            [section(None, TurnEnd::SentBack), section(Some("- [ ] a\n"), TurnEnd::Unchecked)]
         {
             assert!(text.is_ascii());
             assert!(text.contains("update_progress"));

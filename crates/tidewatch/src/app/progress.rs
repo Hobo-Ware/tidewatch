@@ -1,7 +1,6 @@
 //! The app's side of the progress ledgers: the agent tabs' facts go to the host each frame, and a
 //! ledger an agent sends is stored and logged.
 
-use tidewatch_core::background;
 use tidewatch_core::job::{Agent, JobBoard};
 use tidewatch_core::progress::Ledger;
 use tidewatch_core::question::{Given, Question, Reply};
@@ -29,7 +28,7 @@ use crate::reader_glue::Opened;
 use crate::status_view::state_of;
 use crate::step_tick;
 use crate::wake::WAKE_SLACK_S;
-use crate::{flow_glue, reader_glue, reader_view};
+use crate::{avatar_glue, flow_glue, reader_glue, reader_view};
 use tidewatch_core::panel_event::{AskKind, Fact, Source as Logged, StepBy};
 use tidewatch_core::panel_rules::ReportDigest;
 use tidewatch_core::panel_view::PanelView;
@@ -132,10 +131,19 @@ impl Tidewatch {
                 Some(job_glue::Facts { id: tab.id, notes_file })
             })
             .collect();
-        self.avatar_live.tick(&facts, ctx);
-        self.avatar_redraws.queue_unreadable(&mut self.avatar_live);
+        let faces: Vec<avatar_glue::Facts<'_>> = self
+            .tabs
+            .items()
+            .iter()
+            .filter_map(|tab| {
+                let agent = tab.pane.agent.as_ref()?;
+                let notes_file = agent.run.notes_file.as_deref()?;
+                Some(avatar_glue::Facts { id: tab.id, notes_file, words: agent.first_words() })
+            })
+            .collect();
+        self.avatar_live.tick(&faces, ctx);
         if let Some(listener) = self.hooks.listener() {
-            listener.exempt_from_avatar_ask(&self.avatar_live.exempt_from_ask(&facts));
+            listener.exempt_from_avatar_ask(&self.avatar_live.exempt_from_ask(&faces));
         }
         let agents: Vec<(u64, Agent)> =
             self.tabs.items().iter().map(|tab| (tab.id, self.job_agent(tab.id))).collect();
@@ -185,33 +193,6 @@ impl Tidewatch {
             let lookup = self.flow.tab(tab.id).and_then(|state| state.pr.pr());
             if let Some(pr) = crate::link_model::own_pr(summary, lookup) {
                 self.link_live.own_pr(tab.id, &pr, now_ms, ctx);
-            }
-        }
-    }
-
-    pub(super) fn drive_background(&mut self, ctx: &egui::Context, now: f64) {
-        let now_ms = wall_ms() as i64;
-        let idle: Vec<u64> = self
-            .tabs
-            .items()
-            .iter()
-            .filter(|tab| {
-                tab.pane
-                    .agent
-                    .as_ref()
-                    .is_some_and(|agent| *agent.run.status() == AgentStatus::Done)
-            })
-            .map(|tab| tab.id)
-            .collect();
-        for tab in idle {
-            let Some(launch) = self.job_live.background_due(tab, true, now_ms) else { continue };
-            let text = background::quiet_text(&launch.command);
-            let send = Send::auto(&text, Said::BackgroundJob, because::BACKGROUND_JOB);
-            match flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now) {
-                Offer::Go | Offer::Wait => {
-                    self.job_live.background_nudged(tab, &launch.tool_use_id);
-                }
-                Offer::Paused | Offer::Saving | Offer::Refuse(_) => {}
             }
         }
     }

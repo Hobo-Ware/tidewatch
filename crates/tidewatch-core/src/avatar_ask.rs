@@ -1,6 +1,6 @@
 //! The ask for an avatar, pasted into an idle agent when the owner clicks Draw avatar or Redraw. A
-//! tab is told about its icon once, in the launch text; whether its first prompt starts the
-//! fallback icon's clock is decided here (pure); the listener reads the facts.
+//! tab is told about its icon once, in the launch text; whether its first prompt is kept for the
+//! fallback icon is decided here (pure); the listener reads the facts.
 
 use crate::agents::Wiring;
 
@@ -26,7 +26,7 @@ pub struct Facts {
     pub asked: bool,
 }
 
-/// Whether the prompt that just arrived starts the tab's fallback icon clock: a letter face, never marked.
+/// Whether the prompt that just arrived is kept for the tab's fallback icon: a letter face, never marked.
 #[must_use]
 pub fn due(facts: &Facts) -> bool {
     facts.face == Face::Letter && !facts.asked

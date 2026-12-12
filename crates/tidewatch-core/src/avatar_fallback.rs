@@ -1,8 +1,7 @@
-//! The icon Tidewatch picks from the goal, or else the owner's first message, when the agent sets
-//! none within 30 seconds of the ask; the agent's own icon replaces it.
+//! The icon Tidewatch picks from the goal, or else the owner's first message, as soon as there is
+//! one; the agent's own icon replaces it.
 
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use crate::avatar::{Avatar, clean};
 use crate::avatar_ask::Face;
@@ -15,9 +14,8 @@ use crate::paths::{
 };
 use crate::progress_store;
 
-pub const WAIT_MS: i64 = 30_000;
 pub const GENERIC: &str = "sparkles";
-pub const REASON: &str = "Picked by Tidewatch from the task: the agent set no icon.";
+pub const REASON: &str = "Picked by Tidewatch from the task, until the agent sets its own.";
 
 /// Goal words and the icon each group stands for, the first group with a match wins, so the
 /// objects come before the verbs.
@@ -81,48 +79,41 @@ pub struct Facts {
     pub face: Face,
     pub settled: bool,
     pub has_words: bool,
-    pub asked_at_ms: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Due {
     Never,
     Later,
-    In(i64),
     Now,
 }
 
-/// Whether the fallback icon is due: never for a fixed face or a settled tab, not yet without an
-/// ask or words to pick from or while an icon is there, and only once [`WAIT_MS`] passed since the ask.
+/// Whether the fallback icon is due: never for a fixed face or a settled tab, not yet without words
+/// to pick from or while an icon is there.
 #[must_use]
-pub fn due(facts: &Facts, now_ms: i64) -> Due {
+pub fn due(facts: &Facts) -> Due {
     if facts.face == Face::Fixed || facts.settled {
         return Due::Never;
     }
-    let (Face::Letter, true, Some(asked)) = (facts.face, facts.has_words, facts.asked_at_ms) else {
-        return Due::Later;
-    };
-    let left = asked.saturating_add(WAIT_MS).saturating_sub(now_ms);
-    if left > 0 { Due::In(left) } else { Due::Now }
+    if facts.face == Face::Letter && facts.has_words { Due::Now } else { Due::Later }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Saved(Avatar),
-    Wait(i64),
     Later,
     Never,
 }
 
 /// Reads the tab's state folder, saves the fallback icon when it is due and says what came of it.
 #[must_use]
-pub fn apply(notes_file: &Path, fixed: bool, now_ms: i64) -> Outcome {
+pub fn apply(notes_file: &Path, fixed: bool, first_words: Option<&str>) -> Outcome {
     let file = avatar_file_beside(notes_file);
-    let marker = avatar_asked_file_beside(notes_file);
     let words = progress_store::load(&progress_file_beside(notes_file))
         .map(|ledger| ledger.goal)
         .filter(|goal| !goal.trim().is_empty())
-        .or_else(|| avatar_store::asked_message(&marker));
+        .or_else(|| first_words.filter(|text| !text.trim().is_empty()).map(str::to_owned))
+        .or_else(|| avatar_store::asked_message(&avatar_asked_file_beside(notes_file)));
     let shown = if fixed {
         Face::Fixed
     } else if avatar_store::load(&file).is_some() {
@@ -134,12 +125,10 @@ pub fn apply(notes_file: &Path, fixed: bool, now_ms: i64) -> Outcome {
         face: shown,
         settled: avatar_fallback_file_beside(notes_file).exists(),
         has_words: words.is_some(),
-        asked_at_ms: modified_ms(&marker),
     };
-    match due(&facts, now_ms) {
+    match due(&facts) {
         Due::Never => Outcome::Never,
         Due::Later => Outcome::Later,
-        Due::In(left) => Outcome::Wait(left),
         Due::Now => {
             let Some(avatar) = words.as_deref().and_then(face) else { return Outcome::Never };
             if settle(notes_file).is_err() || avatar_store::save(&file, &avatar).is_err() {
@@ -153,11 +142,6 @@ pub fn apply(notes_file: &Path, fixed: bool, now_ms: i64) -> Outcome {
 /// No fallback icon for this tab from now on: it got one, or the owner chose the letter.
 pub fn settle(notes_file: &Path) -> std::io::Result<()> {
     write_atomic(&avatar_fallback_file_beside(notes_file), "")
-}
-
-fn modified_ms(file: &Path) -> Option<i64> {
-    let since = std::fs::metadata(file).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
-    i64::try_from(since.as_millis()).ok()
 }
 
 #[cfg(test)]

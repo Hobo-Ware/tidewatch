@@ -81,6 +81,8 @@ pub(crate) struct AgentTab {
     pub(crate) folder_pick: Option<PathBuf>,
     /// What the agent called its tab: the label until the owner renames the session.
     pub(crate) chosen_name: Option<String>,
+    /// The task given at launch or the first message typed in the tab, until the transcript has it.
+    pub(crate) typed_first: Option<String>,
 }
 
 impl AgentTab {
@@ -98,7 +100,13 @@ impl AgentTab {
             base_note: None,
             folder_pick: None,
             chosen_name: None,
+            typed_first: None,
         }
+    }
+
+    /// The owner's first message, as soon as the app has it, whatever the CLI.
+    pub(crate) fn first_words(&self) -> Option<&str> {
+        self.reader.first_message().or(self.typed_first.as_deref())
     }
 
     /// A YOLO agent: its PR watch, due items and delivery act on their own.
@@ -133,6 +141,8 @@ pub(crate) struct Started {
     pub(crate) notes_file: Option<PathBuf>,
     /// The id given to the agent's `--session-id`, when its CLI takes one.
     pub(crate) session_id: Option<String>,
+    /// The task the agent was launched with; none while it waits for its first prompt.
+    pub(crate) task: Option<String>,
     pub(crate) awaiting_prompt: bool,
     /// The agent resumes a saved session and waits at its prompt.
     pub(crate) resumed: bool,
@@ -322,6 +332,7 @@ pub(crate) fn finish_open<T>(
                         base_note: None,
                         folder_pick,
                         chosen_name,
+                        typed_first: started.task,
                     }
                 }),
             };
@@ -387,6 +398,7 @@ mod tests {
             agent_id: "claude".into(),
             notes_file: None,
             session_id: None,
+            task: None,
             awaiting_prompt: false,
             resumed: false,
             prepared: Prepared {
@@ -695,9 +707,12 @@ mod tests {
             let (mut tabs, id) = tabs_with_creating();
             let mut agent = started(&[]);
             agent.awaiting_prompt = awaiting;
+            agent.task = (!awaiting).then(|| "Fix the login".to_owned());
             finish_open(&mut tabs, id, Ok(opened(Some(agent))), 0.0, |_, _| 1);
             let tab = tabs.get_mut(id).unwrap();
-            assert_eq!(tab.pane.agent.as_ref().unwrap().first_prompt, want);
+            let agent = tab.pane.agent.as_ref().unwrap();
+            assert_eq!(agent.first_prompt, want);
+            assert_eq!(agent.first_words(), (!awaiting).then_some("Fix the login"));
         }
     }
 

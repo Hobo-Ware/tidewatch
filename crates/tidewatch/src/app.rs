@@ -31,7 +31,6 @@ mod panes;
 mod pr;
 mod preview;
 mod progress;
-mod report_reminder;
 mod repos;
 mod restart;
 mod restart_agent;
@@ -200,7 +199,6 @@ pub(crate) struct Tidewatch {
     flow: Flow,
     pr: pr_glue::Host,
     github_events: tidewatch_core::github_events::Host,
-    report_reminder: crate::report_reminder::Host,
     progress: progress_glue::Host,
     job_live: job_glue::Host,
     panel: panel_host::Host,
@@ -471,7 +469,6 @@ impl Tidewatch {
             hooks,
             flow,
             pr,
-            report_reminder: crate::report_reminder::Host::new(),
             progress,
             job_live,
             panel,

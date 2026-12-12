@@ -1072,6 +1072,33 @@ fn a_report_the_facts_contradict_is_marked_on_the_goal_row_with_the_count_beside
 }
 
 #[test]
+fn a_plan_the_agent_worked_past_says_when_it_was_updated_in_place_of_its_short_age() {
+    let behind = || Some("Plan updated 12 min ago".to_owned());
+    let mut panel = Panel::new(LONG, 520.0);
+    panel.blocks = Blocks { behind: behind(), ..aged("12m ago") };
+    panel.frame(Vec::new());
+    assert!(panel.drawn("3 of 13 steps done \u{b7} Plan updated 12 min ago"), "{:?}", panel.texts);
+    panel.blocks = Blocks {
+        behind: behind(),
+        turn: Some("no word since 14:02".to_owned()),
+        ..aged("12m ago")
+    };
+    panel.frame(Vec::new());
+    assert!(
+        panel.drawn("3 of 13 steps done \u{b7} no word since 14:02 \u{b7} Plan updated 12 min ago"),
+        "{:?}",
+        panel.texts
+    );
+    for width in [200.0, 280.0, 360.0] {
+        let mut narrow = Panel::new(LONG, width);
+        narrow.blocks =
+            Blocks { behind: behind(), out_of_date: Some(Why::OlderThanTurn), ..aged("12m ago") };
+        narrow.frame(Vec::new());
+        assert_clean(&narrow, width);
+    }
+}
+
+#[test]
 fn the_count_since_reads_short_and_an_answer_count_reads_as_it_is() {
     let cases = [
         ("8 things happened since", "8 since"),

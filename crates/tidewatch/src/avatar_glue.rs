@@ -2,11 +2,10 @@
 //! appears, replaced when the agent sends its own, and cleared by Use letter.
 //!
 //! An avatar that fails the readability check when it loads (see `avatar_check.rs`) shows the letter,
-//! its file is removed and the tab is queued once for a Redraw ask.
+//! its file is removed and Tidewatch's own pick takes its place.
 //!
-//! A tab still on its letter 30 seconds after the icon ask gets the icon Tidewatch picks from its
-//! goal or first message (`avatar_fallback.rs`), checked off the UI thread on frames that happen anyway, with one
-//! wake for the moment it is due.
+//! A tab on its letter gets the icon Tidewatch picks from its goal or first message
+//! (`avatar_fallback.rs`) as soon as it has words, off the UI thread on frames that happen anyway.
 //!
 //! `TIDEWATCH_FAKE_AVATARS=1` gives the agent tabs the mockup icons in turn, one of them too dark to
 //! read so its tab shows the letter, and writes nothing. `TIDEWATCH_FAKE_AVATARS=icons` gives them
@@ -20,12 +19,9 @@ use tidewatch_core::avatar_check;
 use tidewatch_core::avatar_fallback::{self, Outcome};
 use tidewatch_core::avatar_icons;
 use tidewatch_core::avatar_store;
-use tidewatch_core::clock::now_ms;
 use tidewatch_core::paths::{avatar_asked_file_beside, avatar_file_beside};
 
-use crate::job_glue::Facts;
 use crate::jobs::Jobs;
-use crate::wake::request_wake;
 
 const FALLBACK_RECHECK_S: f64 = 15.0;
 
@@ -113,7 +109,6 @@ pub(crate) fn fake_face(n: usize) -> Option<Arc<Avatar>> {
 
 pub(crate) enum Done {
     Loaded { tab: u64, avatar: Option<Box<Avatar>> },
-    Unreadable { tab: u64 },
     Marked,
     Cleared,
     Fallback { tab: u64, outcome: Outcome },
@@ -124,10 +119,17 @@ enum Slot {
     Known(Option<Arc<Avatar>>),
 }
 
+/// `worded` is whether the app had the owner's first words when the check began.
 enum Check {
-    Running,
-    At(f64),
+    Running { worded: bool },
+    At { at: f64, worded: bool },
     Never,
+}
+
+pub(crate) struct Facts<'a> {
+    pub(crate) id: u64,
+    pub(crate) notes_file: &'a std::path::Path,
+    pub(crate) words: Option<&'a str>,
 }
 
 pub(crate) struct Host {
@@ -136,7 +138,6 @@ pub(crate) struct Host {
     writable: bool,
     fake: bool,
     fake_next: usize,
-    unreadable: Vec<u64>,
     checks: HashMap<u64, Check>,
 }
 
@@ -148,7 +149,6 @@ impl Host {
             writable: writable && !fake,
             fake,
             fake_next: 0,
-            unreadable: Vec::new(),
             checks: HashMap::new(),
         }
     }
@@ -175,13 +175,7 @@ impl Host {
                 {
                     self.tabs.insert(tab, Slot::Known(avatar.map(|avatar| Arc::new(*avatar))));
                 }
-                Done::Unreadable { tab } if matches!(self.tabs.get(&tab), Some(Slot::Loading)) => {
-                    self.tabs.insert(tab, Slot::Known(None));
-                    if self.writable {
-                        self.unreadable.push(tab);
-                    }
-                }
-                Done::Fallback { tab, outcome } => self.fallback_done(tab, outcome, now, ctx),
+                Done::Fallback { tab, outcome } => self.fallback_done(tab, outcome, now),
                 _ => {}
             }
         }
@@ -195,14 +189,13 @@ impl Host {
                 self.tabs.insert(facts.id, Slot::Known(avatar));
             } else {
                 let (id, notes, writable) = (facts.id, facts.notes_file, self.writable);
-                let (file, marker) = (avatar_file_beside(notes), avatar_asked_file_beside(notes));
+                let file = avatar_file_beside(notes);
                 self.jobs.spawn(ctx, move || match avatar_store::load(&file) {
                     Some(avatar) if avatar_check::check(&avatar.svg).is_err() => {
                         if writable {
                             let _ = avatar_store::clear(&file);
-                            let _ = avatar_store::mark_asked(&marker);
                         }
-                        Done::Unreadable { tab: id }
+                        Done::Loaded { tab: id, avatar: None }
                     }
                     found => Done::Loaded { tab: id, avatar: found.map(Box::new) },
                 });
@@ -219,23 +212,25 @@ impl Host {
         for facts in tabs {
             let on_letter = matches!(self.tabs.get(&facts.id), Some(Slot::Known(None)));
             let waiting = match self.checks.get(&facts.id) {
-                Some(Check::Running | Check::Never) => true,
-                Some(Check::At(at)) => now < *at,
+                Some(Check::Running { .. } | Check::Never) => true,
+                Some(Check::At { at, worded }) => now < *at && (*worded || facts.words.is_none()),
                 None => false,
             };
             if !on_letter || waiting {
                 continue;
             }
             let (tab, notes) = (facts.id, facts.notes_file.to_path_buf());
+            let words = facts.words.map(str::to_owned);
+            self.checks.insert(tab, Check::Running { worded: words.is_some() });
             self.jobs.spawn(ctx, move || Done::Fallback {
                 tab,
-                outcome: avatar_fallback::apply(&notes, false, now_ms()),
+                outcome: avatar_fallback::apply(&notes, false, words.as_deref()),
             });
-            self.checks.insert(tab, Check::Running);
         }
     }
 
-    fn fallback_done(&mut self, tab: u64, outcome: Outcome, now: f64, ctx: &egui::Context) {
+    fn fallback_done(&mut self, tab: u64, outcome: Outcome, now: f64) {
+        let worded = matches!(self.checks.get(&tab), Some(Check::Running { worded: true }));
         let next = match outcome {
             Outcome::Saved(avatar) => {
                 if matches!(self.tabs.get(&tab), Some(Slot::Known(None))) {
@@ -243,23 +238,12 @@ impl Host {
                 }
                 Check::Never
             }
-            Outcome::Wait(left_ms) => {
-                let secs = left_ms as f64 / 1000.0;
-                request_wake(ctx, secs);
-                Check::At(now + secs)
-            }
-            Outcome::Later => Check::At(now + FALLBACK_RECHECK_S),
+            Outcome::Later => Check::At { at: now + FALLBACK_RECHECK_S, worded },
             Outcome::Never => Check::Never,
         };
         if self.tabs.contains_key(&tab) {
             self.checks.insert(tab, next);
         }
-    }
-
-    /// The tabs whose saved avatar failed the check since the last call, each once: they show the
-    /// letter and are to be asked to redraw.
-    pub(crate) fn take_unreadable(&mut self) -> Vec<u64> {
-        std::mem::take(&mut self.unreadable)
     }
 
     /// The agent sent an icon; the file is saved already.

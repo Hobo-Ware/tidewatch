@@ -70,7 +70,8 @@ pub(crate) fn small_label(ui: &mut Ui, column: Column, text: &str) {
 }
 
 /// The parts of the status line after the state word: the steps done and how old the report is. A
-/// turn gone quiet says so in place of the report's age. What happened since joins them unless the
+/// turn gone quiet says so in place of the report's age. A plan the agent worked past says when it was
+/// updated. What happened since joins them unless the
 /// out of date mark (`marked`) already says it.
 pub(crate) fn now_parts(now: &Now, blocks: &Blocks, marked: bool) -> Vec<String> {
     let mut parts = Vec::new();
@@ -79,7 +80,11 @@ pub(crate) fn now_parts(now: &Now, blocks: &Blocks, marked: bool) -> Vec<String>
         parts.push(format!("{done} of {total} {noun} done"));
     }
     match (blocks.card_age(), blocks.report.as_deref()) {
-        (Some(quiet), _) if quiet.starts_with(QUIET_PREFIX) => parts.push(quiet.to_owned()),
+        (Some(quiet), _) if quiet.starts_with(QUIET_PREFIX) => {
+            parts.push(quiet.to_owned());
+            parts.extend(blocks.behind.clone());
+        }
+        _ if blocks.behind.is_some() => parts.extend(blocks.behind.clone()),
         (_, Some(age)) => parts.push(age.to_owned()),
         _ => {}
     }

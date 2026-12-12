@@ -896,9 +896,9 @@ mod tests {
         let fx = Fixture::new();
         for (id, want, not) in [
             ("claude", "is sent back to write one", "reminder"),
-            ("codex", "gets a reminder pasted to you", "sent back"),
-            ("gemini", "gets a reminder pasted to you", "sent back"),
-            ("copilot", "gets a reminder pasted to you", "sent back"),
+            ("codex", "before your final reply", "A turn that ends"),
+            ("gemini", "before your final reply", "A turn that ends"),
+            ("copilot", "before your final reply", "A turn that ends"),
         ] {
             fx.run(id, &profile(id, Level::Edits), true, "", None).unwrap();
             let text = agent_style(&fx);

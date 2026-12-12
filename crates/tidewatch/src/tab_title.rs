@@ -50,11 +50,17 @@ pub(crate) fn pick(sources: Sources<'_>, name: &str) -> (Source, String) {
             Source::Own | Source::Chosen | Source::GoalSlug => {
                 (!text.is_empty()).then(|| text.to_owned())
             }
+            Source::FirstMessage => tidy(text).map(|line| short_name(&line)),
             _ => tidy(text),
         };
         Some((source, shown?))
     })
     .unwrap_or_else(|| (Source::Name, name.to_owned()))
+}
+
+/// A name like the agent's own from the first message; the line itself when it has no word to use.
+fn short_name(line: &str) -> String {
+    Some(branch_name::slug(line)).filter(|slug| !slug.is_empty()).unwrap_or_else(|| line.to_owned())
 }
 
 pub(crate) fn of_agent(agent: &AgentTab, name: &str) -> (Source, String) {
@@ -66,7 +72,7 @@ pub(crate) fn of_agent(agent: &AgentTab, name: &str) -> (Source, String) {
             session: agent.reader.session_title(),
             terminal: terminal.as_deref(),
             goal: agent.run.goal(),
-            first_message: agent.reader.first_message(),
+            first_message: agent.first_words(),
         },
         name,
     )
@@ -160,7 +166,7 @@ mod tests {
                     terminal: None,
                     ..all
                 },
-                (Source::FirstMessage, "First message"),
+                (Source::FirstMessage, "first-message"),
             ),
             (Sources::default(), (Source::Name, NAME)),
         ];
@@ -228,7 +234,7 @@ mod tests {
         };
         assert_eq!(picked(sources), (Source::Session, "Session title".to_owned()));
         let nothing_else = Sources { session: None, ..sources };
-        assert_eq!(picked(nothing_else), (Source::FirstMessage, "First message".to_owned()));
+        assert_eq!(picked(nothing_else), (Source::FirstMessage, "first-message".to_owned()));
         let wordless = Sources {
             goal: Some("\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"),
             ..Sources::default()
@@ -287,7 +293,7 @@ mod tests {
             first_message: Some("\n\n  Add dark mode\nthen ship it"),
             ..Sources::default()
         };
-        assert_eq!(picked(sources), (Source::FirstMessage, "Add dark mode".to_owned()));
+        assert_eq!(picked(sources), (Source::FirstMessage, "add-dark-mode".to_owned()));
     }
 
     #[test]
@@ -342,11 +348,12 @@ mod tests {
         let cases = [
             (
                 "[Image #2]Also this should just be costs, it makes no sense",
-                (Source::FirstMessage, "Also this should just be costs, it makes no sense"),
+                (Source::FirstMessage, "costs-makes-no-sense"),
             ),
-            ("[Image #1] [Image #2] compare these", (Source::FirstMessage, "compare these")),
-            ("see [Image #3] now", (Source::FirstMessage, "see now")),
-            ("[Image #1]\n\nfix the header", (Source::FirstMessage, "fix the header")),
+            ("[Image #1] [Image #2] compare these", (Source::FirstMessage, "compare")),
+            ("see [Image #3] now", (Source::FirstMessage, "see")),
+            ("[Image #1]\n\nfix the header", (Source::FirstMessage, "fix-header")),
+            ("\u{3053}\u{3093}\u{306b}", (Source::FirstMessage, "\u{3053}\u{3093}\u{306b}")),
             ("[Image #1]", (Source::Name, NAME)),
             ("[Image #1][Image #2]", (Source::Name, NAME)),
         ];
