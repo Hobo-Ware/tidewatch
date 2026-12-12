@@ -79,7 +79,7 @@ pub(crate) struct AgentTab {
     /// Why the worktree did not start from the fresh remote branch; shown until the user types.
     pub(crate) base_note: Option<String>,
     pub(crate) folder_pick: Option<PathBuf>,
-    /// What the agent called its tab with `set_name`: the label until the owner renames the session.
+    /// What the agent called its tab: the label until the owner renames the session.
     pub(crate) chosen_name: Option<String>,
 }
 

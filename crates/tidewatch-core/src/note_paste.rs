@@ -27,7 +27,7 @@ pub fn format_review(threads: &[&Thread], message: &str, workflow: Workflow) -> 
     let count = threads.len();
     let noun = if count == 1 { "note" } else { "notes" };
     let mut blocks = vec![format!(
-        "{REVIEW_PREFIX}{count} {noun}). Fix each one, {}, then answer every note with reply_to_note.",
+        "{REVIEW_PREFIX}{count} {noun}). Fix each one, {}, then answer every note with the notes tool (action reply).",
         workflow.each_fix()
     )];
     let message = message.trim();
@@ -143,8 +143,7 @@ mod tests {
         format_review(threads, "", Workflow::default())
     }
 
-    const CLOSING: &str =
-        "Fix each one, fold each fix into its commit, then answer every note with reply_to_note.";
+    const CLOSING: &str = "Fix each one, fold each fix into its commit, then answer every note with the notes tool (action reply).";
 
     fn thread(id: u64, path: &str, line: u32, text: &str, bodies: &[(&str, &str)]) -> Thread {
         Thread {
@@ -183,7 +182,7 @@ mod tests {
         );
         assert_eq!(
             format(&[&t]),
-            "Review from you (1 note). Fix each one, fold each fix into its commit, then answer every note with reply_to_note.\n\n\
+            "Review from you (1 note). Fix each one, fold each fix into its commit, then answer every note with the notes tool (action reply).\n\n\
              `src/auth.rs:12` - note id 3\n\
              > let d = 4;\n\
              Use the shared expiry() helper"
@@ -228,7 +227,7 @@ mod tests {
         let t = block_thread(4, Side::New, &["    if a {", "        run();", "", "    }"]);
         assert_eq!(
             format(&[&t]),
-            "Review from you (1 note). Fix each one, fold each fix into its commit, then answer every note with reply_to_note.\n\n\
+            "Review from you (1 note). Fix each one, fold each fix into its commit, then answer every note with the notes tool (action reply).\n\n\
              `src/a.rs:12-15` - note id 4\n\
              > if a {\n\
              >     run();\n\
@@ -352,7 +351,7 @@ mod tests {
         let new_commits = Workflow { fixes: Fixes::NewCommits, ..Workflow::default() };
         let text = format_review(&[&t], "", new_commits);
         assert!(text.starts_with(
-            "Review from you (1 note). Fix each one, commit each fix, then answer every note with reply_to_note."
+            "Review from you (1 note). Fix each one, commit each fix, then answer every note with the notes tool (action reply)."
         ));
         assert!(!text.contains("fold"));
     }

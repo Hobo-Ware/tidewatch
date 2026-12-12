@@ -1,11 +1,13 @@
 //! The two report tools of the Tidewatch MCP server: `update_progress` checks the typed report an
 //! agent sends, saves it and shows it in the tab, `get_progress` gives the saved report back after
-//! a context reset. The old markdown `ledger` argument is a tool error that names the typed fields.
+//! a context reset. The report also carries the tab's `name` (`tab_name.rs`) and `icon`
+//! (`avatar_mcp.rs`), needed once like the goal. The old markdown `ledger` argument is a tool error that names the typed fields.
 
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::avatar_mcp;
 use crate::events::TabEvent;
 use crate::link_board::{Link, MAX_LINKS_PER_CALL, MAX_NOTE_CHARS, MAX_TITLE_CHARS};
 use crate::link_store;
@@ -17,6 +19,8 @@ use crate::progress_report::{
     StageKind, StageStatus, StepStatus,
 };
 use crate::progress_store;
+use crate::tab_name;
+use crate::text::squash;
 
 pub const UPDATE_TOOL: &str = "update_progress";
 pub const GET_TOOL: &str = "get_progress";
@@ -81,6 +85,8 @@ fn input_schema() -> Value {
         "type": "object",
         "properties": {
             "goal": { "type": "string", "description": "The task in one line. Required on the first report; later reports may leave it out." },
+            "name": tab_name::schema(),
+            "icon": avatar_mcp::schema(),
             "title": { "type": "string", "description": "A short heading for the task, when the goal is long." },
             "state": {
                 "type": "string",
@@ -186,10 +192,13 @@ fn save_failed(e: &std::io::Error) -> (String, bool) {
 
 /// Saves what an agent sent and tells the tab. A report that breaks a rule is a tool error that
 /// lists each fix and saves nothing. The reply is a one-line summary, then up to three warning lines.
-/// The old markdown `ledger` argument is one of those rules.
+/// The old markdown `ledger` argument is one of those rules. A bad `name` or `icon` never stops the
+/// report: it adds one warning line and the tab keeps what it has.
 pub fn update(args: &Map<String, Value>, file: &Path, emit: &dyn Fn(TabEvent)) -> (String, bool) {
     let mut args = args.clone();
     let mut problems = Vec::new();
+    let mut sent_once = |key: &str| args.remove(key).filter(|value| !value.is_null());
+    let (name, icon) = (sent_once("name"), sent_once("icon"));
     if args.remove(LEDGER_KEY).is_some() {
         problems.push(LEDGER_GONE.to_owned());
     }
@@ -230,7 +239,37 @@ pub fn update(args: &Map<String, Value>, file: &Path, emit: &dyn Fn(TabEvent)) -
         reply.push_str(&warning);
     }
     emit(TabEvent::Progress { ledger: Box::new(ledger) });
+    if let Some(warning) = face_warning(name.as_ref(), icon.as_ref(), file, emit) {
+        reply.push('\n');
+        reply.push_str(&warning);
+    }
     (reply, false)
+}
+
+/// Takes the tab's name and icon, and says in one line what to fix in a bad one.
+fn face_warning(
+    name: Option<&Value>,
+    icon: Option<&Value>,
+    file: &Path,
+    emit: &dyn Fn(TabEvent),
+) -> Option<String> {
+    let mut bad = Vec::new();
+    match name.map(tab_name::check) {
+        Some(Ok(name)) => emit(TabEvent::TabName { name }),
+        Some(Err(problem)) => bad.push(format!("the name was not set: {problem}")),
+        None => {}
+    }
+    match icon.map(|icon| avatar_mcp::set(icon, file)) {
+        Some(Ok(avatar)) => emit(TabEvent::Avatar { avatar }),
+        Some(Err(problems)) => bad.push(format!("the icon was not set: {}", problems.join("; "))),
+        None => {}
+    }
+    (!bad.is_empty()).then(|| {
+        format!(
+            "Warning: the report is saved, but {}. Send it fixed in your next report.",
+            squash(&bad.join(", and "))
+        )
+    })
 }
 
 /// The saved report as JSON, or a line saying there is none.
@@ -392,5 +431,92 @@ mod tests {
             update["description"],
             "Report the task's state to the user. Each call replaces the last. Send it once work starts and before your final reply."
         );
+    }
+
+    fn faces(args: &Map<String, Value>, file: &Path) -> (String, bool, Vec<TabEvent>) {
+        let events = std::cell::RefCell::new(Vec::new());
+        let (reply, is_error) = update(args, file, &|event| events.borrow_mut().push(event));
+        (reply, is_error, events.into_inner())
+    }
+
+    #[test]
+    fn the_first_report_names_the_tab_and_gives_it_an_icon_and_a_later_one_may_leave_them_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("progress.json");
+        let first = typed(&json!({
+            "name": "ship-the-thing",
+            "icon": { "icon": "rocket", "color": "teal", "reason": "a rocket ships" },
+        }));
+        let (reply, is_error, events) = faces(&first, &file);
+        assert!(!is_error && reply.lines().count() == 1, "{reply}");
+        let [TabEvent::Progress { .. }, TabEvent::TabName { name }, TabEvent::Avatar { avatar }] =
+            events.as_slice()
+        else {
+            panic!("{events:?}")
+        };
+        assert_eq!((name.as_str(), avatar.reason.as_str()), ("ship-the-thing", "a rocket ships"));
+        let saved = crate::avatar_store::load(&dir.path().join("avatar.json"));
+        assert_eq!(saved.as_ref(), Some(avatar));
+
+        let (reply, is_error, events) =
+            faces(&typed(&json!({ "name": null, "icon": null })), &file);
+        assert!(!is_error && reply.lines().count() == 1, "{reply}");
+        assert!(matches!(events.as_slice(), [TabEvent::Progress { .. }]), "{events:?}");
+        assert_eq!(crate::avatar_store::load(&dir.path().join("avatar.json")), saved);
+    }
+
+    #[test]
+    fn a_bad_name_or_icon_saves_the_report_and_adds_one_warning_line_with_the_fix() {
+        let cases = [
+            (
+                json!({ "name": "Login" }),
+                vec!["name was not set", "lowercase", "2 to 4 lowercase words"],
+            ),
+            (
+                json!({ "icon": { "icon": "music-note", "color": "teal", "reason": "x" } }),
+                vec!["icon was not set", "close names: music"],
+            ),
+            (
+                json!({ "name": 4, "icon": "rocket" }),
+                vec!["name must be a string", "icon was not set: it must be an object"],
+            ),
+            (json!({ "icon": { "svg": "<svg/>\n<x", "reason": "x" } }), vec!["icon was not set"]),
+        ];
+        for (extra, wants) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("progress.json");
+            let (reply, is_error, events) = faces(&typed(&extra), &file);
+            assert!(!is_error && file.exists(), "{extra}: {reply}");
+            assert!(
+                matches!(events.as_slice(), [TabEvent::Progress { .. }]),
+                "{extra}: {events:?}"
+            );
+            let lines: Vec<&str> = reply.lines().collect();
+            assert_eq!(lines.len(), 2, "{extra}: {reply}");
+            assert!(lines[0].starts_with("saved") && lines[1].starts_with("Warning: "), "{reply}");
+            for want in wants {
+                assert!(lines[1].contains(want), "{want}: {reply}");
+            }
+            assert!(!dir.path().join("avatar.json").exists());
+        }
+    }
+
+    #[test]
+    fn one_good_and_one_bad_of_the_two_sets_the_good_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("progress.json");
+        let (reply, _, events) =
+            faces(&typed(&json!({ "name": "fix-login", "icon": { "icon": "shield" } })), &file);
+        assert!(reply.contains("icon was not set") && !reply.contains("name was not"), "{reply}");
+        assert!(events.contains(&TabEvent::TabName { name: "fix-login".into() }), "{events:?}");
+    }
+
+    #[test]
+    fn a_refused_report_sets_no_name_and_no_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("progress.json");
+        let (reply, is_error, events) =
+            faces(&typed(&json!({ "name": "fix-login", "state": "busy" })), &file);
+        assert!(is_error && events.is_empty(), "{reply}: {events:?}");
     }
 }

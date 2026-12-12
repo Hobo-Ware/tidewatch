@@ -190,19 +190,16 @@ impl Tidewatch {
     ) -> services_mcp::Answer {
         let service = service.in_tab((!shared).then(|| folder.to_path_buf()));
         let name = service.name.clone();
-        self.services.add(repo, &service, Begin::Now).map_err(|found| {
-            format!(
-                "Nothing was changed. Fix these and call add_service again:\n- {}",
-                found.join("\n- ")
-            )
-        })?;
+        self.services
+            .add(repo, &service, Begin::Now)
+            .map_err(|found| services_mcp::refused(&found))?;
         Ok(if shared {
             format!(
-                "Saved and started `{name}` as a shared service, in the repo's main checkout. list_services shows its state."
+                "Saved and started `{name}` as a shared service, in the repo's main checkout. Action list shows its state."
             )
         } else {
             format!(
-                "Saved and started `{name}` as your tab's own service, in your worktree. It is stopped and removed when your tab closes. list_services shows its state."
+                "Saved and started `{name}` as your tab's own service, in your worktree. It is stopped and removed when your tab closes. Action list shows its state."
             )
         })
     }

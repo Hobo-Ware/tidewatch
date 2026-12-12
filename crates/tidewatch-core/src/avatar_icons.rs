@@ -1,4 +1,4 @@
-//! The bundled Lucide icons (ISC) an agent can pick for its tab with `set_avatar`, and the colors
+//! The bundled Lucide icons (ISC) an agent can pick for its tab with `update_progress`, and the colors
 //! it can paint them in. `scripts/make-icons.py` writes the pack: a header, an index of
 //! `name, offset, length` and the icons' shapes after it. An alias shares its icon's bytes.
 

@@ -92,7 +92,7 @@ pub struct Credential {
     pub generation: u64,
     pub agent: String,
     pub notes_file: PathBuf,
-    /// Missing in a credential an older version saved: `get_workflow` then reads the defaults.
+    /// Missing in a credential an older version saved: the workflow rules are then the defaults.
     #[serde(default)]
     pub repo: PathBuf,
     /// Missing in a credential an older version saved: new commands then ask first.
@@ -104,17 +104,24 @@ pub struct Credential {
     /// The Tidewatch version that launched the agent. Empty for an older version.
     #[serde(default)]
     pub launched_by: String,
+    /// The version that last told the agent about an update. Empty when none did.
+    #[serde(default)]
+    pub told_by: String,
 }
 
 impl Credential {
     /// The agent runs with the arguments and launch text of another Tidewatch version.
     #[must_use]
     pub fn is_outdated(&self) -> bool {
-        self.launched_by != VERSION
+        launched_elsewhere(&self.launched_by)
     }
 }
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn launched_elsewhere(launched_by: &str) -> bool {
+    launched_by != VERSION
+}
 
 fn ask_level() -> Level {
     Level::Ask
@@ -130,6 +137,7 @@ struct Entry {
     /// The fingerprint of the tool list the agent holds.
     tools: Mutex<String>,
     launched_by: String,
+    told_by: Mutex<String>,
 }
 
 impl Entry {
@@ -145,6 +153,15 @@ impl Entry {
         let changed = *held != today;
         *held = today;
         changed
+    }
+
+    /// Whether the agent runs with another version's launch text and this version has not told it
+    /// yet. Asking marks it as told.
+    fn take_update_news(&self) -> bool {
+        let mut told = self.told_by.lock().unwrap_or_else(PoisonError::into_inner);
+        let due = launched_elsewhere(&self.launched_by) && *told != VERSION;
+        VERSION.clone_into(&mut told);
+        due
     }
 }
 
@@ -346,6 +363,7 @@ impl Listener {
             level: registration.level,
             tools: Mutex::new(tools),
             launched_by: VERSION.to_owned(),
+            told_by: Mutex::new(VERSION.to_owned()),
         });
         let mut tabs = self.shared.tabs.lock().unwrap_or_else(PoisonError::into_inner);
         tabs.retain(|_, existing| existing.tab_id != entry.tab_id);
@@ -366,6 +384,7 @@ impl Listener {
             level: entry.level,
             tools: entry.tools.lock().unwrap_or_else(PoisonError::into_inner).clone(),
             launched_by: entry.launched_by.clone(),
+            told_by: entry.told_by.lock().unwrap_or_else(PoisonError::into_inner).clone(),
         })
     }
 
@@ -381,6 +400,7 @@ impl Listener {
             level: credential.level,
             tools: Mutex::new(credential.tools.clone()),
             launched_by: credential.launched_by.clone(),
+            told_by: Mutex::new(credential.told_by.clone()),
         });
         let mut tabs = self.shared.tabs.lock().unwrap_or_else(PoisonError::into_inner);
         tabs.retain(|_, existing| existing.tab_id != tab_id);
@@ -720,7 +740,7 @@ fn session_start_reply(
         Some("resume") => take_resume_due(shared, entry.tab_id).unwrap_or(Why::Resumed),
         _ => return None,
     };
-    let line = refresh_line(entry, payload, &why);
+    let line = refresh_line(shared, entry, payload, &why);
     prompt_answer::answer_to("SessionStart", &[&line])
 }
 
@@ -729,16 +749,17 @@ fn take_resume_due(shared: &Shared, tab_id: u64) -> Option<Why> {
 }
 
 /// The refresh line for the agent working in the payload's `cwd`, else in the tab's repo.
-fn refresh_line(entry: &Entry, payload: &serde_json::Value, why: &Why) -> String {
+fn refresh_line(shared: &Shared, entry: &Entry, payload: &serde_json::Value, why: &Why) -> String {
     let folder = payload
         .get("cwd")
         .and_then(serde_json::Value::as_str)
         .map_or_else(|| entry.repo.clone(), PathBuf::from);
-    context_refresh::line(why, &context_refresh::gather(&entry.notes_file, &folder))
+    let workflow = workflow_detect::profile_for(&shared.paths, &entry.repo);
+    context_refresh::line(why, &context_refresh::gather(&entry.notes_file, &folder, workflow))
 }
 
-/// The answer to a prompt: the refresh line a resume left due when no `SessionStart` took it, and
-/// the repo's services when they changed since the tab last heard. Nothing else rides on a prompt.
+/// The answer to a prompt: the refresh line a resume left due when no `SessionStart` took it, what
+/// an update changed for an agent that ran through it, and the repo's services when they changed since the tab last heard. Nothing else rides on a prompt.
 /// The owner's first prompt also writes the avatar marker, which keeps the prompt's text for the
 /// fallback icon and starts its clock; the marker is written first, so a tab whose state folder
 /// cannot be written is not marked on every prompt.
@@ -756,8 +777,11 @@ fn prompt_reply(
     let message = payload.get("prompt").and_then(serde_json::Value::as_str).unwrap_or_default();
     mark_first_prompt(shared, entry, message);
     let refresh =
-        take_resume_due(shared, entry.tab_id).map(|why| refresh_line(entry, payload, &why));
-    let mut contexts: Vec<String> = refresh.into_iter().collect();
+        take_resume_due(shared, entry.tab_id).map(|why| refresh_line(shared, entry, payload, &why));
+    let updated = entry.take_update_news().then(|| {
+        context_refresh::line(&Why::updated(&entry.notes_file), &context_refresh::Facts::default())
+    });
+    let mut contexts: Vec<String> = refresh.into_iter().chain(updated).collect();
     if let Some(line) = service_line_due(shared, entry.tab_id) {
         contexts.push(line);
     }
@@ -822,7 +846,6 @@ fn mcp_route(shared: &Shared, entry: &Entry, request: &Request, stream: &TcpStre
     }
     let alive = || client_waits(stream);
     let progress_file = progress_file_beside(&entry.notes_file);
-    let workflow = || workflow_detect::profile_for(&shared.paths, &entry.repo);
     let ctx = ToolCtx {
         agent: &entry.agent,
         level: entry.level,
@@ -835,7 +858,6 @@ fn mcp_route(shared: &Shared, entry: &Entry, request: &Request, stream: &TcpStre
             alive: &alive,
             away: &|| shared.away.load(Ordering::SeqCst),
         },
-        workflow: &workflow,
     };
     if asks_for(&request.body, "tools/list") {
         entry.take_tools_changed();
@@ -1162,6 +1184,7 @@ mod tests {
                 level: Level::Auto,
                 tools: Mutex::new(Offer { agent: "claude", level: Level::Auto }.fingerprint()),
                 launched_by: VERSION.into(),
+                told_by: Mutex::default(),
             });
             self.shared.tabs.lock().unwrap().insert(token.clone(), entry);
             token
@@ -1685,14 +1708,14 @@ mod tests {
         };
         seed("a", "note for a");
         seed("b", "note for b");
-        let listed = f.send("POST", "/mcp", Some(&one), &call("list_notes", &json!({})));
+        let listed = f.send("POST", "/mcp", Some(&one), &call("notes", &json!({"action": "list"})));
         let text = body_json(&listed)["result"]["content"][0]["text"].as_str().unwrap().to_owned();
         assert!(text.contains("note for a") && !text.contains("note for b"), "{text}");
         let reply = f.send(
             "POST",
             "/mcp",
             Some(&two),
-            &call("reply_to_note", &json!({"id": 1, "text": "ok"})),
+            &call("notes", &json!({"action": "reply", "id": 1, "text": "ok"})),
         );
         assert_eq!(body_json(&reply)["result"]["isError"], false);
         let a = Notes::load(&f.paths.notes_file(Path::new("/work/web"), "a"));
@@ -1762,7 +1785,7 @@ mod tests {
                 body_json(&f.send("POST", "/mcp", Some(&token), &call("update_progress", &args)));
             let text = reply["result"]["content"][0]["text"].as_str().unwrap().to_owned();
             assert!(text.starts_with("saved"), "{text}");
-            assert!(!text.contains("set_avatar") && !text.contains("set_name"), "{text}");
+            assert!(!text.contains("icon") && !text.contains("name"), "{text}");
         }
     }
 

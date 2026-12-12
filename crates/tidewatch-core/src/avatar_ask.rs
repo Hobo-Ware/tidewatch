@@ -1,13 +1,13 @@
 //! The ask for an avatar, pasted into an idle agent when the owner clicks Draw avatar or Redraw. A
-//! tab is told about `set_avatar` once, in the launch text; whether its first prompt starts the
+//! tab is told about its icon once, in the launch text; whether its first prompt starts the
 //! fallback icon's clock is decided here (pure); the listener reads the facts.
 
 use crate::agents::Wiring;
 
 /// The line pasted into an idle agent when the owner clicks Draw avatar.
-pub const ASK: &str = "Call set_avatar once for this task: pick the Lucide icon of the one object the goal is about, send its name as icon with a color, and name the object in reason. Draw an svg only when no icon fits.";
+pub const ASK: &str = "Send your progress report again with a new icon for this tab: pick the Lucide icon of the one object the goal is about, send its name as icon with a color, and name the object in reason. Draw an svg only when no icon fits.";
 
-/// Whether the CLI gets the `set_avatar` tool: the two whose MCP config Tidewatch writes.
+/// Whether the CLI can send an icon: the two whose MCP config Tidewatch writes.
 #[must_use]
 pub fn can_draw(wiring: Wiring) -> bool {
     matches!(wiring, Wiring::Claude | Wiring::Copilot)
@@ -71,8 +71,9 @@ mod tests {
 
     #[test]
     fn the_line_names_the_tool_and_asks_for_an_icon_picked_from_the_goal() {
-        assert!(ASK.contains(crate::avatar_mcp::SET_TOOL));
+        assert_eq!(crate::dead_tools::scan(ASK), []);
         for want in [
+            "progress report",
             "Lucide icon",
             "the one object the goal is about",
             "as icon with a color",

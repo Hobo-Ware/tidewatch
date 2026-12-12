@@ -1,46 +1,30 @@
-//! The `set_avatar` tool of the Tidewatch MCP server: the agent gives its tab an icon, either one
-//! of the bundled Lucide icons in a color from a fixed list or an SVG it draws when none fits. The
-//! SVG is cleaned (see `avatar.rs`), saved beside the tab's notes and shown on the tab.
+//! The tab's icon, the `icon` argument of `update_progress`: either one of the bundled Lucide icons
+//! in a color from a fixed list or an SVG the agent draws when none fits. The SVG is cleaned (see
+//! `avatar.rs`), saved beside the tab's notes and shown on the tab.
 
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::avatar::{self, MAX_SVG_BYTES};
+use crate::avatar::{self, Avatar, MAX_SVG_BYTES};
 use crate::avatar_check;
 use crate::avatar_icons;
 use crate::avatar_store;
-use crate::events::TabEvent;
-use crate::mcp::problems_error;
 use crate::paths::avatar_file_beside;
 
-pub const SET_TOOL: &str = "set_avatar";
-
 #[must_use]
-pub fn tool_definition() -> Value {
-    let colors = avatar_icons::color_names();
+pub fn schema() -> Value {
     json!({
-        "name": SET_TOOL,
-        "description": format!("Once you know the goal, call this once to give the tab an icon. Prefer a bundled icon: send `icon`, a Lucide name such as music, shield, refresh-cw, database, bug, rocket or book-open, and `color`, one of {}. Choose the one object the goal is about and name it in `reason`. An unknown name is refused with close names. Only when no icon fits, send `svg` instead: a round icon, a 64x64 flat SVG, bright colors, nothing near the edge. Tidewatch draws the dark circular plate and its ring, so draw no ring, frame, border or background tile of your own: only the art itself, which is scaled to fill the plate. Keep the drawing inside the middle circle of the viewBox and use only colors that are at least 3:1 against {}. 2 to 3 colors, simple shapes (rect, circle, ellipse, line, polyline, polygon, path). Anything else in the SVG is dropped. Send icon or svg, never both. An icon that is too dark or runs past the circle is refused with what to fix. Call it again only when asked to redraw.", colors.join(", "), avatar_check::hex(avatar_check::PLATE)),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "icon": { "type": "string", "description": "A Lucide icon name, such as music, shield or refresh-cw." },
-                "color": { "type": "string", "enum": colors, "description": "The icon's color. Required with icon." },
-                "svg": { "type": "string", "description": format!("Only when no icon fits: the SVG, viewBox 0 0 64 64, at most {} KB.", MAX_SVG_BYTES / 1024) },
-                "reason": { "type": "string", "description": "One line on why this icon fits the task. The user sees it on hover." },
-            },
-            "required": ["reason"],
-            "additionalProperties": false,
+        "type": "object",
+        "description": format!("Your tab's icon, needed once, with the first report; again only when asked to redraw. Prefer a bundled icon: `icon` with `color`, for the one object the goal is about, and name it in `reason`. Only when no icon fits, send `svg` instead, never both: a round icon of 2 or 3 flat bright colors, each at least 3:1 against {}, simple shapes, nothing near the edge, no ring, frame, border or background tile.", avatar_check::hex(avatar_check::PLATE)),
+        "properties": {
+            "icon": { "type": "string", "description": "A Lucide icon name, such as music, shield, database or refresh-cw." },
+            "color": { "type": "string", "enum": avatar_icons::color_names() },
+            "svg": { "type": "string", "description": format!("viewBox 0 0 64 64, at most {} KB.", MAX_SVG_BYTES / 1024) },
+            "reason": { "type": "string", "description": "One line on why it fits the task. The user sees it on hover." },
         },
+        "required": ["reason"],
     })
-}
-
-fn not_set(problems: &[String]) -> (String, bool) {
-    problems_error(
-        &format!("The avatar was not set. Fix these and call {SET_TOOL} again:"),
-        problems,
-    )
 }
 
 fn text(args: &Map<String, Value>, key: &str, problems: &mut Vec<String>) -> Option<String> {
@@ -82,13 +66,14 @@ fn icon_svg(icon: &str, color: Option<&str>, problems: &mut Vec<String>) -> Opti
     drawn
 }
 
-/// Draws the icon or cleans the SVG, saves it next to `notes_file` and tells the tab. A bad call
-/// is a tool error with what to fix.
-pub fn set(
-    args: &Map<String, Value>,
-    notes_file: &Path,
-    emit: &dyn Fn(TabEvent),
-) -> (String, bool) {
+/// Draws the icon or cleans the SVG and saves it next to `tab_file`, any file of the tab's state
+/// folder. A bad one saves nothing and gives what to fix.
+pub fn set(given: &Value, tab_file: &Path) -> Result<Avatar, Vec<String>> {
+    let Some(args) = given.as_object() else {
+        return Err(vec![
+            "it must be an object with icon and color, or svg, and a reason".to_owned(),
+        ]);
+    };
     let mut problems = Vec::new();
     let reason = text(args, "reason", &mut problems);
     if reason.is_none() && problems.is_empty() {
@@ -118,59 +103,44 @@ pub fn set(
             None
         }
     };
-    let (Some(drawn), Some(reason)) = (drawn, reason) else { return not_set(&problems) };
-    if !problems.is_empty() {
-        return not_set(&problems);
-    }
-    let avatar = match avatar::clean(&drawn, &reason) {
-        Ok(avatar) => avatar,
-        Err(e) => return not_set(&[e.to_string()]),
+    let (Some(drawn), Some(reason), true) = (drawn, reason, problems.is_empty()) else {
+        return Err(problems);
     };
-    if let Err(unreadable) = avatar_check::check(&avatar.svg) {
-        let problems: Vec<String> = unreadable.iter().map(ToString::to_string).collect();
-        return not_set(&problems);
-    }
-    if let Err(e) = avatar_store::save(&avatar_file_beside(notes_file), &avatar) {
-        return (format!("The avatar could not be saved ({e}). Call {SET_TOOL} again."), true);
-    }
-    emit(TabEvent::Avatar { avatar });
-    ("Avatar set. Tidewatch shows it on this tab.".to_owned(), false)
+    let avatar = avatar::clean(&drawn, &reason).map_err(|e| vec![e.to_string()])?;
+    avatar_check::check(&avatar.svg)
+        .map_err(|unreadable| unreadable.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+    avatar_store::save(&avatar_file_beside(tab_file), &avatar)
+        .map_err(|e| vec![format!("it could not be saved ({e})")])?;
+    Ok(avatar)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
     use super::*;
 
     const SVG: &str = "<svg viewBox=\"0 0 64 64\"><circle cx=\"32\" cy=\"32\" r=\"20\" fill=\"#2dd4bf\"/><script>1</script></svg>";
 
-    fn args(value: &Value) -> Map<String, Value> {
-        value.as_object().unwrap().clone()
+    /// The problems of a refused icon on one line, as the report's warning joins them.
+    fn refused(call: &Value, notes: &Path) -> String {
+        set(call, notes).expect_err(&call.to_string()).join("; ")
     }
 
     #[test]
-    fn a_good_call_saves_the_cleaned_svg_and_emits_it() {
+    fn a_good_call_saves_the_cleaned_svg_and_returns_it() {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.json");
-        let seen = RefCell::new(Vec::new());
-        let (text, is_error) =
-            set(&args(&json!({"svg": SVG, "reason": "a teal dot"})), &notes, &|event| {
-                seen.borrow_mut().push(event);
-            });
-        assert!(!is_error, "{text}");
-        let events = seen.borrow();
-        let [TabEvent::Avatar { avatar }] = events.as_slice() else { panic!("{events:?}") };
+        let avatar = set(&json!({"svg": SVG, "reason": "a teal dot"}), &notes).unwrap();
         assert!(!avatar.svg.contains("script"));
         assert_eq!(avatar.reason, "a teal dot");
         assert_eq!(avatar_store::load(&dir.path().join("avatar.json")), Some(avatar.clone()));
     }
 
     #[test]
-    fn a_bad_call_is_a_tool_error_that_says_what_to_fix_and_saves_nothing() {
+    fn a_bad_call_says_what_to_fix_and_saves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.json");
         let cases = [
+            (json!("shield"), vec!["must be an object"]),
             (json!({}), vec!["reason must be a string", "send icon with color, or svg"]),
             (json!({"svg": SVG}), vec!["reason must be a string"]),
             (json!({"svg": 5, "reason": "x"}), vec!["svg must be a string"]),
@@ -181,29 +151,21 @@ mod tests {
             (json!({"icon": "music", "color": "teal", "reason": "  "}), vec!["reason must say"]),
         ];
         for (call, wants) in cases {
-            let seen = RefCell::new(0);
-            let (text, is_error) = set(&args(&call), &notes, &|_| *seen.borrow_mut() += 1);
-            assert!(is_error, "{call}");
-            assert!(text.contains("call set_avatar again"), "{call}: {text}");
+            let text = refused(&call, &notes);
             for want in wants {
                 assert!(text.contains(want), "{call}: {text}");
             }
-            assert_eq!(*seen.borrow(), 0);
         }
         assert!(!dir.path().join("avatar.json").exists());
     }
 
     #[test]
-    fn an_icon_and_a_color_save_a_picture_that_passes_the_check_and_emit_it() {
+    fn an_icon_and_a_color_save_a_picture_that_passes_the_check() {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.json");
-        let seen = RefCell::new(Vec::new());
         let call =
             json!({"icon": "music", "color": "purple", "reason": "Syncing the playlists: a note"});
-        let (text, is_error) = set(&args(&call), &notes, &|event| seen.borrow_mut().push(event));
-        assert!(!is_error, "{text}");
-        let events = seen.borrow();
-        let [TabEvent::Avatar { avatar }] = events.as_slice() else { panic!("{events:?}") };
+        let avatar = set(&call, &notes).unwrap();
         assert!(avatar.svg.contains("stroke=\"#c4b5fd\"") && avatar.svg.contains("<path"));
         assert_eq!(avatar_check::check(&avatar.svg), Ok(()));
         assert_eq!(avatar.reason, "Syncing the playlists: a note");
@@ -216,8 +178,7 @@ mod tests {
         let notes = dir.path().join("notes.json");
         for color in avatar_icons::color_names() {
             let call = json!({"icon": "shield", "color": color, "reason": "x"});
-            let (text, is_error) = set(&args(&call), &notes, &|_| {});
-            assert!(!is_error, "{color}: {text}");
+            assert!(set(&call, &notes).is_ok(), "{color}");
         }
     }
 
@@ -226,8 +187,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes.json");
         let call = json!({"icon": "music-note", "color": "teal", "reason": "x"});
-        let (text, is_error) = set(&args(&call), &notes, &|_| panic!("nothing is emitted"));
-        assert!(is_error);
+        let text = refused(&call, &notes);
         assert!(
             text.contains("icon \"music-note\" is not in the set; close names: music"),
             "{text}"
@@ -237,8 +197,8 @@ mod tests {
         assert!(!dir.path().join("avatar.json").exists());
 
         let call = json!({"icon": "zzzzzz", "color": "teal", "reason": "x"});
-        let (text, is_error) = set(&args(&call), &notes, &|_| {});
-        assert!(is_error && text.contains("no name is close"), "{text}");
+        let text = refused(&call, &notes);
+        assert!(text.contains("no name is close"), "{text}");
     }
 
     #[test]
@@ -257,8 +217,8 @@ mod tests {
             ),
         ];
         for (call, want) in cases {
-            let (text, is_error) = set(&args(&call), &notes, &|_| panic!("nothing is emitted"));
-            assert!(is_error && text.contains(&want), "{call}: {text}");
+            let text = refused(&call, &notes);
+            assert!(text.contains(&want), "{call}: {text}");
         }
     }
 
@@ -277,8 +237,8 @@ mod tests {
             ),
         ];
         for (call, want) in cases {
-            let (text, is_error) = set(&args(&call), &notes, &|_| panic!("nothing is emitted"));
-            assert!(is_error && text.contains(want), "{call}: {text}");
+            let text = refused(&call, &notes);
+            assert!(text.contains(want), "{call}: {text}");
         }
         assert!(!dir.path().join("avatar.json").exists());
     }
@@ -296,25 +256,17 @@ mod tests {
             (square, vec!["outside the circle", "middle circle of the viewBox"]),
             (both, vec!["too dark", "outside the circle"]),
         ] {
-            let seen = RefCell::new(0);
-            let (text, is_error) = set(&args(&json!({"svg": svg, "reason": "x"})), &notes, &|_| {
-                *seen.borrow_mut() += 1;
-            });
-            assert!(is_error, "{svg}");
+            let text = refused(&json!({"svg": svg, "reason": "x"}), &notes);
             for want in wants {
-                assert!(
-                    text.contains(want) && text.contains("call set_avatar again"),
-                    "{want}: {text}"
-                );
+                assert!(text.contains(want), "{want}: {text}");
             }
-            assert_eq!(*seen.borrow(), 0);
         }
         assert!(!dir.path().join("avatar.json").exists());
     }
 
     #[test]
-    fn the_tool_text_prefers_an_icon_and_keeps_the_rules_for_a_drawn_one() {
-        let text = tool_definition()["description"].as_str().unwrap().to_owned();
+    fn the_text_prefers_an_icon_and_keeps_the_rules_for_a_drawn_one() {
+        let text = schema().to_string();
         for want in [
             "Prefer a bundled icon",
             "Lucide",
@@ -334,12 +286,12 @@ mod tests {
             assert!(text.contains(color), "{color}");
         }
         assert!(text.contains(&crate::avatar_check::hex(crate::avatar_check::PLATE)));
+        assert!(text.split_whitespace().count() <= 130, "the schema stays short: {text}");
     }
 
     #[test]
     fn the_schema_requires_the_reason_and_lists_the_colors() {
-        let definition = tool_definition();
-        let schema = &definition["inputSchema"];
+        let schema = schema();
         assert_eq!(schema["required"], json!(["reason"]));
         assert_eq!(schema["properties"]["color"]["enum"], json!(avatar_icons::color_names()));
         for key in ["icon", "color", "svg", "reason"] {

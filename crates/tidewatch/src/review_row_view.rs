@@ -1,6 +1,6 @@
 //! A sent review in the Reader's timeline: one card in the user bubble's look instead of the pasted
 //! block. Each note is a small block with its place, the user's text, the agent's reply when
-//! `reply_to_note` arrives and where it stands. Open in the file view and Resolve answered sit at
+//! an answer arrives and where it stands. Open in the file view and Resolve answered sit at
 //! the bottom.
 
 use egui::{

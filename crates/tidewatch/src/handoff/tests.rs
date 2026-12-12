@@ -41,6 +41,7 @@ fn credential(token: &str) -> Credential {
         level: Level::Edits,
         tools: "0011223344556677".into(),
         launched_by: "0.4.17".into(),
+        told_by: String::new(),
     }
 }
 
