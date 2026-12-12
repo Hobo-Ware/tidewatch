@@ -209,6 +209,7 @@ mod reader_scroll;
 mod reader_sent;
 mod reader_turns;
 mod reader_view;
+mod ready_card;
 mod recall;
 mod reply_reason;
 mod reply_store;

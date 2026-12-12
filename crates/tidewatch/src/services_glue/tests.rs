@@ -368,6 +368,10 @@ fn the_fake_services_are_four_stand_ins_that_spawn_and_write_nothing() {
         ]
     );
     assert_eq!(rows[3].key.tab.as_deref(), Some(Path::new(FAKE_TAB)));
+    let web = |folder: &str| host.web(Path::new("/work/shop"), Path::new(folder));
+    assert_eq!(web("/work/shop").map(|web| web.port), Some(3000), "a database proxy has no pages");
+    assert_eq!(web(FAKE_TAB).map(|web| (web.name, web.port)), Some(("web".to_owned(), 5174)));
+    assert_eq!(web("/fake/worktrees/other"), None, "a shared service shows the main checkout");
     assert_eq!(rows[2].line, "gave up after 5 crashes, Start to try again");
     assert_eq!(rows[0].line, "up 2h 14m \u{b7} :3309");
     assert_eq!(rows[1].line, "up 12m \u{b7} :3000");

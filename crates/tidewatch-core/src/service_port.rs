@@ -22,6 +22,22 @@ pub fn newest<S: AsRef<str>>(lines: &[S]) -> Option<u16> {
     announced.or_else(|| lines.iter().rev().find_map(|line| last_local_port(line.as_ref())))
 }
 
+/// Whether the lines print a web address on this machine with `port`: the service serves pages. A
+/// database proxy prints its address without `http`.
+#[must_use]
+pub fn serves_pages<S: AsRef<str>>(lines: &[S], port: u16) -> bool {
+    lines.iter().any(|line| {
+        ["http://", "https://"].iter().any(|scheme| {
+            line.as_ref().match_indices(scheme).any(|(at, _)| {
+                let rest = &line.as_ref()[at + scheme.len()..];
+                LOCAL_HOSTS.iter().any(|host| {
+                    rest.starts_with(host) && digits_after_colon(rest, host.len()) == Some(port)
+                })
+            })
+        })
+    })
+}
+
 fn announced_port(line: &str) -> Option<u16> {
     let lower = line.to_ascii_lowercase();
     let from = LISTEN_WORDS.iter().filter_map(|word| lower.find(word)).min()?;
@@ -81,6 +97,21 @@ fn as_port(digits: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_printed_web_address_with_the_port_means_pages() {
+        let cases = [
+            ("  Local:   http://localhost:5173/", 5173, true),
+            ("ready on https://127.0.0.1:8443", 8443, true),
+            ("api http://localhost:80801 then http://[::1]:8080/x", 8080, true),
+            ("Local address to connect your application: 127.0.0.1:3309", 3309, false),
+            ("see http://localhost:5173/", 3000, false),
+            ("docs at http://example.com:5173/", 5173, false),
+        ];
+        for (line, port, want) in cases {
+            assert_eq!(serves_pages(&[line], port), want, "{line}");
+        }
+    }
 
     #[test]
     fn the_port_a_line_announces() {

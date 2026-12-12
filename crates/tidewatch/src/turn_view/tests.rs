@@ -43,7 +43,8 @@ fn file_chips_that_do_not_fit_move_to_the_next_line_whole() {
             .iter()
             .map(|path| FileStat { path: (*path).to_owned(), lines: Some((3, 2)) })
             .collect();
-    let prs = [PrLink { label: "#430".into(), url: "https://github.com/acme/app/pull/430".into() }];
+    let pr = PrLink { label: "#430".into(), url: "https://github.com/acme/app/pull/430".into() };
+    let prs = [Seen { what: pr, at_ms: 0 }];
     let width = 420.0;
     let input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(width, 600.0))),

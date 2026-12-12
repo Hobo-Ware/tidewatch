@@ -11,6 +11,9 @@ use crate::preview_child::{Bounds, Child, Content};
 use crate::preview_load::{Loaded, load};
 use crate::preview_model::{Platform, Renderer, Source, renderer_for, title, web_address};
 use crate::preview_view::{self, Body, Facts, Out};
+use crate::ready_card::Seen;
+
+const MAX_SEEN: usize = 32;
 
 fn request_id() -> Id {
     Id::new("preview-request")
@@ -80,6 +83,8 @@ struct DevHide {
 
 pub(crate) struct Host {
     open: HashMap<u64, Open>,
+    /// Every preview shown in a tab, oldest first, so a closed one can be opened again.
+    seen: HashMap<u64, Vec<Seen<Source>>>,
     jobs: Jobs<Done>,
     generation: u64,
     drawn: Option<Drawn>,
@@ -102,6 +107,7 @@ impl Host {
             .map(|after_s| DevHide { after_s, opened_at: None });
         Self {
             open: HashMap::new(),
+            seen: HashMap::new(),
             jobs: Jobs::new(),
             generation: 0,
             drawn: None,
@@ -144,6 +150,9 @@ impl Host {
             open_outside(&source);
             return;
         }
+        let seen = self.seen.entry(tab).or_default();
+        seen.push(Seen { what: source.clone(), at_ms: tidewatch_core::clock::now_ms() });
+        seen.drain(..seen.len().saturating_sub(MAX_SEEN));
         self.generation += 1;
         let generation = self.generation;
         let state = match (&source, renderer.is_native_child()) {
@@ -162,6 +171,10 @@ impl Host {
         ctx.request_repaint();
     }
 
+    pub(crate) fn seen(&self, tab: u64) -> &[Seen<Source>] {
+        self.seen.get(&tab).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn close(&mut self, tab: u64) {
         self.open.remove(&tab);
     }
@@ -169,6 +182,7 @@ impl Host {
     /// Forgets the previews of tabs that are gone.
     pub(crate) fn retain_tabs(&mut self, alive: impl Fn(u64) -> bool) {
         self.open.retain(|tab, _| alive(*tab));
+        self.seen.retain(|tab, _| alive(*tab));
     }
 
     /// Takes finished reads; a picture becomes its texture here, once.

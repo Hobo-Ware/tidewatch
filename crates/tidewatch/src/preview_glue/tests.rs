@@ -10,6 +10,7 @@ const AREA: Rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 500.0));
 fn host() -> Host {
     Host {
         open: HashMap::new(),
+        seen: HashMap::new(),
         jobs: Jobs::new(),
         generation: 0,
         drawn: None,
@@ -51,6 +52,23 @@ fn a_request_reaches_the_window_once() {
     request(&ctx, Source::Url("http://localhost:3000/".into()));
     assert_eq!(take_request(&ctx), Some(Source::Url("http://localhost:3000/".into())));
     assert_eq!(take_request(&ctx), None);
+}
+
+#[test]
+fn a_closed_preview_is_remembered_until_its_tab_goes() {
+    let ctx = Context::default();
+    let mut host = host();
+    let page = |n: usize| Source::Url(format!("http://localhost:{}/", 3000 + n));
+    for n in 0..MAX_SEEN + 2 {
+        host.open(7, page(n), &ctx);
+    }
+    host.close(7);
+    assert!(!host.showing(7));
+    assert_eq!(host.seen(7).len(), MAX_SEEN);
+    assert_eq!(host.seen(7).last().map(|seen| &seen.what), Some(&page(MAX_SEEN + 1)));
+    assert_eq!(host.seen(8), []);
+    host.retain_tabs(|_| false);
+    assert_eq!(host.seen(7), []);
 }
 
 #[test]

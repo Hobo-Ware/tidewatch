@@ -3,7 +3,6 @@
 //! the footer on the newest turn, and the live pill while it runs.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::Duration;
 
 use egui::epaint::text::{LayoutJob, TextFormat};
@@ -24,6 +23,7 @@ use crate::reader_chat_view::{
 use crate::reader_rows::{Asked, Kind, Row, Tool};
 use crate::reader_turns::{self, Beat, Group, Line, Part, Work, fold_open};
 use crate::reader_view::{ellipsized, output_preview, split_label};
+use crate::ready_card::{self, Finds, PrLink, Seen};
 use crate::screen_kit::{Size, TEXT_SECONDARY, TEXT_TAG, body, heading, mono};
 
 const WORK_H: f32 = 20.0;
@@ -38,27 +38,12 @@ const MOST_FILES: usize = 6;
 const SPIN: f32 = 11.0;
 const SPIN_FRAME: Duration = Duration::from_millis(33);
 
-/// The branch's changed files and the tab's pull requests, for the footer of the newest turn.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Footer {
-    pub(crate) files: Arc<Vec<FileStat>>,
-    pub(crate) prs: Vec<PrLink>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PrLink {
-    pub(crate) label: String,
-    pub(crate) url: String,
-}
-
-impl PrLink {
-    /// `#419` for a GitHub pull request address; `None` for anything else.
-    pub(crate) fn of(url: &str) -> Option<Self> {
-        let (_, tail) = url.split_once("/pull/")?;
-        let number: String = tail.chars().take_while(char::is_ascii_digit).collect();
-        (!number.is_empty() && url.starts_with("https://"))
-            .then(|| Self { label: format!("#{number}"), url: url.to_owned() })
-    }
+/// What ends the newest turn once it is over: the tab's finds, and whether the Ready card may show
+/// them (no card while the agent works or a question is open).
+#[derive(Clone, Copy)]
+pub(crate) struct End<'a> {
+    pub(crate) finds: &'a Finds,
+    pub(crate) card: bool,
 }
 
 /// Whether a row inside a turn can draw in the turn's timeline: a question or a notice. The rest
@@ -79,18 +64,20 @@ pub(crate) fn in_timeline(row: &Row, group: &Group) -> bool {
     !group.live && settled(row)
 }
 
-/// Draws turn `group` of `list`. `footer` is set on the newest turn only.
+/// Draws turn `group` of `list`. `end` is set on the newest turn only. Returns whether the owner
+/// asked for the changed files on the Ready card.
 pub(crate) fn turn(
     ui: &mut Ui,
     scene: &Scene<'_>,
     list: &[&Row],
     group: &Group,
     folds: &mut HashMap<u64, bool>,
-    (width, footer): (f32, Option<&Footer>),
-) {
+    (width, end): (f32, Option<End<'_>>),
+) -> bool {
     let column = agent_width(width);
     let open = fold_open(folds, group);
     let mut flip = false;
+    let mut see_changes = false;
     ui.add_space(OUTER);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -121,9 +108,14 @@ pub(crate) fn turn(
                     ui.add_space(ROW_GAP);
                 }
                 live_pill(ui, scene, list, group, column);
-            } else if let Some(footer) = footer {
+            } else if let Some(End { finds, card }) = end {
+                if let Some(ready) = card.then(|| ready_card::ready(finds, group)).flatten() {
+                    ui.add_space(ROW_GAP);
+                    see_changes = ready_card::show(ui, &ready, &finds.files, column);
+                    return;
+                }
                 let took = group.elapsed_ms().filter(|ms| *ms >= 1000);
-                let (files, prs) = (footer.files.as_slice(), footer.prs.as_slice());
+                let (files, prs) = (finds.files.as_slice(), finds.prs.as_slice());
                 if took.is_some() || !files.is_empty() || !prs.is_empty() {
                     footer_row(ui, took, files, prs);
                 }
@@ -134,6 +126,7 @@ pub(crate) fn turn(
     if flip {
         folds.insert(group.key, !open);
     }
+    see_changes
 }
 
 fn beat(ui: &mut Ui, scene: &Scene<'_>, list: &[&Row], beat: &Beat, column: f32) {
@@ -422,7 +415,7 @@ fn chip(ui: &mut Ui, mut job: LayoutJob) -> egui::Response {
     response
 }
 
-fn footer_row(ui: &mut Ui, took: Option<i64>, files: &[FileStat], prs: &[PrLink]) {
+fn footer_row(ui: &mut Ui, took: Option<i64>, files: &[FileStat], prs: &[Seen<PrLink>]) {
     ui.add_space(ROW_GAP);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -442,7 +435,7 @@ fn footer_row(ui: &mut Ui, took: Option<i64>, files: &[FileStat], prs: &[PrLink]
             ))
             .on_hover_text(rest.join("\n"));
         }
-        for pr in prs {
+        for Seen { what: pr, .. } in prs {
             let mut job = LayoutJob::default();
             job.append(&pr.label, 0.0, TextFormat::simple(mono(TEXT_TAG), brand::teal_text()));
             let response = chip(ui, job).interact(Sense::click());

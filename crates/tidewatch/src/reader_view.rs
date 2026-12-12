@@ -44,6 +44,7 @@ use crate::reader_keys::{self, Answer};
 use crate::reader_rows::{Kind, Origin, Row, Rows, ToolKind};
 use crate::reader_scroll::{self, Autoscroll, Heights};
 use crate::reader_turns::{self, Slot};
+use crate::ready_card::Finds;
 use crate::recall::Recall;
 use crate::reply_reason;
 use crate::review::ReviewFacts;
@@ -112,8 +113,8 @@ pub(crate) struct ViewState {
     live: Option<Live>,
     /// The turns whose work lines the owner opened or closed.
     folds: HashMap<u64, bool>,
-    /// The branch's changed files and the tab's pull requests, for the newest turn's footer.
-    pub(crate) footer: turn_view::Footer,
+    /// What the tab has to open, for the end of the newest turn.
+    pub(crate) finds: Finds,
     tidewatch_open: HashSet<u64>,
     turns: Option<(u64, usize, reader_turns::Layout)>,
     /// Whether the agent worked when `turns` was laid out.
@@ -159,7 +160,7 @@ impl Default for ViewState {
             settled_at: (0.0, 0.0),
             live: None,
             folds: HashMap::new(),
-            footer: turn_view::Footer::default(),
+            finds: Finds::default(),
             tidewatch_open: HashSet::new(),
             turns: None,
             turns_run: reader_turns::Run::Idle,
@@ -417,6 +418,8 @@ pub(crate) enum Action {
     },
     /// Stop showing the queued message `id`.
     Forget(u64),
+    /// Show the changed files in the right pane.
+    SeeChanges,
     /// Read the chat of the sub-agent whose id this is.
     SubAgent(String),
     /// A side question or a click on its card; the app handles them and the agent sees neither.
@@ -947,7 +950,7 @@ fn transcript(
         heights,
         pr_heights,
         folds,
-        footer,
+        finds,
         tidewatch_open,
         turns,
         zone,
@@ -968,6 +971,7 @@ fn transcript(
         waiting,
         parent,
     };
+    let ready_card = !running && live_seq.is_none() && !waiting && parent.is_none();
     let footer_key = layout
         .groups
         .last()
@@ -1100,14 +1104,18 @@ fn transcript(
                                     Slot::Group(n) => {
                                         let group = &layout.groups[n];
                                         let shows_footer = footer_key == Some(group.key);
-                                        turn_view::turn(
+                                        let end = shows_footer
+                                            .then_some(turn_view::End { finds, card: ready_card });
+                                        if turn_view::turn(
                                             ui,
                                             &scene,
                                             &list,
                                             group,
                                             folds,
-                                            (width, shows_footer.then_some(&*footer)),
-                                        );
+                                            (width, end),
+                                        ) {
+                                            actions.push(Action::SeeChanges);
+                                        }
                                     }
                                     _ if matches!(row.kind, Kind::Tidewatch(_)) => {
                                         if let Some(record) = rows.said_for(row.seq) {
@@ -3446,6 +3454,83 @@ mod tests {
         card.settle(&rows, &facts);
         assert!(!card.has("Always: "), "Claude no longer waits for the hook");
         assert!(card.has("Allow once") && card.has(&long));
+    }
+
+    fn finds_with_a_page(now_ms: i64) -> Finds {
+        use crate::ready_card::{PrLink, Seen};
+        let pr = PrLink::of("https://github.com/acme/demo/pull/421").unwrap();
+        Finds {
+            prs: vec![Seen { what: pr, at_ms: now_ms }],
+            previews: vec![Seen {
+                what: tidewatch_core::preview_target::Source::Url("http://localhost:5173/".into()),
+                at_ms: now_ms,
+            }],
+            ..Finds::default()
+        }
+    }
+
+    #[test]
+    fn the_ready_card_takes_the_footers_place_and_goes_while_the_agent_works_or_asks() {
+        use tidewatch_core::transcript::{Entry, Role};
+        let now = crate::reader_view::now_ms();
+        let mut rows = Rows::default();
+        for entry in crate::dev_see::ready(now) {
+            rows.push(entry);
+        }
+        let mut card = CardRun::new();
+        card.state.finds = finds_with_a_page(now);
+        let idle = facts(None, Turn::Finished);
+        card.settle(&rows, &idle);
+        assert!(card.has("Ready to try") && card.has("Open preview"), "{:?}", card.texts);
+        let chips = card.texts.iter().filter(|(text, _)| text == "#421").count();
+        assert_eq!(chips, 0, "the footer's chip is gone: {:?}", card.texts);
+        let ask = report_question();
+        for (why, busy) in [
+            ("working", Facts { working: true, ..facts(None, Turn::Running) }),
+            ("a permission prompt", facts(Some(Prompt::Permission), Turn::Running)),
+            ("the report asks", Facts { ask: Some(&ask), ..facts(None, Turn::Finished) }),
+        ] {
+            card.settle(&rows, &busy);
+            assert!(!card.has("Ready to try"), "{why}: {:?}", card.texts);
+        }
+        card.settle(&rows, &idle);
+        assert!(card.has("Ready to try"));
+        rows.push(Entry {
+            role: Role::User,
+            text: "Thanks, what is next?".into(),
+            tool: None,
+            ts: Some(now + 20_000),
+            images: Vec::new(),
+            end_turn: false,
+        });
+        rows.push(Entry {
+            role: Role::Assistant,
+            text: "Nothing is left.".into(),
+            tool: None,
+            ts: Some(now + 60_000),
+            images: Vec::new(),
+            end_turn: false,
+        });
+        card.settle(&rows, &idle);
+        assert!(!card.has("Ready to try"), "a new turn removes it: {:?}", card.texts);
+        assert!(card.has("#421"), "a turn that changed nothing has the footer");
+    }
+
+    #[test]
+    fn see_changes_on_the_ready_card_asks_the_window_for_the_changes() {
+        use tidewatch_core::branch_files::FileStat;
+        let now = crate::reader_view::now_ms();
+        let mut rows = Rows::default();
+        for entry in crate::dev_see::ready(now) {
+            rows.push(entry);
+        }
+        let mut card = CardRun::new();
+        let file = FileStat { path: "src/settings.html".into(), lines: Some((4, 1)) };
+        card.state.finds = Finds { files: vec![file].into(), ..finds_with_a_page(now) };
+        let idle = facts(None, Turn::Finished);
+        card.settle(&rows, &idle);
+        card.click(&rows, &idle, "See changes");
+        assert_eq!(card.actions, [Action::SeeChanges]);
     }
 
     fn conversation(turns: usize, words: usize) -> Rows {

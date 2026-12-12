@@ -132,6 +132,11 @@ pub(crate) struct Group {
 }
 
 impl Group {
+    /// Whether the agent edited a file in it.
+    pub(crate) fn edited(&self) -> bool {
+        self.trailing.edits > 0 || self.beats.iter().any(|beat| beat.work.edits > 0)
+    }
+
     /// How long the turn took, from its first line to its last.
     pub(crate) fn elapsed_ms(&self) -> Option<i64> {
         Some((self.ended_ms? - self.started_ms?).max(0))
