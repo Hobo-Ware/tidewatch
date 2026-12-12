@@ -41,6 +41,14 @@ fn place(window: Rect, top: f32) -> Rect {
     Rect::from_min_size(pos2(left, top), vec2(width, height))
 }
 
+/// Where a press landed outside the peek and right of the list. `Context::input` holds egui's lock
+/// while its closure runs, so the window is read first: asking for it inside would wait forever.
+fn pressed_outside(ctx: &egui::Context, peek: Rect) -> Option<egui::Pos2> {
+    let list_right = ctx.content_rect().left() + LIST_W;
+    let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()));
+    pressed.flatten().filter(|at| !peek.contains(*at) && at.x > list_right)
+}
+
 impl Tidewatch {
     pub(super) fn toggle_peek(&mut self, tab: u64, top: f32, ctx: &egui::Context) {
         if self.peek.take().is_some_and(|open| open.tab == tab) {
@@ -128,13 +136,7 @@ impl Tidewatch {
                 }
             },
         );
-        let outside = ctx.input(|i| {
-            i.pointer
-                .any_pressed()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-                .filter(|at| !rect.contains(*at) && at.x > ctx.content_rect().left() + LIST_W)
-        });
+        let outside = pressed_outside(ctx, rect);
         let on_top = outside
             .and_then(|at| ctx.layer_id_at(at))
             .is_some_and(|layer| matches!(layer.order, Order::Foreground | Order::Tooltip));
@@ -189,6 +191,7 @@ impl Tidewatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::RecvTimeoutError;
 
     #[test]
     fn the_peek_is_level_with_its_row_and_never_leaves_the_window() {
@@ -205,5 +208,39 @@ mod tests {
                 104.0
             );
         }
+    }
+
+    /// Presses at `at` and returns what the peek makes of it, or an error when the frame never ends.
+    fn press(at: egui::Pos2) -> Result<Option<egui::Pos2>, RecvTimeoutError> {
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ctx = egui::Context::default();
+            let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));
+            let button = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            };
+            let raw = egui::RawInput {
+                screen_rect: Some(window),
+                events: vec![egui::Event::PointerMoved(at), button],
+                focused: true,
+                ..Default::default()
+            };
+            let mut seen = None;
+            let _ = ctx.run_ui(raw, |ui| seen = pressed_outside(ui.ctx(), place(window, 120.0)));
+            let _ = done.send(seen);
+        });
+        answer.recv_timeout(std::time::Duration::from_secs(10))
+    }
+
+    #[test]
+    fn a_press_beside_the_peek_closes_it_and_never_freezes_the_app() {
+        let peek = place(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0)), 120.0);
+        let beside = pos2(peek.right() + 100.0, 400.0);
+        assert_eq!(press(beside), Ok(Some(beside)), "a press in the chat closes it");
+        assert_eq!(press(peek.center()), Ok(None), "a press in the peek keeps it");
+        assert_eq!(press(pos2(LIST_W / 2.0, 400.0)), Ok(None), "the list handles its own press");
     }
 }
