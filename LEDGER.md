@@ -5,11 +5,13 @@ A running log of what got done, newest first. The plan lives in [PLAN.md](PLAN.m
 ## Status
 
 - **Current milestone:** v0.4.0, Phase 11 chat-first: a chat list grouped by repo with a right pane of Progress and History, and Preview while something is previewed (#418, cut down after the owner's review), the Today screen with folds saved per repo (#415) and To-do Done, Not mine and Snooze (#417), a preview pane for files, pages and dev servers (#416), accounts so two Claude or Codex sign-ins run side by side (#414), Claude prompts answered through the held hook (#413), markdown box fixes (#412), percent and time left on every long job (#411), Let's chat sends only your words (#410) and a usage limit pauses the tab (#409). Before it, v0.3.0: a light theme, splits on the main terminal, Message all agents and live markdown in the message box.
-- **Done:** Phases 0 to 11; v0.1.0 to v0.4.0 released (Homebrew cask, Linux tarball and AppImage); the K mark identity; the showcase page.
+- **Done:** Phases 0 to 11; v0.1.0 to v0.4.20 released (Homebrew cask, Linux tarball and AppImage); the K mark identity; the showcase page.
 - **Also:** six habit workflows are built in, and Build workflow from this session (palette; the agent proposes a workflow that opens as an unsaved draft), 2026-10-16. Restart to update keeps every shell and agent running (live handoff, 2026-10-15). The receiving side of stdusk's "Move tabs to Tidewatch" is built (#49).
 - **Next:** the board parts step 8 left out (account meters in the top bar, the All or One repo chip, Fold all, Today beside Progress), the Linux web view, and the Codex app-server and ACP channels left from step 5.
 
 ## 2026-12-12
+
+- **v0.4.20 released: a click outside a peek no longer freezes the app (#472, version #473).** macOS zip, Linux tarball and AppImage are published, checksums and the code signature checked, and the Homebrew cask points at 0.4.20. The first landing try stopped on GitHub's Mac runner: a token test rewrote its transcript in place, and the reader looked while the file was empty. The test now appends, as Claude does. Open: nobody has tried the click in the released app yet.
 
 - **A click outside a peek no longer freezes the app (branch `fix/peek-freeze`, for v0.4.20).** Owner: "if I preview a chat panel from the left menu it freezes tidewatch (I think when I click outside)". The check for a press outside asked egui for the window size inside `ctx.input`, which already holds egui's lock, so the app waited for itself forever. The window is now read first. The new test presses beside the peek on its own thread: the old code never came back within 10 s, the fix answers at once. A search of every `ctx.input`, `memory` and `data` closure in both crates found no other case.
 
