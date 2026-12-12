@@ -141,8 +141,20 @@
       <h3>Closing a tab your way</h3><p>Settings, General, Tabs sets which button Enter presses when you close a tab: delete the branch or keep it. A worktree with uncommitted changes always waits for a click. A second repository an agent needs gets its worktree inside the tab's own folder, never next to your checkouts, and goes with the tab unless it holds unpushed work. Dev servers the agent left running stop with the tab.</p>
     </div>
     <div class="card">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v10H9l-5 4z" stroke-dasharray="3 2.5"/><path d="M9.5 10h5"/></svg>
+      <h3>Just ask</h3><p>A read-only copy of the Claude conversation answers a quick question in a card, while the agent goes on with its work and sees neither the question nor the answer.</p>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4h-4"/></svg>
+      <h3>Restart an agent in place</h3><p>Same conversation, folder, model and permission level, with the setup of the Tidewatch version you run now. Running agents also load changed tools by themselves after an update.</p>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 7v5h4"/></svg>
+      <h3>Long steps say so</h3><p>A command that runs for 10 minutes is marked in the chat list, with how long it has printed nothing and buttons to ask what it is doing, see its output or stop the turn.</p>
+    </div>
+    <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#2dd4bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h12M12 6l6 6-6 6"/></svg>
-      <h3>One send line</h3><p>A reply you type while Claude works reaches it at its next step; other agents get it when their turn ends, one message per turn. Held messages sit under the chat to edit, delete or send now. Up and Down in an empty box bring back what you sent before, a draft is kept, and Stop interrupts the turn.</p>
+      <h3>One send line</h3><p>A reply you type while Claude works reaches it at its next step; other agents get it when their turn ends, one message per turn. Each message to Claude reads Received once Claude reports it took it, or Not received with Resend. Held messages sit under the chat to edit, delete or send now. Up and Down in an empty box bring back what you sent before, a draft is kept, and Stop interrupts the turn.</p>
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.5l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6l8.4-8.4"/></svg>
@@ -170,7 +182,7 @@
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16"/><path d="M4 12h9" stroke-width="3.5"/><path d="M12 5v2M12 17v2"/></svg>
-      <h3>Background jobs, live</h3><p>A long script an agent runs reports its progress to Tidewatch, which draws a bar that ticks every second with a steady rate, the time spent and an ETA. A job that goes quiet gets a nudge.</p>
+      <h3>Background jobs, live</h3><p>A long script an agent runs reports its progress to Tidewatch, which draws a bar that ticks every second with a steady rate, the time spent and an ETA. A background command that reports nothing says so on its row.</p>
     </div>
     <div class="card">
       <svg viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/><path d="M6 8v8M18 16V9a3 3 0 0 0-3-3h-4"/><path d="M13 4l-2 2 2 2"/></svg>
@@ -216,7 +228,7 @@
     <div class="text">
       <h3>Read the answer, answer the question.</h3>
       <p>The Reader turns the agent's session into text you can skim: your messages, every answer in full, the tools it ran as one quiet line, and a question when it needs permission. Flip to the raw terminal any time.</p>
-      <ul><li>Allow or deny a permission question from a button (Claude Code today)</li><li>Reply to the agent from a box under the answer; Claude reads a reply at its next step, other agents get it when their turn ends</li><li>Pick an answer to the agent's question with a digit key, or press Let's chat about this to talk it through first</li><li>The calls between two answers are one quiet line of counts that opens to each step by name</li><li>Your answers to its questions come back as a card, and background task notes as quiet rows</li></ul>
+      <ul><li>See the whole command, then allow it once or always, by Claude's own rule, or deny it (Claude Code today)</li><li>A finished turn that left something to open ends with one button to try it</li><li>Reply to the agent from a box under the answer; Claude reads a reply at its next step, other agents get it when their turn ends</li><li>Pick an answer to the agent's question with a digit key, or press Let's chat about this to talk it through first</li><li>The calls between two answers are one quiet line of counts that opens to each step by name</li><li>Your answers to its questions come back as a card, and background task notes as quiet rows</li></ul>
     </div>
     <div class="shot"><img src="shot-needs.png" width="2200" height="1375" loading="lazy" alt="An agent tab asking for permission: the chat shows your message and the agent's answer with a heading, a pull request link and a #418 chip, and above the reply box a Needs your OK card with Allow once, Deny and Open in terminal buttons. In the chat list the migrate-billing row has an amber edge, and on the right the History tab lists the branch's commits under a search field, with an orange dot on the Plan tab"></div>
   </div>
@@ -225,7 +237,7 @@
     <div class="text">
       <h3>Know where an agent is.</h3>
       <p>The Plan pane is one timeline: the goal, one status line, and a Waiting on you card only when something waits, with a clear button for each thing only you can do. Answer opens a question, Open PR #42 and Reply handle a pull request to review, and Ask what it needs covers anything else; Reply and Ask only fill your message box. Under it, a node per stage: finished stages are one line, the current stage lists its steps with the active one lit, and a job that has gone still is an orange row under it with Ask agent to check. Nothing sits behind a tab.</p>
-      <ul><li>A question from the agent, answered on its card above the reply box</li><li>A step marked <span class="mono">checked</span> when Tidewatch ran what it names, <span class="mono">claimed</span> when only the agent says so</li><li>A day or wait tag on later steps, <span class="mono">you</span> on a step only you can do, and Decisions, Not verified, Verified and Links under the timeline when they hold something</li></ul>
+      <ul><li>A question from the agent, answered on its card above the reply box</li><li>Under each finished step of the current stage, how it was proven</li><li>A step marked <span class="mono">checked</span> when Tidewatch ran what it names, <span class="mono">claimed</span> when only the agent says so</li><li>A day or wait tag on later steps, <span class="mono">you</span> on a step only you can do, and Decisions, Not verified, Verified and Links under the timeline when they hold something</li></ul>
     </div>
     <div class="shot"><img src="shot-progress.png" width="2200" height="1375" loading="lazy" alt="An agent tab that waits on you, with the Plan pane on the right: the goal Move billing to the new provider, the status line Needs you with 1 of 5 steps done, then a Waiting on you block with two cards, one asking whether to install zod with an Answer button and one for reviewing the draft PR #418 with Open PR #418 and Reply buttons. Below, the timeline: Research as one finished line, Build with its active step lit, an orange row saying a job has sat at 97% for 6m with an Ask agent to check button, the running jobs with progress bars, and the Ship stage starting with a step tagged you. Chat list rows show a percent and time left, and the chat shows a Needs your OK card with Allow once and Deny"></div>
   </div>
@@ -233,7 +245,7 @@
   <div class="row flip">
     <div class="text">
       <h3>Pick the agent and how far it may go.</h3>
-      <p>New agent, or Cmd+T, opens the form in the tab itself: an agent, a plain shell or Resume. Pick an agent, its model and effort from dropdowns (add your own model names for beta models in Settings), and its permission level, from read only up to YOLO, name the worktree and the branch it starts from, and write the first message in the same box as the Reader's, with pictures, files and <span class="mono">@</span> picks. Start, and the agent begins with it. Resume lists the sessions of this repo or folder closed in the last two weeks, each under the name its tab had and what it was for, and brings one back where it ran, with its conversation.</p>
+      <p>New agent, or Cmd+T, opens the form in the tab itself: an agent, a plain shell or Resume. Say what you want first; the rest is one line with Change behind it. Pick an agent, its model and effort from dropdowns (add your own model names for beta models in Settings), and its permission level, from read only up to YOLO, name the worktree and the branch it starts from, and write the first message in the same box as the Reader's, with pictures, files and <span class="mono">@</span> picks. Start, and the agent begins with it. Resume lists the sessions of this repo or folder closed in the last two weeks, each under the name its tab had and what it was for, and brings one back where it ran, with its conversation.</p>
       <ul><li>Claude Code, Codex, Gemini CLI and Copilot CLI</li><li>A fresh worktree and branch for every tab</li></ul>
     </div>
     <div class="shot"><img src="shot-newtab.png" width="2200" height="1375" loading="lazy" alt="The New tab form in a repo: Agent, Shell and Resume choices at the top, the installed agents in a lane on the left (Claude Code, Codex and Copilot CLI) with their models, Model and Effort dropdowns side by side, a Permission row of Read only, Ask, Auto edit, Auto and YOLO with a line saying what the picked one does, a worktree name that follows the first message, the start branch main, the first message box and Start Claude Code under it, with the branch history on the right"></div>
