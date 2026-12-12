@@ -199,6 +199,7 @@ impl Tidewatch {
         self.flow.forget(id);
         self.pr.forget(id);
         self.report_reminder.forget(id);
+        self.restarts.forget(id);
         self.main_splits.remove(&id);
     }
 

@@ -33,6 +33,7 @@ mod progress;
 mod report_reminder;
 mod repos;
 mod restart;
+mod restart_agent;
 mod review;
 mod services;
 mod settings;
@@ -250,6 +251,7 @@ pub(crate) struct Tidewatch {
     last_used: LastUsed,
     dev_session: DevSession,
     restore: restore_glue::Host,
+    restarts: restart_agent::Restarts,
     notice: Option<String>,
     updates: Updates,
     settings_sync: sync_glue::Host,
@@ -518,6 +520,7 @@ impl Tidewatch {
             saver,
             last_used,
             dev_session,
+            restarts: restart_agent::Restarts::from_env(),
             restore: restore_glue::Host::new(no_restore, crash_loop, RealDisk::from_env()),
             notice,
             updates,
@@ -700,7 +703,7 @@ impl eframe::App for Tidewatch {
             self.last_used.record(&workspaces::remembered(&self.workspaces, &self.tabs));
         }
         self.saver.flush(
-            self.restore.settled(),
+            self.restore.settled() && !self.restarts.any_swapping(),
             workspaces::window_views(
                 &self.workspaces,
                 (self.focus, &self.today_folds),

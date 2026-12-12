@@ -93,6 +93,7 @@ pub(crate) enum Command {
     Confirm,
     Amphetamine,
     Away,
+    RestartAgent,
 }
 
 impl Command {
@@ -132,12 +133,13 @@ impl Command {
             | Self::Palette
             | Self::Confirm
             | Self::Amphetamine
-            | Self::Away => None,
+            | Self::Away
+            | Self::RestartAgent => None,
         }
     }
 
     fn global(self) -> bool {
-        !matches!(self, Self::Confirm | Self::Amphetamine | Self::Away)
+        !matches!(self, Self::Confirm | Self::Amphetamine | Self::Away | Self::RestartAgent)
     }
 
     /// A bare key the terminal and the text fields also want: it is only read, and so only taken
@@ -371,7 +373,7 @@ const fn tab(id: &'static str, title: &'static str, index: usize, key: Key) -> E
     entry(id, title, Group::Tabs, Command::SelectTab(index), (cmd(key), alt(key)))
 }
 
-pub(crate) const TABLE: [Entry; 47] = [
+pub(crate) const TABLE: [Entry; 48] = [
     entry("new-tab", "New tab", Group::Tabs, Command::NewTab, (cmd(Key::T), ctrl(Key::T).shift())),
     entry(
         "close-tab",
@@ -623,6 +625,7 @@ pub(crate) const TABLE: [Entry; 47] = [
     ),
     unbound("amphetamine", "Amphetamine", Group::App, Command::Amphetamine),
     unbound("away", "Toggle away", Group::App, Command::Away),
+    unbound("restart-agent", crate::restart_agent::LABEL, Group::Tabs, Command::RestartAgent),
 ];
 
 const QUICK_PALETTE: &str = "palette-short";
@@ -787,7 +790,9 @@ impl Gate {
             | Command::OpenRepo => !modal,
             Command::FindCommit => !modal && !self.overview && self.card == Card::History,
             Command::Palette => self.dialog == Dialog::None,
-            Command::Confirm | Command::Amphetamine | Command::Away => false,
+            Command::Confirm | Command::Amphetamine | Command::Away | Command::RestartAgent => {
+                false
+            }
         }
     }
 }

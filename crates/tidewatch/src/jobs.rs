@@ -8,6 +8,12 @@ pub(crate) struct Jobs<T> {
     receiver: Receiver<T>,
 }
 
+impl<T: Send + 'static> Default for Jobs<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T: Send + 'static> Jobs<T> {
     pub(crate) fn new() -> Self {
         let (sender, receiver) = channel();

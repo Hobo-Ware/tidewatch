@@ -247,6 +247,7 @@ impl Tidewatch {
         }
         self.show_status_line(ui, &mut areas.terminal);
         self.show_pr_strip(ui, &mut areas.terminal, ctx, active_id);
+        self.show_restart_line(ui, &mut areas.terminal, ctx, active_id);
         let agent_name = self.tabs.items()[self.tabs.active()]
             .pane
             .agent

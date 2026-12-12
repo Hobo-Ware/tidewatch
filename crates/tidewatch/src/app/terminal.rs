@@ -250,7 +250,12 @@ impl Tidewatch {
             }
             Body::Draft(_) => {}
             Body::Creating => {
-                status_message(ui, area, "Creating worktree...", brand::muted());
+                let doing = if self.restarts.swapping(active_id) {
+                    "Restarting the agent..."
+                } else {
+                    "Creating worktree..."
+                };
+                status_message(ui, area, doing, brand::muted());
             }
             Body::Removing => status_message(ui, area, "Removing worktree...", brand::muted()),
             Body::Failed(message) => status_message(ui, area, message, brand::red()),
@@ -386,10 +391,7 @@ impl Tidewatch {
                     .into_iter()
                     .partition(|action| restart && matches!(action, Action::Resume));
                 if !restarts.is_empty() {
-                    self.show_toast(
-                        "This tab's shell has ended, so its session cannot resume here",
-                        ctx,
-                    );
+                    self.restart_agent(active_id, ctx);
                 }
                 let toast =
                     reader_glue::apply(asked, &mut self.tabs, active_id, &mut self.flow, ctx, now);

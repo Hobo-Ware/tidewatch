@@ -441,6 +441,23 @@ fn agent_resume(
     })
 }
 
+/// What resumes the conversation of a tab that is open now, for a restart of its agent in place. The
+/// owner asked for it, so neither the resume setting nor an earlier crash holds it back.
+pub fn resume_saved(
+    tab: &SavedAgentTab,
+    in_worktree: bool,
+    env: &RestoreEnv,
+    disk: &dyn Disk,
+) -> Result<(LaunchSpec, String), Reason> {
+    let tab = SavedAgentTab { crashed: false, ..tab.clone() };
+    let env = RestoreEnv { resume: ResumeAgents::Auto, crash_loop: false, ..*env };
+    match agent_resume(&tab, in_worktree, &env, disk, &mut Claims::default())? {
+        TabAction::ResumeAgent { spec, session_id, .. } => Ok((*spec, session_id)),
+        TabAction::Shell => Err(Reason::NoSessionId),
+        TabAction::ShellInstead(reason) => Err(reason),
+    }
+}
+
 /// The launch a saved tab reopens with: the model and effort it ran with, at `level`, on its account.
 fn saved_spec(
     tab: &SavedAgentTab,
@@ -888,6 +905,41 @@ mod tests {
         assert_eq!(gone.main_splits, None);
         let plain = plan_with(&window(all_four_tabs()), &everything_installed(), &disk_for_all());
         assert_eq!(plain.main_splits, None);
+    }
+
+    #[test]
+    fn a_restart_in_place_ignores_the_resume_setting_and_a_crash_but_not_a_missing_conversation() {
+        let (table, providers, installed) = (table(), providers(), everything_installed());
+        let env = RestoreEnv {
+            agents: &table,
+            providers: &providers,
+            installed: &installed,
+            resume: ResumeAgents::Off,
+            crash_loop: true,
+        };
+        let saved = |agent: &str, id: Option<&str>| match agent_tab(
+            "a-claude",
+            agent,
+            "builder",
+            Level::Edits,
+            id,
+        ) {
+            SavedTab::Agent(tab) => SavedAgentTab { crashed: true, ..*tab },
+            other => panic!("{other:?}"),
+        };
+        let disk = disk_for_all();
+        let (spec, id) =
+            resume_saved(&saved("claude", Some(ID_C)), true, &env, &disk).expect("it resumes");
+        assert_eq!((spec.agent.as_str(), spec.level, id.as_str()), ("claude", Level::Edits, ID_C));
+        assert_eq!(
+            resume_saved(&saved("claude", None), true, &env, &disk),
+            Err(Reason::NoSessionId)
+        );
+        let gone = FakeDisk::with_dirs(&[&wt("a-claude")]);
+        assert_eq!(
+            resume_saved(&saved("claude", Some(ID_C)), true, &env, &gone),
+            Err(Reason::TranscriptMissing)
+        );
     }
 
     #[test]

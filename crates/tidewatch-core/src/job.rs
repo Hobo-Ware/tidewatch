@@ -532,6 +532,12 @@ impl JobBoard {
         self.jobs.iter().any(|job| job.state == JobState::Running)
     }
 
+    /// How many jobs run now.
+    #[must_use]
+    pub fn running(&self) -> usize {
+        self.jobs.iter().filter(|job| job.state == JobState::Running).count()
+    }
+
     /// The job every surface leads with: the one that led before while it runs, else the one with
     /// a percent that moved last. Finished jobs never lead.
     #[must_use]

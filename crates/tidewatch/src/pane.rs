@@ -220,6 +220,25 @@ impl<T> Pane<T> {
         }
     }
 
+    /// Hands back the running shell, so the caller can stop it off the UI thread, and leaves the tab
+    /// as one whose agent is being started. What the owner typed and has not sent stays with it.
+    pub(crate) fn begin_restart(&mut self, now: f64) -> Option<T> {
+        if !matches!(self.body, Body::Shell(_)) {
+            return None;
+        }
+        let old = self.agent.take()?;
+        let run = AgentRun::setting_up(old.run.agent_id.clone(), now);
+        let mut fresh = AgentTab::new(old.agent_name, run);
+        fresh.folder_pick = old.folder_pick;
+        fresh.chosen_name = old.chosen_name;
+        fresh.reader.keep_unsent(old.reader);
+        self.agent = Some(fresh);
+        match std::mem::replace(&mut self.body, Body::Creating) {
+            Body::Shell(shell) => Some(shell),
+            _ => None,
+        }
+    }
+
     pub(crate) fn remove_failed(&mut self, message: String) {
         self.body = Body::Failed(message);
     }
@@ -270,20 +289,23 @@ pub(crate) fn finish_open<T>(
                 body: Body::Shell(shell),
                 worktree: opened.worktree,
                 agent: opened.started.map(|started| {
-                    let mut run = previous.map_or_else(
-                        || AgentRun::setting_up(started.agent_id.clone(), now),
-                        |agent| agent.run,
+                    let (mut run, unsent) = previous.map_or_else(
+                        || (AgentRun::setting_up(started.agent_id.clone(), now), None),
+                        |agent| (agent.run, Some(agent.reader)),
                     );
                     run.started(started.notes_file.clone(), now);
                     if started.resumed {
                         run.resumed(now);
                     }
                     let launched = started.launched(&opened.dir);
-                    let reader = Reader::for_agent(
+                    let mut reader = Reader::for_agent(
                         &started.agent_id,
                         started.session_id,
                         opened.dir.clone(),
                     );
+                    if let Some(unsent) = unsent {
+                        reader.keep_unsent(unsent);
+                    }
                     AgentTab {
                         agent_name: started.agent_name,
                         run,
@@ -563,6 +585,40 @@ mod tests {
         assert!(matches!(pane.body, Body::Removing));
         assert_eq!(pane.begin_remove(), None);
         assert!(matches!(pane.body, Body::Removing));
+    }
+
+    #[test]
+    fn a_restarted_agent_keeps_its_tab_its_name_and_what_was_typed_but_not_sent() {
+        let mut tabs: Tabs<Pane<u32>> = Tabs::new(Pane::shell(0));
+        let mut agent =
+            AgentTab::new("Claude Code".into(), AgentRun::setting_up("claude".into(), 0.0));
+        agent.chosen_name = Some("fix-login".into());
+        agent.reader.view.reply = "half a thought".into();
+        agent.reader.view.line.hold("run the tests", 0).unwrap();
+        let pane = Pane { body: Body::Shell(3), worktree: Some(worktree()), agent: Some(agent) };
+        let id = tabs.push("fix-login".into(), pane);
+
+        assert_eq!(tabs.get_mut(id).unwrap().pane.begin_restart(5.0), Some(3), "the old process");
+        assert_eq!(tabs.get_mut(id).unwrap().pane.begin_restart(5.0), None, "once");
+        assert_eq!(*tabs.agent(id).unwrap().run.status(), AgentStatus::SettingUp);
+
+        let started = Opened { worktree: Some(worktree()), ..opened(Some(started(&[]))) };
+        finish_open(&mut tabs, id, Ok(started), 6.0, |_, _| 4);
+        let pane = &tabs.get(id).unwrap().pane;
+        assert_eq!(shell_of(pane), Some(4));
+        let agent = pane.agent.as_ref().unwrap();
+        assert_eq!(agent.chosen_name.as_deref(), Some("fix-login"));
+        assert_eq!(agent.reader.view.reply, "half a thought");
+        assert_eq!(agent.reader.view.line.len(), 1);
+    }
+
+    #[test]
+    fn a_tab_without_an_agent_has_nothing_to_restart() {
+        assert_eq!(Pane::shell(3).begin_restart(0.0), None);
+        assert_eq!(
+            Pane::<u32>::creating_agent("a".into(), "claude".into(), 0.0).begin_restart(0.0),
+            None
+        );
     }
 
     #[test]

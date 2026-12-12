@@ -158,6 +158,11 @@ fn tab_ref<'a, T>(tab: &'a Tab<Pane<T>>, window_dir: &'a Path) -> Option<TabRef<
     }
 }
 
+/// One open tab as it would be saved now; `None` while it is being made or removed.
+pub(crate) fn saved_tab<T>(tab: &Tab<Pane<T>>, window_dir: &Path) -> Option<SavedTab> {
+    tab_ref(tab, window_dir).map(TabRef::into_saved)
+}
+
 /// The tabs of the view's group to save, in order, each with whether it sits at or before the
 fn kept<'a, T>(
     tabs: &'a Tabs<Pane<T>>,

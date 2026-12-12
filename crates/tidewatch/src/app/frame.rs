@@ -119,6 +119,7 @@ impl Tidewatch {
         self.drive_dev_see();
         self.drive_dev_form_start(ctx);
         self.drive_restore(ctx, now, None);
+        self.drive_restarts(ctx, now);
         self.drive_closed(ctx);
         self.drive_repo_close(ctx);
         self.drive_dev_leftovers(ctx);
@@ -280,6 +281,7 @@ impl Tidewatch {
             Command::Palette => self.toggle_palette(),
             Command::Amphetamine => self.run_amphetamine(ctx),
             Command::Away => self.flip_away(ctx),
+            Command::RestartAgent => self.restart_active_agent(ctx),
             Command::Confirm => {}
         }
     }
@@ -321,7 +323,7 @@ impl Tidewatch {
             self.last_used.record(&super::workspaces::remembered(&self.workspaces, &self.tabs));
         }
         self.saver.tick(
-            self.restore.settled(),
+            self.restore.settled() && !self.restarts.any_swapping(),
             super::workspaces::window_views(
                 &self.workspaces,
                 (self.focus, &self.today_folds),

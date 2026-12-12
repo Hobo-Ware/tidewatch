@@ -536,3 +536,34 @@ fn a_reopened_agent_remembers_whether_its_command_is_typed_or_run() {
         assert!(started.prepared.launch.shell_line().contains(SESSION_ID));
     }
 }
+
+struct EndsWhenTold(std::sync::mpsc::Receiver<()>);
+
+impl Drop for EndsWhenTold {
+    fn drop(&mut self) {
+        let _ = self.0.recv();
+    }
+}
+
+#[test]
+fn a_restart_stops_the_old_process_before_the_new_one_is_prepared() {
+    let f = fixture();
+    let (listener, _inbox) = Listener::start(f.paths.clone(), Box::new(|| {})).unwrap();
+    let listener = Arc::new(listener);
+    assert!(
+        reopened(reopen_spec(&f, Level::Edits, Some(Arc::clone(&listener)))).result.ok().is_some()
+    );
+    let before = token_of(&f);
+    let (end, told) = std::sync::mpsc::channel();
+    let jobs = Jobs::new();
+    let spec = reopen_spec(&f, Level::Edits, Some(Arc::clone(&listener)));
+    replace(&jobs, &egui::Context::default(), EndsWhenTold(told), spec);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(token_of(&f), before, "nothing is prepared while the old process ends");
+    end.send(()).unwrap();
+    let Done::Reopened(done) = next(&jobs) else { panic!("expected Reopened") };
+    let started = done.result.ok().and_then(|opened| opened.started).expect("an agent to start");
+    assert_eq!(started.session_id.as_deref(), Some(SESSION_ID), "the same conversation");
+    assert_ne!(token_of(&f), before, "the new agent reports with its own credential");
+    assert!(!listener.credential_of(9).expect("registered").is_outdated());
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use egui::{
     Align2, CornerRadius, FontId, Id, Margin, Rect, Sense, Shape, Stroke, StrokeKind, pos2, vec2,
 };
-use stdusk_egui::widgets::style_menu;
+use stdusk_egui::widgets::{menu_item, style_menu};
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
 use tidewatch_core::status::AgentStatus;
@@ -29,7 +29,7 @@ use crate::screen_kit::{
 };
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
-use crate::{agent_status_line, overview_view, status_view};
+use crate::{agent_status_line, overview_view, restart_agent, status_view};
 use stdusk_egui::ui::icons;
 
 mod repo_menu;
@@ -630,7 +630,7 @@ where
         status_view::paint_dot(ui, side.center(), agent.run.shown_tone(), inputs.now);
     }
     let menu = avatar_menu(face.as_ref().is_some_and(|face| face.avatar().is_some()), can_draw);
-    tab_menu(&resp, tab.id, menu);
+    tab_menu(&resp, tab.id, tab.pane.agent.is_some(), menu);
     let number = repo_terminal::others(inputs.tabs, tab.group)
         .iter()
         .position(|&i| i == index)
@@ -995,12 +995,20 @@ fn tab_tip(label: &str, name: &str, number: usize, job: Option<&TabJob>) -> Stri
     }
 }
 
-fn tab_menu(resp: &egui::Response, tab: u64, menu: AvatarMenu) {
-    if menu == AvatarMenu::None {
+fn tab_menu(resp: &egui::Response, tab: u64, agent: bool, menu: AvatarMenu) {
+    if !agent {
         return;
     }
     resp.context_menu(|ui| {
         style_menu(ui);
+        if menu_item(ui, restart_agent::LABEL, "").clicked() {
+            restart_agent::choose(ui.ctx(), tab);
+            ui.close();
+        }
+        if menu == AvatarMenu::None {
+            return;
+        }
+        ui.separator();
         agent_avatar::menu_items(ui, tab, menu == AvatarMenu::Picture);
     });
 }

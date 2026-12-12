@@ -157,6 +157,20 @@ pub(crate) fn reopen(jobs: &Jobs<Done>, ctx: &egui::Context, spec: ReopenSpec) {
     jobs.spawn(ctx, move || Done::Reopened(Box::new(run_reopen(&spec))));
 }
 
+/// Stops what runs in `old`, the tab's terminal, and only then starts the resumed agent: two
+/// processes never write one conversation.
+pub(crate) fn replace(
+    jobs: &Jobs<Done>,
+    ctx: &egui::Context,
+    old: impl Send + 'static,
+    spec: ReopenSpec,
+) {
+    jobs.spawn(ctx, move || {
+        drop(old);
+        Done::Reopened(Box::new(run_reopen(&spec)))
+    });
+}
+
 pub(crate) fn run_reopen(spec: &ReopenSpec) -> Reopened {
     let tab_key = match &spec.worktree {
         Some(worktree) => worktree.name().to_owned(),
