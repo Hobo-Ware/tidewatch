@@ -364,6 +364,7 @@ mod tests {
                     reply_blocked: None,
                     agents: None,
                     account: None,
+                    aside: false,
                 };
                 crate::reader_view::show(
                     ui,

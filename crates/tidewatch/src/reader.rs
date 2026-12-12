@@ -334,6 +334,7 @@ impl Reader {
     pub(crate) fn keep_unsent(&mut self, old: Self) {
         self.view.reply = old.view.reply;
         self.view.line = old.view.line;
+        self.view.asides = old.view.asides;
     }
 
     pub(crate) fn needs_start(&self) -> bool {

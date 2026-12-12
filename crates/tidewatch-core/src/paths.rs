@@ -99,6 +99,12 @@ pub fn reply_draft_file_beside(notes_file: &Path) -> PathBuf {
     notes_file.with_file_name(REPLY_DRAFT_FILE)
 }
 
+/// The answered side questions of a tab (Just ask), which sit next to its `notes.json`.
+#[must_use]
+pub fn asides_file_beside(notes_file: &Path) -> PathBuf {
+    notes_file.with_file_name("asides.jsonl")
+}
+
 /// The panel's event log, which sits next to a tab's `notes.json`.
 #[must_use]
 pub fn panel_log_file_beside(notes_file: &Path) -> PathBuf {

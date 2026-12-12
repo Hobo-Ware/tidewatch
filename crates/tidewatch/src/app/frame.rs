@@ -120,6 +120,7 @@ impl Tidewatch {
         self.drive_dev_form_start(ctx);
         self.drive_restore(ctx, now, None);
         self.drive_restarts(ctx, now);
+        self.drive_asides();
         self.drive_closed(ctx);
         self.drive_repo_close(ctx);
         self.drive_dev_leftovers(ctx);

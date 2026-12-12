@@ -20,7 +20,7 @@ use crate::commands::Command;
 use crate::mascot::{self, Pose};
 use crate::pane::{Body, Pane};
 use crate::reader::{Note, Shown};
-use crate::reader_view::Action;
+use crate::reader_view::{Action, AsideAction};
 use crate::repo::Workspace;
 use crate::screen_kit::paint_pill_card;
 use crate::stopped_view;
@@ -381,6 +381,7 @@ impl Tidewatch {
                 let agent_reads = reader_glue::take_agent_reads(&mut asked);
                 let clicks = reader_glue::take_pr_clicks(&mut asked);
                 let ledger_replies = reader_glue::take_ledger_replies(&mut asked);
+                let asides = reader_glue::take_asides(&mut asked);
                 let rows_clicked = reader_glue::take_tidewatch_clicks(&mut asked);
                 let (reviews, asked): (Vec<_>, Vec<_>) =
                     asked.into_iter().partition(|action| matches!(action, Action::Review(_)));
@@ -410,6 +411,12 @@ impl Tidewatch {
                 self.apply_tidewatch_clicks(active_id, rows_clicked, ctx, now);
                 for reply in ledger_replies {
                     self.answer_ledger(active_id, reply, ctx, now);
+                }
+                for aside in asides {
+                    match aside {
+                        AsideAction::Ask(question) => self.ask_aside(active_id, &question, ctx),
+                        AsideAction::Card(click) => self.click_aside(active_id, &click, ctx),
+                    }
                 }
                 for id in agent_reads {
                     self.open_subagent_chat(active_id, &id, ctx);

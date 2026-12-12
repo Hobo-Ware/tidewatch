@@ -19,6 +19,8 @@ pub(crate) enum Place {
     /// The n-th card of the timeline.
     Card(usize),
     Said(usize),
+    /// The n-th side question.
+    Aside(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -30,15 +32,15 @@ pub(crate) struct RowInfo<'a> {
 /// The order to draw `rows` and `cards` in. `cards` are sorted by time.
 #[cfg(test)]
 pub(crate) fn merge(rows: &[RowInfo<'_>], cards: &[Card]) -> Vec<Place> {
-    merge_with(rows, cards, &[], &vec![false; cards.len()])
+    merge_with(rows, cards, (&[], &[]), &vec![false; cards.len()])
 }
 
-/// `merge` with the times of the messages a hook sent, sorted, placed like cards, and the cards
+/// `merge` with the times of the messages a hook sent and of the side questions, each sorted, placed like cards, and the cards
 /// to leave out because Tidewatch's own record of the same message draws instead.
 pub(crate) fn merge_with(
     rows: &[RowInfo<'_>],
     cards: &[Card],
-    told: &[i64],
+    (told, asides): (&[i64], &[i64]),
     shadowed: &[bool],
 ) -> Vec<Place> {
     let hidden = copies_of_sent(rows, cards, shadowed);
@@ -48,6 +50,7 @@ pub(crate) fn merge_with(
         .filter(|(n, _)| !shadowed[*n])
         .map(|(n, card)| (card.at_ms, Place::Card(n)))
         .chain(told.iter().enumerate().map(|(n, at)| (*at, Place::Said(n))))
+        .chain(asides.iter().enumerate().map(|(n, at)| (*at, Place::Aside(n))))
         .collect();
     timeline.sort_by_key(|(at, _)| *at);
     let mut places = Vec::with_capacity(rows.len() + timeline.len());
@@ -85,7 +88,7 @@ fn copies_of_sent(rows: &[RowInfo<'_>], cards: &[Card], shadowed: &[bool]) -> Ve
 }
 
 /// `merge` over the Reader's own rows.
-pub(crate) fn places(rows: &Rows, cards: &[Card]) -> Vec<Place> {
+pub(crate) fn places(rows: &Rows, cards: &[Card], asides: &[i64]) -> Vec<Place> {
     let infos: Vec<RowInfo<'_>> = rows
         .stamped()
         .map(|(row, at_ms)| RowInfo {
@@ -101,7 +104,7 @@ pub(crate) fn places(rows: &Rows, cards: &[Card]) -> Vec<Place> {
             _ => false,
         })
         .collect();
-    merge_with(&infos, cards, &told, &shadowed)
+    merge_with(&infos, cards, (&told, asides), &shadowed)
 }
 
 #[cfg(test)]
@@ -162,6 +165,14 @@ mod tests {
     }
 
     #[test]
+    fn a_side_question_sits_where_it_was_asked() {
+        let rows = [row(Some(100)), row(Some(300))];
+        let places = merge_with(&rows, &[card(1, 150)], (&[], &[200, 900]), &[false]);
+        let want = [Place::Row(0), Place::Card(0), Place::Aside(0), Place::Row(1), Place::Aside(1)];
+        assert_eq!(places, want);
+    }
+
+    #[test]
     fn no_cards_and_no_rows_are_just_each_other() {
         assert_eq!(merge(&[row(Some(1)), row(None)], &[]), [Place::Row(0), Place::Row(1)]);
         assert_eq!(merge(&[], &[card(1, 5), card(2, 6)]), [Place::Card(0), Place::Card(1)]);
@@ -195,7 +206,7 @@ mod tests {
     #[test]
     fn a_message_a_hook_sent_sits_among_the_rows_by_its_time() {
         let rows = [row(Some(100)), row(Some(300))];
-        let places = merge_with(&rows, &[card(1, 250)], &[200, 900], &[false]);
+        let places = merge_with(&rows, &[card(1, 250)], (&[200, 900], &[]), &[false]);
         assert_eq!(
             places,
             [Place::Row(0), Place::Said(0), Place::Card(0), Place::Row(1), Place::Said(1)]
@@ -215,7 +226,7 @@ mod tests {
             },
             ..card(1, 1_000)
         };
-        let places = merge_with(&rows, &[auto], &[], &[true]);
+        let places = merge_with(&rows, &[auto], (&[], &[]), &[true]);
         assert_eq!(places, [Place::Row(0)]);
     }
 
@@ -239,8 +250,8 @@ mod tests {
             "fix the build",
             None,
         )]);
-        assert_eq!(places(&rows, &[auto("fix the build")]), []);
-        assert_eq!(places(&rows, &[auto("fix the docs")]), [Place::Card(0)]);
+        assert_eq!(places(&rows, &[auto("fix the build")], &[]), []);
+        assert_eq!(places(&rows, &[auto("fix the docs")], &[]), [Place::Card(0)]);
     }
 
     #[test]
@@ -266,7 +277,7 @@ mod tests {
             entry(Role::User, "fix it", Some(1_100)),
             entry(Role::Assistant, "after", Some(1_200)),
         ]);
-        let places = places(&rows, &[sent(1, 1_000, "fix it"), card(2, 1_150)]);
+        let places = places(&rows, &[sent(1, 1_000, "fix it"), card(2, 1_150)], &[]);
         assert_eq!(places, [Place::Row(0), Place::Card(0), Place::Card(1), Place::Row(2)]);
     }
 }

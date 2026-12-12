@@ -109,7 +109,7 @@ impl Tidewatch {
         })
     }
 
-    fn saved_agent(&self, tab: u64) -> Option<SavedAgentTab> {
+    pub(super) fn saved_agent(&self, tab: u64) -> Option<SavedAgentTab> {
         let dir = self.workspace_of_tab(tab).dir();
         match session_save::saved_tab(self.tabs.get(tab)?, dir)? {
             SavedTab::Agent(saved) => Some(*saved),

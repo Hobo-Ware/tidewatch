@@ -308,6 +308,9 @@ pub(crate) fn draw(
         reply_blocked: dev.blocked.or_else(|| reply_blocked(agent).filter(|_| !dev.working)),
         agents: agents.as_ref(),
         account,
+        aside: agent.reader.source() == Some(Source::Claude)
+            && agent.reader.rows.len() > 0
+            && agent.launched.as_ref().is_some_and(|launched| launched.session_id.is_some()),
     };
     let reader = &mut agent.reader;
     let reads_screen = reader.source() == Some(Source::Claude)
@@ -435,6 +438,19 @@ pub(crate) fn take_ledger_replies(actions: &mut Vec<Action>) -> Vec<Reply> {
         _ => true,
     });
     replies
+}
+
+/// Takes the side questions and the clicks on their cards out of the Reader's actions.
+pub(crate) fn take_asides(actions: &mut Vec<Action>) -> Vec<reader_view::AsideAction> {
+    let mut asides = Vec::new();
+    actions.retain(|action| match action {
+        Action::Aside(aside) => {
+            asides.push(aside.clone());
+            false
+        }
+        _ => true,
+    });
+    asides
 }
 
 /// Takes the clicks on the rows of the running agents list out of the Reader's actions: the ids
@@ -570,6 +586,7 @@ pub(crate) fn apply(
             | Action::Tidewatch(_)
             | Action::Ledger(_)
             | Action::SubAgent(_)
+            | Action::Aside(_)
             | Action::Reply(_)
             | Action::SendAgain { .. }
             | Action::Forget(_)

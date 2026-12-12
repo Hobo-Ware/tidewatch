@@ -20,6 +20,7 @@ use crate::composer_md::{self, Look, Shown, Tint};
 use crate::emoji_paint;
 use crate::emoji_pick::{self, Hit, MAX_ROWS, Query, Usage};
 use crate::emoji_view;
+use crate::light;
 use crate::reader_chat_view::BODY_PX;
 use crate::reader_view::INSET;
 use crate::recall::Recall;
@@ -37,6 +38,11 @@ const RADIUS: u8 = 14;
 const PAD_X: f32 = 18.0;
 const SEND_GAP: f32 = 12.0;
 const SEND: &str = "Send";
+const ASK: &str = "Ask";
+const JUST_ASK: &str = "Just ask";
+const JUST_ASK_TIP: &str = "A copy of this chat answers. The agent keeps working and never sees the question. Option+Enter asks too.";
+/// Under this width the account label makes room for the switch.
+const ACCOUNT_ROOM: f32 = 640.0;
 const STOP: &str = "Stop";
 const STOP_GAP: f32 = 8.0;
 const OPTICAL_LIFT: f32 = 0.4;
@@ -86,6 +92,8 @@ pub(crate) fn fit(row_h: f32, text_h: f32, cap: f32) -> Fit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mode {
     Reply,
+    /// A reply box that can also ask a copy of the chat (Just ask); `true` while it is set to.
+    ReplyOrAsk(bool),
     /// A reply box inside a card whose own button sends: Enter sends, no Send button of its own.
     Answer,
     Field {
@@ -95,11 +103,22 @@ pub(crate) enum Mode {
 
 impl Mode {
     fn sends(self) -> bool {
-        matches!(self, Self::Reply | Self::Answer)
+        !matches!(self, Self::Field { .. })
     }
 
     fn has_button(self) -> bool {
-        matches!(self, Self::Reply)
+        matches!(self, Self::Reply | Self::ReplyOrAsk(_))
+    }
+
+    fn aside(self) -> Option<bool> {
+        match self {
+            Self::ReplyOrAsk(on) => Some(on),
+            _ => None,
+        }
+    }
+
+    fn send_label(self) -> &'static str {
+        if self.aside() == Some(true) { ASK } else { SEND }
     }
 }
 
@@ -108,6 +127,7 @@ struct Measure {
     send_w: f32,
     stop_w: f32,
     account_w: f32,
+    aside_w: f32,
 }
 
 fn row_height(ui: &Ui) -> f32 {
@@ -121,18 +141,24 @@ fn measure(
     (cap, mode, stop, account): (f32, Mode, bool, Option<&str>),
     shown: &Shown,
 ) -> Measure {
-    let send_w = if mode.has_button() { button_width(ui, SEND, Size::Regular) } else { 0.0 };
+    let send_w =
+        if mode.has_button() { button_width(ui, mode.send_label(), Size::Regular) } else { 0.0 };
     let stop_w = if mode.has_button() && stop {
         button_width(ui, STOP, Size::Regular) + STOP_GAP
     } else {
         0.0
     };
-    let account_w = match account.filter(|_| mode.has_button()) {
+    let aside_w = match mode.aside() {
+        Some(_) => button_width(ui, JUST_ASK, Size::Compact) + STOP_GAP,
+        None => 0.0,
+    };
+    let fits = mode.aside().is_none() || box_w >= ACCOUNT_ROOM;
+    let account_w = match account.filter(|_| mode.has_button() && fits) {
         Some(label) => button_width(ui, label, Size::Compact) + STOP_GAP,
         None => 0.0,
     };
     let right = if mode.has_button() {
-        send_edge() + send_w + stop_w + account_w + SEND_GAP
+        send_edge() + send_w + stop_w + aside_w + account_w + SEND_GAP
     } else {
         PAD_X
     };
@@ -141,21 +167,21 @@ fn measure(
     let look = Look { font: &font, ink: brand::text(), tint: &None, shown };
     let typed = bullets::layout(ui, text, wrap, &look);
     let cap = match mode {
-        Mode::Reply | Mode::Answer => cap,
+        Mode::Reply | Mode::ReplyOrAsk(_) | Mode::Answer => cap,
         Mode::Field { height } => height,
     };
     let mut fit = fit(row_height(ui), typed.size().y, cap);
     if let Mode::Field { height } = mode {
         fit.box_h = fit.box_h.max(height);
     }
-    Measure { fit, send_w, stop_w, account_w }
+    Measure { fit, send_w, stop_w, account_w, aside_w }
 }
 
 /// The height a box with id `id` takes in `column`, with the gap above and below it. While the
 /// box has focus it is the height of the layout the box draws, with the marks of the cursor's
 /// lines showing.
 pub(crate) fn height(ui: &Ui, id: Id, text: &str, column: Rect) -> f32 {
-    height_beside(ui, id, text, column, (false, None))
+    height_beside(ui, id, text, column, (Mode::Reply, false, None))
 }
 
 /// [`height`] for a box that also holds a Stop button or an account chip, which narrow its text.
@@ -164,12 +190,12 @@ pub(crate) fn height_beside(
     id: Id,
     text: &str,
     column: Rect,
-    (stop, account): (bool, Option<&str>),
+    (mode, stop, account): (Mode, bool, Option<&str>),
 ) -> f32 {
     let cap = (column.height() * SHARE).max(BOX_H);
     let lit = lit_lines(ui, id, text);
     let width = column.width() - 2.0 * INSET;
-    measure(ui, text, width, (cap, Mode::Reply, stop, account), &lit).fit.box_h + 2.0 * GAP_Y
+    measure(ui, text, width, (cap, mode, stop, account), &lit).fit.box_h + 2.0 * GAP_Y
 }
 
 /// The height of a [`Mode::Answer`] box `width` wide that grows to `cap` and then scrolls, for a
@@ -195,6 +221,10 @@ pub(crate) struct Draft<'a> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Outcome {
     pub(crate) sent: Option<String>,
+    /// The text goes to a copy of the chat, never to the agent.
+    pub(crate) asked: Option<String>,
+    /// The Just ask switch was pressed.
+    pub(crate) switched: bool,
     /// The Stop button, or Esc in an empty box, while the agent works.
     pub(crate) stop: bool,
     /// Up in an empty box while messages are held: the newest one is to be edited.
@@ -502,7 +532,11 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
             enter = false;
         }
     }
-    let enter = enter || command_enter;
+    let option_enter = enabled
+        && mode.aside().is_some()
+        && ui.memory(|memory| memory.has_focus(id))
+        && ui.input_mut(|input| input.consume_key(Modifiers::ALT, Key::Enter));
+    let enter = enter || command_enter || option_enter;
     let lit: Shown = if enabled && focused { cursor_lines(ui, id, text) } else { None };
     ui.add_enabled_ui(enabled, |ui| {
         let measured = measure(ui, text, room.width(), (room.height(), mode, stop, account), &lit);
@@ -525,16 +559,27 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
         );
         let account_chip = Rect::from_center_size(
             pos2(
-                send.left() - measured.stop_w - measured.account_w / 2.0 - STOP_GAP / 2.0,
+                send.left()
+                    - measured.stop_w
+                    - measured.aside_w
+                    - measured.account_w / 2.0
+                    - STOP_GAP / 2.0,
                 send.center().y,
             ),
             vec2(measured.account_w - STOP_GAP, Size::Compact.height()),
+        );
+        let aside_chip = Rect::from_center_size(
+            pos2(
+                send.left() - measured.stop_w - measured.aside_w / 2.0 - STOP_GAP / 2.0,
+                send.center().y,
+            ),
+            vec2(measured.aside_w - STOP_GAP, Size::Compact.height()),
         );
         let view = Rect::from_min_max(
             pos2(boxed.left() + PAD_X, boxed.top() + BORDER),
             pos2(
                 if mode.has_button() {
-                    send.left() - measured.stop_w - measured.account_w - SEND_GAP
+                    send.left() - measured.stop_w - measured.aside_w - measured.account_w - SEND_GAP
                 } else {
                     boxed.right() - PAD_X
                 },
@@ -609,7 +654,7 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
         let mut clicked = false;
         if mode.has_button() {
             ui.scope_builder(UiBuilder::new().max_rect(send), |ui| {
-                clicked = primary_button(ui, SEND, can_send, Size::Regular).clicked();
+                clicked = primary_button(ui, mode.send_label(), can_send, Size::Regular).clicked();
             });
         }
         if mode.has_button() && stop {
@@ -621,6 +666,9 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
                     outcome.stop = true;
                 }
             });
+        }
+        if let Some(on) = mode.aside() {
+            outcome.switched = aside_switch(ui, aside_chip, id, on);
         }
         if let Some(label) = account.filter(|_| measured.account_w > 0.0) {
             ui.painter().text(
@@ -800,7 +848,12 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
             }
         }
         if (enter || clicked) && can_send {
-            outcome.sent = Some(tokens::sendable(text));
+            let sendable = Some(tokens::sendable(text));
+            if option_enter || mode.aside() == Some(true) {
+                outcome.asked = sendable;
+            } else {
+                outcome.sent = sendable;
+            }
             text.clear();
             if let Some(recall) = recall {
                 recall.sent(text);
@@ -812,6 +865,27 @@ pub(crate) fn show(ui: &mut Ui, draft: Draft<'_>, spec: &Spec<'_>) -> Outcome {
     at_files_view::store(ui, id, at_menu);
     ui.data_mut(|data| data.insert_temp(menu_id(id), emoji_menu));
     outcome
+}
+
+fn aside_switch(ui: &mut Ui, rect: Rect, id: Id, on: bool) -> bool {
+    let response = ui
+        .interact(rect, id.with("just-ask"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, JUST_ASK)
+    });
+    let lit = light::ease(ui.ctx(), id.with("just-ask-lit"), on);
+    let hot = response.hovered() || response.has_focus();
+    let radius = f32::from(Size::Compact.radius());
+    let line = brand::field_line().lerp_to_gamma(brand::teal(), lit);
+    let painter = ui.painter();
+    if lit > 0.0 || hot {
+        painter.add(light::tint(rect, radius, brand::teal(), 0.06 + 0.12 * lit));
+    }
+    painter.rect_stroke(rect, radius, Stroke::new(BORDER, line), StrokeKind::Inside);
+    let ink = if on || hot { brand::teal_text() } else { brand::muted() };
+    painter.text(rect.center(), Align2::CENTER_CENTER, JUST_ASK, body(Size::Compact.font()), ink);
+    response.on_hover_text(JUST_ASK_TIP).clicked()
 }
 
 fn on_first_row(text: &str, cursor: Option<usize>) -> bool {
@@ -1005,7 +1079,7 @@ mod tests {
                     Id::new("reply-box"),
                     &self.text,
                     column,
-                    (self.stop, self.account),
+                    (Mode::Reply, self.stop, self.account),
                 );
                 input = Rect::from_min_max(pos2(0.0, COLUMN_H - h), column.max);
                 let room = input.shrink2(vec2(INSET, GAP_Y));

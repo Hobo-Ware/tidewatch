@@ -6,6 +6,7 @@
 mod accounts;
 mod agents;
 mod amphetamine;
+mod aside;
 mod autofetch;
 mod away;
 mod bar;
@@ -252,6 +253,7 @@ pub(crate) struct Tidewatch {
     dev_session: DevSession,
     restore: restore_glue::Host,
     restarts: restart_agent::Restarts,
+    copies: aside::Copies,
     notice: Option<String>,
     updates: Updates,
     settings_sync: sync_glue::Host,
@@ -521,6 +523,7 @@ impl Tidewatch {
             last_used,
             dev_session,
             restarts: restart_agent::Restarts::from_env(),
+            copies: aside::Copies::default(),
             restore: restore_glue::Host::new(no_restore, crash_loop, RealDisk::from_env()),
             notice,
             updates,
