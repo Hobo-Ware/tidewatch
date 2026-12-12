@@ -525,7 +525,7 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     let tops: Vec<f32> = order.iter().map(|text| at(text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{order:?} {tops:?}");
     assert!(panel.drawn("waits on your answer"), "{:?}", panel.texts);
-    assert!(!panel.drawn("claimed \u{b7} 200, people empty"), "the proof is a tooltip, not a line");
+    assert!(panel.drawn("claimed \u{b7} 200, people empty"), "the proof is a line under its step");
     for text in
         ["Let it all run now", "Something else", "Waiting for", "Waiting on you", "NEEDS YOU"]
     {
@@ -1490,8 +1490,46 @@ fn a_done_a_now_a_you_and_a_later_step_all_show_at_once_with_their_mark_and_tag(
     );
     assert!(
         !panel.drawn("claimed \u{b7} 200 OK"),
-        "a finished step keeps its proof for the tooltip"
+        "a finished step of a later stage keeps its proof for the tooltip"
     );
+}
+
+#[test]
+fn a_finished_step_of_the_current_stage_says_on_one_line_how_it_was_proven() {
+    let stage = |name: &str, status: &str| serde_json::json!({ "name": name, "kind": "verify", "status": status });
+    let long = format!("npm test: 212 passed, then {}", "a much longer story ".repeat(20));
+    let args = serde_json::json!({
+        "goal": "Move billing", "state": "working", "now": "Comparing totals",
+        "stages": [stage("Build", "done"), stage("Verify", "active"), stage("Ship", "todo")],
+        "steps": [
+            { "stage": "Build", "text": "Add the client", "status": "done", "evidence": "commit abc" },
+            { "stage": "Verify", "text": "Run the billing tests", "status": "done", "evidence": long },
+            { "stage": "Verify", "text": "Try a refund", "status": "done", "evidence": "the refund\nwent through" },
+            { "stage": "Verify", "text": "Read the docs", "status": "done" },
+            { "stage": "Verify", "text": "Compare totals", "status": "active" },
+            { "stage": "Ship", "text": "Open the pull request", "status": "todo" }
+        ]
+    });
+    let ledger =
+        tidewatch_core::progress_report::ProgressReport::check(args.as_object().unwrap(), None)
+            .unwrap_or_else(|problems| panic!("{problems:?}"))
+            .to_ledger();
+    for width in [240.0, 420.0] {
+        let mut panel = Panel::new(LONG, width);
+        panel.ledger = Some(TabLedger { ledger: ledger.clone(), updated_ms: Some(0) });
+        panel.marks =
+            vec![MarkSeen { step: "Read the docs".to_owned(), by: StepBy::Tidewatch, at_ms: 0 }];
+        panel.frame(Vec::new());
+        panel.frame(Vec::new());
+        assert!(panel.drawn("claimed \u{b7} the refund went through"), "{:?}", panel.texts);
+        assert!(panel.drawn("checked \u{b7} by Tidewatch"), "{:?}", panel.texts);
+        assert!(!panel.texts.iter().any(|(text, _)| text.contains("commit abc")));
+        let proof = panel.texts.iter().find(|(text, _)| text.starts_with("claimed \u{b7} npm"));
+        let (_, cut) = proof.unwrap_or_else(|| panic!("{:?}", panel.texts));
+        assert!(cut.height() < 24.0 && cut.right() <= width, "one line in the pane: {cut:?}");
+        assert!(cut.top() >= rect_of(&panel, "Run the billing tests").bottom() - 1.0);
+        assert!(cut.bottom() <= rect_of(&panel, "Try a refund").top() + 1.0);
+    }
 }
 
 #[test]
