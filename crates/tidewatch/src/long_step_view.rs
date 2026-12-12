@@ -4,6 +4,7 @@
 use egui::{Align, Label, Layout, RichText, Ui};
 
 use crate::brand;
+use crate::light::{self, Lift};
 use crate::long_step::LongStep;
 use crate::reader_view::{Action, item_frame};
 use crate::screen_kit::{Size, TEXT_SECONDARY, body, quiet_button};
@@ -14,7 +15,10 @@ pub(crate) const STOP: &str = "Stop the turn";
 
 pub(crate) fn row(ui: &mut Ui, long: &LongStep) -> Option<Action> {
     let mut picked = None;
-    item_frame().inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+    let frame = item_frame()
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .shadow(light::shadow(Lift::Card));
+    light::lit_frame(ui, frame, |ui| {
         ui.set_width(ui.available_width());
         let words =
             RichText::new(long.sentence()).font(body(TEXT_SECONDARY)).color(brand::orange());
