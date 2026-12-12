@@ -197,6 +197,7 @@ impl Tidewatch {
         self.hooks.close_tab(id);
         self.notifier.forget(id);
         self.flow.forget(id);
+        self.held_keys.forget(id);
         self.pr.forget(id);
         self.restarts.forget(id);
         self.copies.forget(id);

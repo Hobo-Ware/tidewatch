@@ -74,6 +74,7 @@ impl Tidewatch {
         for text in reader_glue::release_lines(&mut self.tabs, &mut self.flow, ctx, now) {
             self.show_toast(text, ctx);
         }
+        flow_glue::type_on(&mut self.tabs, &mut self.flow, now);
         let tabs = &self.tabs;
         for tab in self.flow.due_enters(now, |id| flow_glue::output_of(tabs, id)) {
             flow_glue::press_enter(&mut self.tabs, tab);

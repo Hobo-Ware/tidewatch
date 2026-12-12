@@ -192,6 +192,12 @@ impl Tidewatch {
                 }
                 if !reader_on {
                     let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
+                    let in_agent_pane = splits.as_ref().is_none_or(|splits| splits.main_focused());
+                    if keys_free && in_agent_pane {
+                        let holding = self.flow.enter_pending(active_id);
+                        let held = &mut self.held_keys;
+                        ui.input_mut(|input| held.sift(active_id, holding, &mut input.events));
+                    }
                     let gates = (keys_free, frame.keys.modal_open);
                     let config = &self.terminal_config;
                     let out = match splits {
@@ -275,6 +281,9 @@ impl Tidewatch {
     }
 
     pub(super) fn show_paste_confirm(&mut self, ctx: &egui::Context) {
+        if self.pending_pastes.front().is_some_and(|(tab, _)| self.flow.enter_pending(*tab)) {
+            return;
+        }
         let Some((tab, text)) = self.pending_pastes.pop_front() else { return };
         match paste_confirm::show(ctx, &text, true) {
             Verdict::Paste => {

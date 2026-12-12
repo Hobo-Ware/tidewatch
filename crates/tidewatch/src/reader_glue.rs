@@ -43,6 +43,7 @@ use crate::screen_kit::{Size, button_width, quiet_button};
 use crate::send_line::is_command;
 use crate::slash;
 use crate::tabs::Tabs;
+use crate::typing::{self, Piece};
 use crate::wake::request_wake;
 
 const NOTE_H: f32 = 24.0;
@@ -87,12 +88,17 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
         let id = tab.id;
         drop_keys_for_a_gone_menu(&mut tab.pane, now);
         if let Pane { body: Body::Shell(term), agent: Some(agent), .. } = &mut tab.pane {
-            while let Some(step) = agent.reader.take_due_step(now) {
+            while !flow.typing_tabs().contains(&id)
+                && let Some(step) = agent.reader.take_due_step(now)
+            {
                 match step {
                     Step::Keys(bytes) => term.send(&bytes),
                     Step::Paste(text) => {
-                        term.paste(&text);
-                        flow.queue_enter(id, now);
+                        let claude = agent.reader.source() == Some(Source::Claude);
+                        let pieces =
+                            if claude { typing::pieces(&text) } else { vec![Piece::Pasted(text)] };
+                        flow.type_out(id, pieces, now);
+                        flow_glue::type_next(term, flow, id, now);
                         request_wake(ctx, ENTER_DELAY_SECS);
                     }
                 }
@@ -560,7 +566,7 @@ pub(crate) fn apply(
                 continue;
             }
             Action::Stop => {
-                stop(tabs, tab);
+                stop(tabs, flow, tab);
                 continue;
             }
             other => other,
@@ -830,10 +836,12 @@ fn interrupts(status: &AgentStatus) -> bool {
 }
 
 /// Ends the agent's turn, as Esc does in its own screen.
-fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, tab: u64) {
+fn stop(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, tab: u64) {
     let Some(found) = tabs.get_mut(tab) else { return };
     let working = found.pane.agent.as_ref().is_some_and(|a| interrupts(a.run.status()));
-    if let (true, Body::Shell(term)) = (working, &mut found.pane.body) {
+    if let (true, Body::Shell(term)) = (working, &mut found.pane.body)
+        && !flow.cut_in(tab, reader_keys::INTERRUPT)
+    {
         term.send(reader_keys::INTERRUPT);
     }
 }

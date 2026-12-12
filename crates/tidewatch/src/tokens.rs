@@ -213,11 +213,15 @@ fn with_tokens_as(text: &str, spell: impl Fn(&Target) -> String) -> String {
     out
 }
 
+pub(crate) fn quoted(path: &Path) -> String {
+    shell_words::quote(&path.to_string_lossy()).into_owned()
+}
+
 /// The message to send: each token as its path, quoted only when it needs it, in its place.
 pub(crate) fn sendable(text: &str) -> String {
     let text = text.strip_suffix(' ').filter(|rest| rest.ends_with(CLOSE)).unwrap_or(text);
     with_tokens_as(text, |target| match target {
-        Target::File(path) => shell_words::quote(&path.to_string_lossy()).into_owned(),
+        Target::File(path) => quoted(path),
         Target::Pasted(number) => format!("[Image #{number}]"),
         Target::Link(url) => url.clone(),
     })

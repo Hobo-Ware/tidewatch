@@ -68,11 +68,19 @@ fn focused_shell<'a>(
 }
 
 fn type_dropped(term: &mut PtyTerm, paths: &[PathBuf]) {
-    for delivery in dropped(paths, Target::Terminal(None)) {
-        if let Delivery::Text(text) = delivery {
-            term.paste(&text);
-        }
+    for text in dropped_text(paths) {
+        term.paste(&text);
     }
+}
+
+fn dropped_text(paths: &[PathBuf]) -> Vec<String> {
+    dropped(paths, Target::Terminal(None))
+        .into_iter()
+        .filter_map(|delivery| match delivery {
+            Delivery::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect()
 }
 
 impl Tidewatch {
@@ -82,6 +90,7 @@ impl Tidewatch {
         if intent.keys.modal_open || !screen_free {
             return;
         }
+        let held = self.main_is_being_typed_into(intent.active_id);
         let pane = self.tabs.active_pane_mut();
         let reader =
             matches!(reader_glue::shown(pane), Some(Shown::Reader)) && pane.agent.is_some();
@@ -95,7 +104,13 @@ impl Tidewatch {
         if reader || form {
             self.attach_files(ctx, intent.active_id, paths);
         } else if let Body::Shell(term) = &mut pane.body {
-            type_dropped(term, &paths);
+            if held {
+                for text in dropped_text(&paths) {
+                    self.held_keys.paste(intent.active_id, text);
+                }
+            } else {
+                type_dropped(term, &paths);
+            }
         }
     }
 
@@ -171,11 +186,16 @@ impl Tidewatch {
             Delivery::Nothing => {}
             Delivery::Failed(message) => self.show_toast(message, ctx),
             Delivery::CtrlV => {
-                if let Some(term) = self.picture_shell_mut(tab) {
+                if self.main_is_being_typed_into(tab) {
+                    self.held_keys.ctrl_v(tab);
+                } else if let Some(term) = self.picture_shell_mut(tab) {
                     term.send(ctrl_v());
                 }
             }
             Delivery::Text(text) => match target {
+                Target::Terminal(_) if self.main_is_being_typed_into(tab) => {
+                    self.held_keys.paste(tab, text);
+                }
                 Target::Terminal(_) => {
                     let rules = paste_rules(&self.terminal_config);
                     if let (Some(term), Some(text)) =
@@ -233,6 +253,10 @@ impl Tidewatch {
             return;
         }
         self.attach_files(ctx, tab, paths);
+    }
+
+    fn main_is_being_typed_into(&self, tab: u64) -> bool {
+        self.flow.enter_pending(tab) && self.main_splits.get(&tab).is_none_or(Splits::main_focused)
     }
 
     fn picture_shell_mut(&mut self, tab: u64) -> Option<&mut PtyTerm> {

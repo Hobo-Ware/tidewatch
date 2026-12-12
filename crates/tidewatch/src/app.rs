@@ -91,6 +91,7 @@ use crate::emoji_motion;
 use crate::flow::Flow;
 use crate::folder_panel::Folders;
 use crate::handoff;
+use crate::held_keys::HeldKeys;
 use crate::image_paste as picture_paste;
 use crate::job_glue;
 use crate::jobs::Jobs;
@@ -151,6 +152,7 @@ pub(crate) struct Tidewatch {
     reduce_motion: emoji_motion::ReduceMotion,
     terminal_config: TerminalConfig,
     pending_pastes: VecDeque<(u64, String)>,
+    held_keys: HeldKeys,
     bell: BellFlash,
     paths: Option<TidewatchPaths>,
     tabs: Tabs<Pane<PtyTerm>>,
@@ -421,6 +423,7 @@ impl Tidewatch {
             chat_prefs: loaded.chat,
             reduce_motion: emoji_motion::ReduceMotion::default(),
             pending_pastes: VecDeque::new(),
+            held_keys: HeldKeys::default(),
             bell: BellFlash::default(),
             tabs,
             main_splits,
