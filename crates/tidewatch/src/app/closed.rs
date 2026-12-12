@@ -14,7 +14,6 @@ use tidewatch_core::restore::{RealDisk, WindowPlan};
 use super::Tidewatch;
 use crate::closed_jobs::{self, Done, Landed, ReviveSpec};
 use crate::closed_state::{Row, fake_requested, fake_rows};
-use crate::pane::Body;
 use crate::pty::{spawn_agent, spawn_shell_noted, spawn_typed};
 use crate::restore_glue::{Env as RunEnv, Spawn};
 use crate::tab_title;
@@ -78,16 +77,7 @@ impl Tidewatch {
         for done in self.closed_jobs.drain() {
             self.apply_closed_done(done, ctx);
         }
-        let draft = self
-            .tabs
-            .items()
-            .get(self.tabs.active())
-            .is_some_and(|tab| matches!(tab.pane.body, Body::Draft(_)));
-        let shown = draft
-            && !self.overview
-            && self.settings.is_none()
-            && self.welcome.is_none()
-            && !self.shell.window_hidden();
+        let shown = self.starting.is_open() && !self.shell.window_hidden();
         if let Some(paths) = self.paths.clone()
             && self.closed.begin_load(shown)
         {

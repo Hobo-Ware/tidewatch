@@ -20,7 +20,6 @@ use crate::note_send::{ReviewGate, review_gate};
 use crate::outbox::{Offer, Origin, Send};
 use crate::overview::{Overview, Stamp};
 use crate::overview_checklist::Source;
-use crate::pane::Body;
 use crate::panel_blocks::{Blocks, Kept, contradicted};
 use crate::progress_model::{ItemRow, look, look_as, questions, stage_rows};
 use crate::progress_state::Facts;
@@ -43,7 +42,6 @@ impl Tidewatch {
             .tabs
             .items()
             .iter()
-            .filter(|tab| !matches!(tab.pane.body, Body::Draft(_)))
             .filter_map(|tab| {
                 let agent = tab.pane.agent.as_ref()?;
                 Some(Facts { id: tab.id, notes_file: agent.run.notes_file.as_deref()? })

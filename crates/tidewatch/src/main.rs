@@ -139,6 +139,7 @@ mod new_tab_lane;
 mod new_tab_layout;
 mod new_tab_pickers;
 mod new_tab_prefs_view;
+mod new_tab_source_view;
 mod next_step;
 mod note_actions;
 mod note_send;

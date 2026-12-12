@@ -81,8 +81,7 @@ impl ViewSpec {
         tab: &Tab<Pane<T>>,
     ) -> Option<Self> {
         let Workspace::Repo(repo) = workspace else { return None };
-        let draft = matches!(tab.pane.body, Body::Draft(_));
-        if !draft && !matches!(tab.pane.body, Body::Shell(_)) {
+        if !matches!(tab.pane.body, Body::Shell(_)) {
             return None;
         }
         let (dir, repo_root, name, is_main) = match &tab.pane.worktree {
@@ -92,10 +91,9 @@ impl ViewSpec {
             None if tab.pinned => {
                 (repo.root.clone(), repo.root.clone(), MAIN_TITLE.to_owned(), true)
             }
-            None if draft => (repo.root.clone(), repo.root.clone(), tab.title.clone(), false),
             None => return None,
         };
-        let notes_file = paths.filter(|_| !draft).map(|paths| paths.notes_file(&repo_root, &name));
+        let notes_file = paths.map(|paths| paths.notes_file(&repo_root, &name));
         Some(Self { id: tab.id, dir, name, is_main, notes_file })
     }
 
@@ -838,46 +836,6 @@ mod tests {
         let failed =
             Pane { body: Body::Failed("x".into()), worktree: Some(worktree()), agent: None };
         assert_eq!(ViewSpec::of(&repo_workspace(), None, &tab(false, failed)), None);
-    }
-
-    #[test]
-    fn a_draft_reads_the_repo_root_for_its_history_and_keeps_no_notes() {
-        let paths = TidewatchPaths::new(std::path::Path::new("/home"));
-        let form = crate::new_tab::NewTab::open(
-            crate::new_tab::Group::Repo,
-            "web".into(),
-            "/work/web".into(),
-            Vec::new(),
-            None,
-            1,
-        );
-        let spec =
-            ViewSpec::of(&repo_workspace(), Some(&paths), &tab(false, Pane::draft(form))).unwrap();
-        assert_eq!(spec.dir, std::path::Path::new("/work/web"));
-        assert_eq!((spec.is_main, spec.notes_file), (false, None));
-    }
-
-    #[test]
-    fn a_draft_that_becomes_a_worktree_tab_swaps_its_view_for_one_over_the_worktree() {
-        let paths = TidewatchPaths::new(std::path::Path::new("/home"));
-        let form = crate::new_tab::NewTab::open(
-            crate::new_tab::Group::Repo,
-            "web".into(),
-            "/work/web".into(),
-            Vec::new(),
-            None,
-            1,
-        );
-        let mut views = HashMap::new();
-        let draft = ViewSpec::of(&repo_workspace(), Some(&paths), &tab(false, Pane::draft(form)));
-        assert_eq!(draft.unwrap().view_in(&mut views, None).dir, PathBuf::from("/work/web"));
-        let pane = Pane { body: Body::Shell(0), worktree: Some(worktree()), agent: None };
-        let spec = ViewSpec::of(&repo_workspace(), Some(&paths), &tab(false, pane)).unwrap();
-        let notes = spec.notes_file.clone();
-        let view = spec.view_in(&mut views, None);
-        assert_eq!(view.dir, worktree().path);
-        assert_eq!(view.notes_file().cloned(), notes);
-        assert_eq!(views.len(), 1);
     }
 
     #[test]

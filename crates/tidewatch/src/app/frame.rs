@@ -216,7 +216,8 @@ impl Tidewatch {
             || self.new_task.is_some()
             || !self.pending_pastes.is_empty()
             || self.flow.modal_open()
-            || self.services_ui.dialog_open();
+            || self.services_ui.dialog_open()
+            || self.starting.is_open();
         let dialog = if self.closing.is_some() {
             Dialog::TabChoice
         } else if other {

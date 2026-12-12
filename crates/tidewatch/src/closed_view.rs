@@ -15,6 +15,7 @@ use crate::screen_kit::{
 };
 
 pub(crate) const ROW_H: f32 = 58.0;
+const ROW_GAP: f32 = 4.0;
 const INTRO_H: f32 = 34.0;
 const PAD: f32 = 10.0;
 const FACE_GAP: f32 = 10.0;
@@ -27,6 +28,11 @@ pub(crate) const EMPTY: &str = "No session closed here in the last 14 days.";
 pub(crate) enum Picked {
     Select(usize),
     Resume(String),
+}
+
+/// How tall the list is with room for `rows` sessions.
+pub(crate) fn height(rows: usize) -> f32 {
+    INTRO_H + (ROW_H + ROW_GAP) * rows.max(1) as f32
 }
 
 /// The second line of a row: what the session was for, else the branch or folder it worked in.
@@ -54,6 +60,7 @@ pub(crate) fn show(ui: &mut Ui, area: Rect, rows: &[Row], picked: usize) -> Opti
         .id_salt("resume-list")
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
+            ui.spacing_mut().item_spacing.y = ROW_GAP;
             let width = ui.available_width() - brand::SCROLL_ROOM;
             let mut out = None;
             for (index, row) in rows.iter().enumerate() {

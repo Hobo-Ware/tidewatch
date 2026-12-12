@@ -21,7 +21,7 @@ use crate::commands::Command;
 use crate::icons::Icon;
 use crate::job_model::{TabJob, lane_line, tab_job};
 use crate::light;
-use crate::pane::{Body, FirstPrompt, Pane};
+use crate::pane::{FirstPrompt, Pane};
 use crate::progress_model::{TabRing, short_position, tab_ring};
 use crate::reader_view::ellipsized;
 use crate::repo_terminal;
@@ -64,7 +64,6 @@ const SHORT_ROW_H: f32 = 32.0;
 const FOLD_DONE_FROM: usize = 3;
 const NEW_AGENT: &str = "New agent";
 const EMPTY_LINE: &str = "No agents yet";
-const DRAFT_LINE: &str = "New tab, nothing starts until Start";
 
 /// The ledger's, the leading job's and the tokens' words for a tab's tooltip.
 #[derive(Default)]
@@ -612,7 +611,6 @@ where
 {
     let tab = &inputs.tabs.items()[index];
     let agent = tab.pane.agent.as_ref();
-    let draft = matches!(tab.pane.body, Body::Draft(_));
     let TabExtras { tip, avatar, can_draw, line, long, ring } =
         agent.map_or_default(|_| (inputs.extras)(tab.id));
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
@@ -636,9 +634,8 @@ where
         None => terminal_button::paint_plate(&painter, face_rect, brand::soft()),
     }
     let label = crate::tab_title::label(agent, &tab.title);
-    let second = if agent.is_some() { line } else { DRAFT_LINE.to_owned() };
     let on_show = index == inputs.tabs.active() || inputs.beside.contains(&tab.id);
-    let tools: &[RowTool] = match (hovered && agent.is_some() && !draft, on_show) {
+    let tools: &[RowTool] = match (hovered && agent.is_some(), on_show) {
         (false, _) => &[],
         (true, true) if !inputs.today.on => &[],
         (true, _) => &[RowTool::Beside, RowTool::Peek],
@@ -647,14 +644,12 @@ where
     let text_right = rect.right() - ROW_INSET - side_w - 4.0;
     let look = if selected {
         Title::Selected
-    } else if draft {
-        Title::Draft
     } else if finished(&tab.pane) {
         Title::Quiet
     } else {
         Title::Plain
     };
-    paint_lines(&painter, rect, (&label, &second), text_right, look);
+    paint_lines(&painter, rect, (&label, &line), text_right, look);
     let side = Rect::from_center_size(
         pos2(rect.right() - ROW_INSET - SIDE_SLOT / 2.0, rect.center().y),
         vec2(SIDE_SLOT, SIDE_SLOT),
@@ -773,7 +768,6 @@ fn paint_needs(painter: &egui::Painter, rect: Rect, filled: bool) {
 enum Title {
     Plain,
     Selected,
-    Draft,
     Quiet,
 }
 
@@ -790,10 +784,9 @@ fn paint_lines(
     let title_ink = match look {
         Title::Selected => brand::teal_text(),
         Title::Quiet => brand::soft(),
-        Title::Plain | Title::Draft => brand::text(),
+        Title::Plain => brand::text(),
     };
     let mut job = egui::text::LayoutJob::simple_singleline(title.to_owned(), title_font, title_ink);
-    job.sections[0].format.italics = look == Title::Draft;
     job.wrap = egui::text::TextWrapping::truncate_at_width(width);
     let title = painter.layout_job(job);
     let mut job =

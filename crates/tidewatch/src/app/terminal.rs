@@ -290,7 +290,6 @@ impl Tidewatch {
                     }
                 }
             }
-            Body::Draft(_) => {}
             Body::Creating => {
                 let doing = if self.restarts.swapping(active_id) {
                     "Restarting the agent..."

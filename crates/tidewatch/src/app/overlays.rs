@@ -88,6 +88,7 @@ impl Tidewatch {
             self.answer_close(answer, ctx);
         }
         self.updates.show_fix_dialog(ctx);
+        self.show_start_sheet(ctx);
         self.show_palette(ctx);
         self.show_broadcast(ctx);
         self.show_open_link(ctx);

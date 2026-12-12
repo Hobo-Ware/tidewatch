@@ -6,13 +6,13 @@ use std::collections::{HashMap, HashSet};
 use stdusk_core::progress::Progress;
 use stdusk_core::terminal::CmdState;
 
-use crate::pane::{Body, Pane};
+use crate::pane::Pane;
 use crate::tabs::{Action, Step, Tabs};
 
-/// A tab with no agent that is not the new-tab form: the pinned main shell, a shell opened with
+/// A tab with no agent: the pinned main shell, a shell opened with
 /// the plus button, and a shell in its own worktree (also while that is made or removed).
 pub(crate) fn is_shell<T>(pane: &Pane<T>) -> bool {
-    pane.agent.is_none() && !matches!(pane.body, Body::Draft(_))
+    pane.agent.is_none()
 }
 
 /// The positions of a group's shells, the main shell first.
@@ -295,23 +295,14 @@ mod tests {
     }
 
     #[test]
-    fn shells_are_the_tabs_with_no_agent_and_not_the_form() {
-        let mut tabs = window();
-        let form = crate::new_tab::NewTab::open(
-            crate::new_tab::Group::Repo,
-            "web".into(),
-            std::path::PathBuf::from("/work/web"),
-            Vec::new(),
-            None,
-            1,
-        );
-        tabs.push_in(0, "new".into(), Pane::draft(form));
+    fn shells_are_the_tabs_with_no_agent() {
+        let tabs = window();
         let titles: Vec<&str> =
             shells(&tabs, 0).into_iter().map(|i| tabs.items()[i].title.as_str()).collect();
         assert_eq!(titles, ["main", "shell 1"]);
         let others: Vec<&str> =
             super::others(&tabs, 0).into_iter().map(|i| tabs.items()[i].title.as_str()).collect();
-        assert_eq!(others, ["a", "b", "new"]);
+        assert_eq!(others, ["a", "b"]);
     }
 
     #[test]

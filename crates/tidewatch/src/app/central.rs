@@ -220,7 +220,7 @@ impl Tidewatch {
             layout::split_folded(area)
         } else if side {
             layout::split_side(area, self.side_fraction)
-        } else if self.awaiting_first_prompt() || self.active_is_draft() {
+        } else if self.awaiting_first_prompt() {
             layout::split_panels(area, EMPTY_PANELS_H)
         } else {
             layout::split(area)
@@ -230,7 +230,6 @@ impl Tidewatch {
         }
         if reviewing {
             let (review, chat) = layout::split_review(area);
-            let chat = chat.filter(|_| !self.active_is_draft());
             let room = chat.map_or((area, false), |_| (review, true));
             self.show_review(ui, room, active_id, ctx);
             let Some(chat) = chat else {
@@ -247,7 +246,7 @@ impl Tidewatch {
             None => None,
         };
         let pane_mode = self.pane_mode(active_id);
-        if self.preview_showing(active_id) && !self.active_is_draft() && !pane_mode {
+        if self.preview_showing(active_id) && !pane_mode {
             self.show_preview(ui, areas.terminal, active_id, frame);
             if panels {
                 self.show_panes(ui, &areas, ctx, frame);
@@ -255,9 +254,7 @@ impl Tidewatch {
             self.show_toast_pill(ui);
             return;
         }
-        if !self.active_is_draft()
-            && let Some(name) = self.service_logs_showing()
-        {
+        if let Some(name) = self.service_logs_showing() {
             let keys_free = !frame.keys.modal_open && !frame.keys.typing_in_a_panel;
             self.show_service_logs(ui, areas.terminal, &name, keys_free, frame.keys.modal_open);
             if panels {
@@ -266,16 +263,7 @@ impl Tidewatch {
             self.show_toast_pill(ui);
             return;
         }
-        if !self.active_is_draft() && self.show_subagent_chat(ui, areas.terminal, active_id, frame)
-        {
-            if panels {
-                self.show_panes(ui, &areas, ctx, frame);
-            }
-            self.show_toast_pill(ui);
-            return;
-        }
-        if self.active_is_draft() {
-            self.show_draft(ui, areas.terminal, ctx, frame);
+        if self.show_subagent_chat(ui, areas.terminal, active_id, frame) {
             if panels {
                 self.show_panes(ui, &areas, ctx, frame);
             }

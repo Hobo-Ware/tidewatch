@@ -179,6 +179,12 @@ pub(crate) fn text_box(
     hint: &str,
 ) -> (Rect, Option<String>) {
     let mut text = state.text().to_owned();
+    if std::mem::take(&mut state.cursor) == crate::new_tab::Cursor::End {
+        let end = egui::text::CCursor::new(text.chars().count());
+        let mut edit = TextEdit::load_state(ui.ctx(), text_id()).unwrap_or_default();
+        edit.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+        edit.store(ui.ctx(), text_id());
+    }
     let width = ui.available_width();
     let origin = ui.cursor().min;
     let wanted =
