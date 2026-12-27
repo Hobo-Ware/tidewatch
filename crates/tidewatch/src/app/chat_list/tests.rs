@@ -59,6 +59,7 @@ struct List {
     tabs: Tabs<Pane<u32>>,
     sections: Vec<Section>,
     today_on: bool,
+    beside: Vec<u64>,
     time: f64,
     rects: Vec<Rect>,
     seen: Vec<Action>,
@@ -75,6 +76,7 @@ impl List {
             tabs: tabs(),
             sections: vec![section(0, "web", false)],
             today_on: false,
+            beside: Vec::new(),
             time: 0.0,
             rects: Vec::new(),
             seen: Vec::new(),
@@ -102,7 +104,7 @@ impl List {
         let output = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 let inputs = Inputs {
-                    beside: &[],
+                    beside: &self.beside,
                     tabs: &self.tabs,
                     sections: &self.sections,
                     today: Today { on: self.today_on, line: today_line(0, 0), needs: &needs },
@@ -1178,6 +1180,15 @@ fn a_selected_finished_agent_is_never_folded_away() {
     list.frame(Vec::new());
     assert!(list.text("done 1").is_some(), "{:?}", list.texts);
     assert!(list.text("2 done").is_none() && list.text("3 done").is_some());
+}
+
+#[test]
+fn a_finished_agent_on_screen_side_by_side_is_never_folded_away() {
+    let mut list = finished_list(3);
+    list.beside = vec![list.tabs.items()[3].id];
+    list.frame(Vec::new());
+    assert!(list.text("done 1").is_some(), "{:?}", list.texts);
+    assert!(list.text("done 0").is_none(), "the others still fold");
 }
 
 #[test]
