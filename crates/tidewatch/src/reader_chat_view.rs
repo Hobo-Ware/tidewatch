@@ -513,7 +513,7 @@ fn user_bubble(
             }
         }
     });
-    let room = if actionable && !matches!(meta_line, Meta::Queued(..)) {
+    let room = if actionable || matches!(meta_line, Meta::Queued(..)) {
         bubble_toolbar::ROOM
     } else {
         0.0
