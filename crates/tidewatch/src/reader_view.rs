@@ -5283,6 +5283,30 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_message_at_the_end_of_a_long_chat_shows_resend_and_dismiss_without_moving() {
+        let long_chat_with_a_message_sent_at = |at_ms: i64| {
+            let mut rows = user_rows("start");
+            for n in 0..30 {
+                rows.push(said(&format!("reply {n}")));
+            }
+            rows.queue_user("lost one", at_ms);
+            rows
+        };
+        let mut frames = Frames::new();
+        settle(&mut frames, &long_chat_with_a_message_sent_at(now_ms()));
+        let queued_at = frames.at("lost one").expect("the queued bubble");
+        let mut rows = long_chat_with_a_message_sent_at(now_ms() - 3 * 60_000);
+        rows.entered(0);
+        rows.look_for_overdue(now_ms(), true);
+        settle(&mut frames, &rows);
+        assert!(frames.at("Not seen by the agent").is_some(), "{:?}", frames.shapes);
+        assert_eq!(frames.at("lost one"), Some(queued_at), "no jump when it turns out lost");
+        for tool in [Tool::SendAgain, Tool::Dismiss] {
+            assert!(frames.tool(NOT_SEEN_SEQ, tool).is_some(), "{tool:?} is cut off");
+        }
+    }
+
+    #[test]
     fn a_message_that_is_still_fresh_reads_queued_with_no_buttons() {
         let mut rows = user_rows("start");
         rows.queue_user("just sent", now_ms());
