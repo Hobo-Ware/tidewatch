@@ -69,6 +69,7 @@ const TAKE_BACK_GAP_S: f64 = 0.25;
 const NOT_TAKEN_BACK: &str =
     "The agent's input box is not free, so the message stays queued. Press Up again in a moment";
 const BOX_NOT_FREE: &str = "The agent's input box is not free. The message was not sent again";
+const NOT_READY_FOR_IT: &str = "The agent cannot take it yet. The message stays in line";
 const DEV_LONG_STEP: (f64, f64) = (860.0, 680.0);
 const MENU_GONE: &str =
     "The agent's question is no longer on its screen. Nothing was typed. Check the terminal";
@@ -792,7 +793,6 @@ fn reply(
     text: &str,
     (ctx, now): (&Context, f64),
 ) -> Option<String> {
-    let ended = tabs.get(tab).is_some_and(|found| process_ended(&found.pane));
     let agent = tabs.agent_mut(tab)?;
     let first = agent.first_prompt == FirstPrompt::Awaiting;
     if first {
@@ -801,7 +801,8 @@ fn reply(
     if agent.first_prompt == FirstPrompt::Sent && agent.typed_first.is_none() && !is_command(text) {
         agent.typed_first = Some(text.to_owned());
     }
-    let blocked = reply_blocked(agent).or(ended.then_some(Blocked::Stopped));
+    let blocked = tabs.get(tab).and_then(|found| blocked_in(&found.pane));
+    let agent = tabs.agent_mut(tab)?;
     let status = agent.run.status().clone();
     if agent.reader.view.recall.remember(text) {
         agent.reader.store.save_history(agent.reader.view.recall.entries());
@@ -1006,9 +1007,40 @@ fn box_is_open(tabs: &Tabs<Pane<PtyTerm>>, flow: &Flow, tab: u64) -> bool {
         && flow_glue::screen_of(found, Some(status), true) != Screen::Typed
 }
 
+/// Whether "Send now" has to stop the agent's turn: it works and takes no text until the turn ends.
+fn ends_the_turn(agent: &AgentTab) -> bool {
+    !support::of_source(agent.reader.source()).mid_turn.yes() && interrupts(agent.run.status())
+}
+
+/// Why "Send now" may not type into the tab, by the gates a reply goes through. The turn it stops
+/// is the one thing it does not wait for.
+fn send_now_refusal(
+    tabs: &Tabs<Pane<PtyTerm>>,
+    flow: &mut Flow,
+    tab: u64,
+    text: &str,
+    now: f64,
+) -> Option<&'static str> {
+    let found = tabs.get(tab)?;
+    let agent = found.pane.agent.as_ref()?;
+    let status = agent.run.status().clone();
+    if let Some(blocked) = blocked_in(&found.pane) {
+        return Some(blocked.hint());
+    }
+    if prompt_of(&status).is_some() {
+        return Some(reader_view::REPLY_BLOCKED);
+    }
+    let goes = if ends_the_turn(agent) {
+        agent.reader.next_step_due().is_none() && !flow.enter_pending(tab)
+    } else {
+        is_command(text) || offer_reply(tabs, flow, tab, text, &status, now) == Offer::Go
+    };
+    (!goes).then_some(NOT_READY_FOR_IT)
+}
+
 /// "Send now" on a held message. Claude takes it at once, mid-turn, without being stopped; any other
 /// working agent is stopped and the message follows once it has taken the Esc. An agent that is
-/// not working takes it at once.
+/// not working takes it at once. When a reply could not be typed, it stays held.
 fn send_now(
     tabs: &mut Tabs<Pane<PtyTerm>>,
     flow: &mut Flow,
@@ -1017,10 +1049,13 @@ fn send_now(
     ctx: &Context,
     now: f64,
 ) -> Option<String> {
+    let text = tabs.agent(tab)?.reader.view.line.text_of(id)?.to_owned();
+    if let Some(why) = send_now_refusal(tabs, flow, tab, &text, now) {
+        return Some(why.to_owned());
+    }
     let agent = tabs.agent_mut(tab)?;
     let held = agent.reader.view.line.delete(id)?;
-    let takes_it_mid_turn = support::of_source(agent.reader.source()).mid_turn.yes();
-    if takes_it_mid_turn || !interrupts(agent.run.status()) {
+    if !ends_the_turn(agent) {
         if type_reply(tabs, flow, tab, &held.text, (ctx, now)) {
             return None;
         }
@@ -1055,6 +1090,11 @@ pub(crate) fn reply_blocked(agent: &AgentTab) -> Option<Blocked> {
         | AgentStatus::NeedsYou(_)
         | AgentStatus::Paused => None,
     }
+}
+
+fn blocked_in(pane: &Pane<PtyTerm>) -> Option<Blocked> {
+    let agent = pane.agent.as_ref()?;
+    reply_blocked(agent).or(process_ended(pane).then_some(Blocked::Stopped))
 }
 
 pub(crate) fn process_ended(pane: &Pane<PtyTerm>) -> bool {
@@ -2508,6 +2548,7 @@ mod tests {
         let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
         say(&mut tabs, &mut flow, id, "also look at the tests", 1.0);
         let held_id = tabs.agent_mut(id).unwrap().reader.view.line.items()[0].id;
+        show_screen(&mut tabs, id, claude_box("", Screen::Free));
         let ctx = Context::default();
         apply(vec![Action::SendNow(held_id)], &mut tabs, id, &mut flow, &ctx, 10.0);
         assert_eq!(held(&mut tabs, id), Vec::<String>::new());
@@ -2551,6 +2592,71 @@ mod tests {
         assert_eq!(held(&mut tabs, id), Vec::<String>::new());
         assert_eq!(queued(&mut tabs, id), 1);
         assert_eq!(tabs.agent_mut(id).unwrap().reader.take_due_step(99.0), None);
+    }
+
+    #[test]
+    fn send_now_keeps_the_message_held_and_says_why_when_a_reply_could_not_be_typed() {
+        let answer_first = reader_view::REPLY_BLOCKED;
+        let cases = [
+            (AgentStatus::NeedsYou(Reason::Permission), answer_first),
+            (AgentStatus::NeedsYou(Reason::Question), answer_first),
+            (AgentStatus::Stopped, "Resume first"),
+            (AgentStatus::Failed("x".into()), Blocked::Failed.hint()),
+            (AgentStatus::SettingUp, Blocked::SettingUp.hint()),
+            (AgentStatus::Shell, Blocked::Shell.hint()),
+            (AgentStatus::Paused, NOT_READY_FOR_IT),
+        ];
+        for cli in ["claude", "codex"] {
+            for (status, why) in &cases {
+                let (mut tabs, id, mut flow) = agent_of(cli, AgentStatus::Working);
+                say(&mut tabs, &mut flow, id, "rm -rf the build folder", 1.0);
+                set_status(&mut tabs, id, status.clone());
+                assert_send_now_refused(
+                    &mut tabs,
+                    &mut flow,
+                    id,
+                    why,
+                    &format!("{cli} {status:?}"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn send_now_holds_a_message_while_claudes_box_has_a_draft_or_its_process_ended() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        show_screen(&mut tabs, id, claude_box("half a thought", Screen::Typed));
+        say(&mut tabs, &mut flow, id, "and the docs", 1.0);
+        assert_send_now_refused(&mut tabs, &mut flow, id, NOT_READY_FOR_IT, "draft");
+        show_screen(&mut tabs, id, idle_pty());
+        assert_send_now_refused(&mut tabs, &mut flow, id, NOT_READY_FOR_IT, "a dialog, no box");
+
+        let term = pty_running("exit 0");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while term.exited().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the shell never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        show_screen(&mut tabs, id, term);
+        set_status(&mut tabs, id, AgentStatus::Done);
+        assert_send_now_refused(&mut tabs, &mut flow, id, "Resume first", "ended");
+    }
+
+    fn assert_send_now_refused(
+        tabs: &mut Tabs<Pane<PtyTerm>>,
+        flow: &mut Flow,
+        id: u64,
+        why: &str,
+        case: &str,
+    ) {
+        let before = held(tabs, id);
+        let held_id = tabs.agent_mut(id).unwrap().reader.view.line.items()[0].id;
+        let said = apply(vec![Action::SendNow(held_id)], tabs, id, flow, &Context::default(), 20.0);
+        assert_eq!(said.as_deref(), Some(why), "{case}");
+        assert_eq!(held(tabs, id), before, "{case}");
+        assert_eq!(queued(tabs, id), 0, "{case}");
+        assert!(!flow.enter_pending(id), "{case}");
+        assert_eq!(tabs.agent_mut(id).unwrap().reader.take_due_step(99.0), None, "{case}");
     }
 
     #[test]
