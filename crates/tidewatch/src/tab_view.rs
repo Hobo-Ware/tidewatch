@@ -203,6 +203,8 @@ pub(crate) struct TabView {
     prints: Vec<Print>,
     seen: SeenFiles,
     pub(crate) file: Option<String>,
+    /// The file on show when the running file list job started.
+    file_at_list: Option<String>,
     tree: Tree,
     left: Left,
     opened: Option<String>,
@@ -243,6 +245,7 @@ impl TabView {
             prints: Vec::new(),
             seen: SeenFiles::default(),
             file: None,
+            file_at_list: None,
             tree: Tree::Closed,
             left: Left::Terminal,
             opened: None,
@@ -575,6 +578,7 @@ impl TabView {
             self.source_requested = wanted;
             self.tickets.files += 1;
             self.tickets.diff += 1;
+            self.file_at_list.clone_from(&self.file);
             match wanted {
                 Some(source) => pane_jobs::load_files(
                     jobs,
@@ -706,6 +710,14 @@ impl TabView {
                 self.prints = prints;
                 self.shown_source = Some(source);
                 self.error = None;
+                let picked_since = self.file.clone().filter(|file| {
+                    self.file_at_list.as_ref() != Some(file)
+                        && self.files.iter().any(|change| change.path == *file)
+                });
+                if picked_since.is_some() {
+                    self.want_file = picked_since;
+                    return;
+                }
                 match shown {
                     Some((path, Ok(diff))) => {
                         self.file = Some(path);
@@ -1130,6 +1142,34 @@ mod tests {
         assert_eq!(view.take_room(), None);
         assert_eq!(view.file.as_deref(), Some("c.txt"));
         assert!(view.file_open());
+    }
+
+    #[test]
+    fn a_file_clicked_while_the_list_is_read_stays_on_show() {
+        let (_dir, repo) = repo();
+        let jobs = Jobs::new();
+        let ctx = egui::Context::default();
+        let mut view = started_view(&repo, repo.join("notes.json"), &jobs);
+        let first = view.file.clone().unwrap();
+        let other = view.files.iter().find(|file| file.path != first).unwrap().path.clone();
+        view.want.insert(Request::Files);
+        view.sync(&jobs, &ctx);
+        view.select_file(&other);
+        view.sync(&jobs, &ctx);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut answered = 0;
+        while answered < 2 {
+            assert!(Instant::now() < deadline, "the jobs never answered");
+            for done in jobs.drain() {
+                answered += usize::from(matches!(done, Done::Files { .. } | Done::Diff { .. }));
+                view.apply(done);
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pump(&mut view, &jobs, &ctx, |v| {
+            v.open.as_ref().is_some_and(|open| open.diff.path == other)
+        });
+        assert_eq!(view.file.as_deref(), Some(other.as_str()));
     }
 
     #[test]
