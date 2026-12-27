@@ -3,8 +3,6 @@
 
 use std::path::PathBuf;
 
-use crate::preview_model::Source;
-
 /// Where the child sits, in the window's logical points (egui points times the zoom factor).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bounds {
@@ -34,7 +32,9 @@ pub(crate) enum Content {
 }
 
 pub(crate) struct Child {
-    pub(crate) source: Source,
+    /// Which opening of a preview it shows: the same file opened again is a new view, so it is read
+    /// again.
+    pub(crate) generation: u64,
     bounds: Bounds,
     visible: bool,
     view: imp::View,
@@ -43,7 +43,7 @@ pub(crate) struct Child {
 impl Child {
     pub(crate) fn create(
         window: &eframe::Frame,
-        source: Source,
+        generation: u64,
         content: &Content,
         bounds: Bounds,
     ) -> Result<Self, String> {
@@ -51,7 +51,7 @@ impl Child {
             Content::Page(address) => imp::page(window, address, bounds)?,
             Content::Document(path) => imp::document(window, path, bounds)?,
         };
-        Ok(Self { source, bounds, visible: true, view })
+        Ok(Self { generation, bounds, visible: true, view })
     }
 
     pub(crate) fn place(&mut self, bounds: Bounds) {

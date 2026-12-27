@@ -16,6 +16,8 @@ use tidewatch_core::paths::{jobs_file_beside, progress_feed_file_beside};
 use crate::jobs::Jobs;
 
 const SAVE_EVERY_MS: i64 = 3_000;
+/// How often the progress file is read while a background command has written nothing to it yet.
+const FIRST_LINE_EVERY_MS: i64 = 5_000;
 const MIN_MS: i64 = 60_000;
 
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +115,13 @@ impl Host {
         }
     }
 
+    /// The agent's background commands ended with it.
+    pub(crate) fn agent_restarted(&mut self, tab: u64) {
+        if let Some(tab) = self.tabs.get_mut(&tab) {
+            tab.watch = Watch::default();
+        }
+    }
+
     pub(crate) fn background_silent(&self, tab: u64, now_ms: i64) -> Vec<Launch> {
         let Some(tab) = self.tabs.get(&tab) else { return Vec::new() };
         tab.watch.silent(tab.last_report_ms, now_ms).into_iter().cloned().collect()
@@ -194,7 +203,8 @@ impl Host {
                 soonest(at);
             }
             if let Some(at) = tab.watch.next_change_ms(tab.last_report_ms, now_ms) {
-                soonest(at);
+                let still_young = tab.watch.silent(tab.last_report_ms, now_ms).is_empty();
+                soonest(if still_young { at.min(now_ms + FIRST_LINE_EVERY_MS) } else { at });
             }
             if tab.dirty && self.writable {
                 let due = tab.saved_ms + SAVE_EVERY_MS;

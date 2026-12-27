@@ -711,7 +711,7 @@ impl eframe::App for Tidewatch {
         self.show_chat_list(ui, now, &mut intent);
         self.show_central_panel(ui, &ctx, now, &mut intent);
         let modal_open = intent.keys.modal_open;
-        let covered = modal_open || self.peek.is_some();
+        let covered = modal_open || self.peek.is_some() || egui::Popup::is_any_open(&ctx);
         self.apply_frame_intent(&ctx, intent);
         self.show_peek(&ctx, modal_open);
         self.show_dialogs(&ctx);

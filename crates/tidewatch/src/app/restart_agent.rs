@@ -208,6 +208,7 @@ impl Tidewatch {
             self.restarts.board.end(tab);
             return;
         };
+        self.job_live.agent_restarted(tab);
         self.restore.replace(ctx, shell, reopen);
     }
 

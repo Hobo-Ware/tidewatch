@@ -110,6 +110,7 @@ pub(crate) struct TabState {
     seen_links: Option<u64>,
     all_rows: bool,
     pub(crate) links: LinkView,
+    pub(crate) asked_jobs: crate::job_model::AskedJobs,
 }
 
 impl TabState {

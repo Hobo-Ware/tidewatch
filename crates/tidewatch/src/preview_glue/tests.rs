@@ -198,3 +198,21 @@ fn a_clicked_local_address_opens_in_the_preview_and_every_other_one_in_the_brows
     assert_eq!(opened, ["https://github.com/a/b/pull/1", "https://x.dev"]);
     assert_eq!(take_request(&ctx), Some(Source::Url("http://localhost:5173/".into())));
 }
+
+#[test]
+fn the_same_page_opened_again_is_a_new_view_so_it_is_read_again() {
+    let ctx = Context::default();
+    let mut host = host();
+    let page = || Source::Url("http://localhost:3000/".into());
+    let mut shown = || {
+        host.open(1, page(), &ctx);
+        draw(&mut host, &ctx, 1);
+        let first = host.drawn.take().map(|drawn| drawn.generation);
+        draw(&mut host, &ctx, 1);
+        assert_eq!(host.drawn.take().map(|drawn| drawn.generation), first, "it stays while open");
+        first
+    };
+    let first = shown();
+    assert!(first.is_some());
+    assert_ne!(shown(), first);
+}

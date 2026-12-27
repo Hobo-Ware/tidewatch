@@ -225,7 +225,29 @@ fn a_stalled_job_says_where_it_sat_and_carries_the_message_to_send() {
     let cards = cards(&board, now, Agent::Working, &TimeZone::UTC);
     let [Card::Stalled(card)] = cards.as_slice() else { panic!("{cards:?}") };
     assert_eq!(card.line, "Job Import users has sat at 97% for 6m");
-    assert_eq!(card.ask, "Import users has not moved for 6m. Check on it.");
+    let want = "Import users has not moved for 6m. Check on it.";
+    assert_eq!(card.ask, StalledAsk::Offer(want.to_owned()));
+}
+
+#[test]
+fn a_stuck_job_the_agent_was_asked_about_offers_the_button_again_only_once_it_moved() {
+    let mut board = JobBoard::default();
+    running(&mut board, "Import users", 21_940.0, &[(0, 10_000.0), (MIN, 21_370.0)]);
+    let now = NOON + 7 * MIN;
+    assert!(board.tick(now, Agent::Working));
+    let ask = |board: &JobBoard, asked: &AskedJobs, now: i64| {
+        let mut cards = cards(board, now, Agent::Working, &TimeZone::UTC);
+        asked.settle(&mut cards, board);
+        let [Card::Stalled(card)] = cards.as_slice() else { panic!("{cards:?}") };
+        card.ask.clone()
+    };
+    let mut asked = AskedJobs::default();
+    assert!(matches!(ask(&board, &asked, now), StalledAsk::Offer(_)));
+    asked.note(&board.jobs[0]);
+    assert_eq!(ask(&board, &asked, now), StalledAsk::Asked);
+    assert_eq!(ask(&board, &asked, now + MIN), StalledAsk::Asked);
+    board.jobs[0].changed_ms += MIN;
+    assert!(matches!(ask(&board, &asked, now + MIN), StalledAsk::Offer(_)));
 }
 
 #[test]

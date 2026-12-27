@@ -2,6 +2,8 @@
 //! tab's bar and percent, the line under the agent's name (pure).
 
 use jiff::tz::TimeZone;
+use std::collections::HashMap;
+
 use tidewatch_core::background::Launch;
 use tidewatch_core::job::{Agent, Ended, Job, JobBoard, JobState};
 
@@ -58,7 +60,40 @@ pub(crate) struct QuietLine {
 pub(crate) struct StalledCard {
     pub(crate) id: u64,
     pub(crate) line: String,
-    pub(crate) ask: String,
+    pub(crate) ask: StalledAsk,
+}
+
+/// Whether the agent was asked about a stuck job since it last moved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StalledAsk {
+    Offer(String),
+    Asked,
+}
+
+/// The jobs the owner asked the agent about, each with the time it had last moved then. A job that
+/// moves and gets stuck again offers the button again.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AskedJobs(HashMap<u64, i64>);
+
+impl AskedJobs {
+    pub(crate) fn note(&mut self, job: &Job) {
+        self.0.insert(job.id, job.changed_ms);
+    }
+
+    fn holds(&self, job: &Job) -> bool {
+        self.0.get(&job.id) == Some(&job.changed_ms)
+    }
+
+    /// Takes the button off each stuck job the agent was asked about.
+    pub(crate) fn settle(&self, cards: &mut [Card], board: &JobBoard) {
+        for card in cards {
+            if let Card::Stalled(card) = card
+                && board.jobs.iter().any(|job| job.id == card.id && self.holds(job))
+            {
+                card.ask = StalledAsk::Asked;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -382,7 +417,7 @@ pub(crate) fn cards(board: &JobBoard, now_ms: i64, agent: Agent, zone: &TimeZone
             (JobState::Stalled, _) => stalled.push(Card::Stalled(StalledCard {
                 id: job.id,
                 line: stalled_line(job, now_ms),
-                ask: ask_text(job, now_ms),
+                ask: StalledAsk::Offer(ask_text(job, now_ms)),
             })),
             (JobState::Done | JobState::Failed, _) => finished.push(job),
         }

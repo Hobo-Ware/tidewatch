@@ -64,6 +64,8 @@ struct Run {
     port: Option<u16>,
     pages: bool,
     scanned_at: f64,
+    /// When to look for a port again, after output came too soon after the last look.
+    scan_at: Option<f64>,
 }
 
 impl Run {
@@ -77,6 +79,7 @@ impl Run {
             port: None,
             pages: false,
             scanned_at: f64::NEG_INFINITY,
+            scan_at: None,
         }
     }
 
@@ -127,7 +130,9 @@ impl Run {
 
     fn scan_port(&mut self, now: f64) {
         let every = if self.port.is_some() { PORT_SCAN_KNOWN_SECS } else { PORT_SCAN_NEW_SECS };
-        if !self.live() || now - self.scanned_at < every {
+        let due = self.scanned_at + every;
+        self.scan_at = (self.live() && self.port.is_none() && now < due).then_some(due);
+        if !self.live() || now < due {
             return;
         }
         self.scanned_at = now;
@@ -317,7 +322,8 @@ impl Host {
         for (repo, runs) in &mut self.repos {
             for run in runs {
                 changed |= run.drive(repo, now, &self.spawn);
-                wake = wake.into_iter().chain(run.sup.next_wake()).reduce(f64::min);
+                wake =
+                    wake.into_iter().chain(run.sup.next_wake()).chain(run.scan_at).reduce(f64::min);
             }
         }
         if changed {

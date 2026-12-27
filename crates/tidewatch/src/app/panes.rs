@@ -8,7 +8,6 @@ use kelp_ui::graph::GraphAction;
 use kelp_ui::theme as kelp_theme;
 use tidewatch_core::panel_view::Tone;
 use tidewatch_core::preview_target::Source;
-use tidewatch_core::sent::{Reason, because};
 
 use super::frame::FrameIntent;
 use super::{Tidewatch, wall_ms};
@@ -16,7 +15,6 @@ use crate::checkout::{self, Plan};
 use crate::diff_pane::PaneOut;
 use crate::folder_panel::{self, Shown};
 use crate::folder_view;
-use crate::outbox::Send;
 use crate::pane_tabs::{self, Pick, Room};
 use crate::panel_blocks::{Blocks, Kept};
 use crate::repo::Workspace;
@@ -117,10 +115,7 @@ impl Tidewatch {
                 ctx.copy_text(url);
                 self.show_toast("Link copied", ctx);
             }
-            Some(Action::Ask { message, .. }) => {
-                let send = Send::by_hand(&message, Reason::StuckJob, because::STUCK_JOB);
-                self.ask_agent(active_id, &send, ctx, ctx.input(|i| i.time));
-            }
+            Some(Action::Ask { job, message }) => self.ask_about_job(active_id, job, &message, ctx),
             Some(Action::Answer) => self.open_reply_box_of(active_id),
             Some(Action::Prefill(text)) => self.prefill_reply_box_of(active_id, &text, ctx),
             None => {}
@@ -179,6 +174,9 @@ impl Tidewatch {
         if agent.is_some() {
             let silent = self.job_live.background_silent(active_id, now_ms);
             job_model::add_background(&mut cards, &silent, now_ms);
+            if let Some(board) = self.job_live.board(active_id) {
+                self.progress_ui.tab(active_id).asked_jobs.settle(&mut cards, board);
+            }
         }
         let progress = agent.and_then(|_| {
             let known = self.progress.ledger(active_id);
@@ -354,7 +352,7 @@ impl Tidewatch {
             self.fold_panel(active_id, true);
         }
         if let Some(path) = out.files.open {
-            self.open_preview(active_id, Source::File(path), ctx);
+            self.owner_opens_preview(active_id, Source::File(path), ctx);
         }
         if out.files.undo {
             let active = &self.tabs.items()[self.tabs.active()];
