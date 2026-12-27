@@ -627,6 +627,10 @@ pub(crate) fn apply(
                 toast = reply(tabs, flow, tab, &text, (ctx, now)).or(toast);
                 continue;
             }
+            Action::Toast(why) => {
+                toast = Some(why.to_owned());
+                continue;
+            }
             Action::Forget(id) => {
                 if let Some(agent) = tabs.agent_mut(tab) {
                     agent.reader.rows.forget_queued(id);
@@ -706,6 +710,7 @@ pub(crate) fn apply(
             | Action::AskAside(_)
             | Action::SeeOutput
             | Action::MoveOn(_)
+            | Action::Toast(_)
             | Action::TakeBack
             | Action::Stop => {}
             Action::Ask(seq, reply) => {

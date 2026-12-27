@@ -15,11 +15,13 @@ use egui::{
 use image::imageops::FilterType;
 use tidewatch_core::image_paste::is_image_file;
 use tidewatch_core::transcript_image::Picture;
+use tidewatch_core::user_markup::image_numbers;
 
 use crate::attachments;
 use crate::brand;
 use crate::jobs::Jobs;
 use crate::screen_kit::Size;
+use crate::tokens;
 
 pub(crate) const CHIP_H: f32 = 48.0;
 pub(crate) const CHIP_GAP: f32 = 8.0;
@@ -532,6 +534,41 @@ pub(crate) fn write_once(dir: &Path, picture: &Picture) -> std::io::Result<PathB
     std::fs::create_dir_all(dir)?;
     std::fs::write(&path, bytes)?;
     Ok(path)
+}
+
+/// A sent message as it can be sent again: each `[Image #N]` is once more the path of its picture,
+/// written into `dir`. A marker whose picture cannot be found is left out, and the flag says so.
+pub(crate) fn with_picture_paths(
+    text: &str,
+    held: &[Picture],
+    dir: Option<&Path>,
+) -> (String, bool) {
+    let numbers = image_numbers(text);
+    if numbers.is_empty() {
+        return (text.to_owned(), false);
+    }
+    let mut out = text.to_owned();
+    let mut lost = false;
+    for number in numbers {
+        let marker = format!("[Image #{number}]");
+        let Some(at) = out.find(&marker) else { continue };
+        let path = held
+            .iter()
+            .find(|picture| picture.number == Some(number))
+            .zip(dir)
+            .and_then(|(picture, dir)| write_once(dir, picture).ok());
+        let (before, after) = (&out[..at], &out[at + marker.len()..]);
+        out = if let Some(path) = path {
+            let apart = before.is_empty() || before.ends_with(char::is_whitespace);
+            let lead = if apart { "" } else { " " };
+            let tail = if after.starts_with(char::is_alphanumeric) { " " } else { "" };
+            format!("{before}{lead}{}{tail}{after}", tokens::quoted(&path))
+        } else {
+            lost = true;
+            format!("{before}{}", after.strip_prefix(' ').unwrap_or(after))
+        };
+    }
+    (out.trim().to_owned(), lost)
 }
 
 /// Opens a transcript's picture in the preview: written once to `dir` first, on its own thread so
