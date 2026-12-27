@@ -71,8 +71,8 @@ pub(crate) fn small_label(ui: &mut Ui, column: Column, text: &str) {
 
 /// The parts of the status line after the state word: the steps done and how old the report is. A
 /// turn gone quiet says so in place of the report's age. A plan the agent worked past says when it was
-/// updated. What happened since joins them unless the
-/// out of date mark (`marked`) already says it.
+/// updated. What happened since joins them, short enough to keep the line on one row, unless the out of
+/// date mark (`marked`) already says it.
 pub(crate) fn now_parts(now: &Now, blocks: &Blocks, marked: bool) -> Vec<String> {
     let mut parts = Vec::new();
     if let Some((done, total)) = now.steps {
@@ -89,7 +89,7 @@ pub(crate) fn now_parts(now: &Now, blocks: &Blocks, marked: bool) -> Vec<String>
         _ => {}
     }
     if let Some(since) = blocks.since.as_ref().filter(|_| !marked) {
-        parts.push(since.clone());
+        parts.push(since.replace(" happened since", " since"));
     }
     parts
 }

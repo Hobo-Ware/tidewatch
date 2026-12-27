@@ -39,6 +39,13 @@ fn format(font: egui::FontId, ink: egui::Color32) -> egui::epaint::text::TextFor
     egui::epaint::text::TextFormat::simple(font, ink)
 }
 
+/// The parts of the status line with dots between them. A line that is too long breaks only after a
+/// dot, so no part is split and no row starts with a dot.
+pub(crate) fn dotted(parts: &[String]) -> String {
+    let whole: Vec<String> = parts.iter().map(|part| part.replace(' ', "\u{a0}")).collect();
+    whole.join("\u{a0}\u{b7} ")
+}
+
 /// One line: the state word in its color, a dot, then `parts` (`5 of 8 steps done · 4m ago`), which
 /// wrap on their own and drop under the word when the line leaves them too little room.
 pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, parts: &[String]) {
@@ -52,7 +59,7 @@ pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, parts: &[Strin
     let beside = column.width - lead >= MIN_META_W;
     let meta = (!parts.is_empty()).then(|| {
         let mut text = Text::new();
-        text.run(&parts.join(" \u{b7} "), &format(body(TEXT_SECONDARY), brand::muted()));
+        text.run(&dotted(parts), &format(body(TEXT_SECONDARY), brand::muted()));
         let room = if beside { column.width - lead } else { column.width };
         text.wrapped(room.max(MIN_TEXT_W), usize::MAX).lay_out(&painter)
     });

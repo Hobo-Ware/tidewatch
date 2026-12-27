@@ -14,23 +14,25 @@ fn for_each_text(shape: &Shape, visit: &mut impl FnMut(&TextShape)) {
     }
 }
 
+/// The words as the owner reads them: a space that holds a line together is a space.
+fn read(text: &TextShape) -> String {
+    text.galley.text().replace('\u{a0}', " ")
+}
+
 pub(crate) fn painted_strings(shape: &Shape, out: &mut Vec<String>) {
-    for_each_text(shape, &mut |text| out.push(text.galley.text().to_owned()));
+    for_each_text(shape, &mut |text| out.push(read(text)));
 }
 
 pub(crate) fn painted_text_rects(shape: &Shape, out: &mut Vec<(String, Rect)>) {
     for_each_text(shape, &mut |text| {
-        out.push((text.galley.text().to_owned(), text.galley.rect.translate(text.pos.to_vec2())));
+        out.push((read(text), text.galley.rect.translate(text.pos.to_vec2())));
     });
 }
 
 pub(crate) fn painted_text_rects_nonblank(shape: &Shape, out: &mut Vec<(String, Rect)>) {
     for_each_text(shape, &mut |text| {
         if !text.galley.text().trim().is_empty() {
-            out.push((
-                text.galley.text().to_owned(),
-                text.galley.rect.translate(text.pos.to_vec2()),
-            ));
+            out.push((read(text), text.galley.rect.translate(text.pos.to_vec2())));
         }
     });
 }
