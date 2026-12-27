@@ -6,12 +6,14 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use egui::epaint::text::{LayoutJob, TextWrapping};
 use egui::style::ScrollAnimation;
 use egui::{
-    Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Id, Layout, Margin, Painter, Rect,
-    Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
+    Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Id, IdSet, Layout, Margin,
+    Painter, Rect, Response, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2,
+    vec2,
 };
 use jiff::tz::TimeZone;
 use tidewatch_core::clock::now_ms;
@@ -97,6 +99,8 @@ pub(crate) struct ViewState {
     pub(crate) files_root: PathBuf,
     composing: bool,
     seat: Seat,
+    /// egui keeps a text box's cursor and undo under its id, so each tab's view has its own.
+    own_box: Id,
     /// When the permission card came up, in egui's seconds.
     permission_at: Option<f64>,
     pub(crate) recall: Recall,
@@ -151,6 +155,7 @@ impl Default for ViewState {
             files_root: PathBuf::new(),
             composing: false,
             seat: Seat::Main,
+            own_box: new_box_id(),
             permission_at: None,
             recall: Recall::default(),
             line: SendLine::default(),
@@ -199,6 +204,14 @@ impl ViewState {
         self.live.as_mut()
     }
 
+    fn box_id(&self) -> Id {
+        if self.composing {
+            self.seat.composer_id(self.own_box)
+        } else {
+            self.seat.reply_id(self.own_box)
+        }
+    }
+
     /// Groups the rows into turns again when they or the agent's run changed since the last frame.
     fn refresh_turns(&mut self, rows: &Rows, run: reader_turns::Run) {
         let stamp = (rows.revision(), rows.len());
@@ -240,7 +253,7 @@ impl ViewState {
     pub(crate) fn set_sentence(&mut self, ctx: &egui::Context, text: &str) {
         let (before, after) = text.split_once('|').unwrap_or((text, ""));
         self.reply = format!("{before}{after}");
-        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
+        let id = self.box_id();
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let at = egui::text::CCursor::new(before.chars().count());
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
@@ -251,7 +264,7 @@ impl ViewState {
     /// Adds `text` to the box on a line of its own, the cursor behind it, and asks for the keyboard.
     pub(crate) fn prefill(&mut self, ctx: &egui::Context, text: &str) {
         self.reply = crate::plan_asks::prefilled(&self.reply, text);
-        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
+        let id = self.box_id();
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
         let at = egui::text::CCursor::new(self.reply.chars().count());
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
@@ -262,7 +275,7 @@ impl ViewState {
 
     /// Puts files into the sentence at the box's cursor, or at its end when the box is not the one typed in.
     pub(crate) fn insert_files(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
-        let id = if self.composing { self.seat.composer_id() } else { self.seat.reply_id() };
+        let id = self.box_id();
         let targets: Vec<tokens::Target> = paths.into_iter().map(tokens::Target::File).collect();
         composer::insert_targets(ctx, id, &mut self.reply, &targets);
         self.focus_reply = true;
@@ -428,18 +441,15 @@ impl Seat {
         matches!(self, Self::Main | Self::Beside { active: true, .. })
     }
 
-    fn composer_id(self) -> Id {
-        match self {
-            Self::Main => agent_ready::composer_id(),
-            _ => self.reply_id().with("first"),
-        }
+    fn composer_id(self, own_box: Id) -> Id {
+        agent_ready::composer_id().with(self.reply_id(own_box))
     }
 
-    fn reply_id(self) -> Id {
+    /// The peek card may show a tab whose chat is also on screen behind it.
+    fn reply_id(self, own_box: Id) -> Id {
         match self {
-            Self::Main => reply_id(),
-            Self::Beside { place, .. } => Id::new(("reply-box-beside", place)),
-            Self::Peek => Id::new("reply-box-peek"),
+            Self::Main | Self::Beside { .. } => own_box,
+            Self::Peek => own_box.with("peek"),
         }
     }
 }
@@ -722,6 +732,11 @@ pub(crate) fn show(
         state.stick_pending = true;
     }
     state.seat = facts.seat;
+    let composing = facts.ready.filter(|_| rows.len() == 0 && facts.prompt.is_none());
+    state.composing = composing.is_some();
+    if facts.seat.leads() {
+        keep_keyboard(ui.ctx(), state.box_id());
+    }
     if facts.seat != Seat::Peek {
         ui.painter().rect_filled(rect, 0.0, brand::ground());
     }
@@ -737,14 +752,13 @@ pub(crate) fn show(
     let ledger_ask = facts.ask.filter(|_| shown.is_none() && facts.prompt.is_none());
     sync_live(state, shown, ledger_ask);
     let live_seq = state.live.as_ref().map(|live| live.seq);
-    let composing = facts.ready.filter(|_| rows.len() == 0 && facts.prompt.is_none());
     let card_open = state.live.as_ref().is_some_and(|live| !live.is_folded());
     let input_h = if composing.is_some() {
-        composer::height(ui, facts.seat.composer_id(), &state.reply, rect)
+        composer::height(ui, state.box_id(), &state.reply, rect)
     } else {
         let mode = reply_mode(facts, state);
         let beside = (mode, facts.working, facts.account);
-        composer::height_beside(ui, facts.seat.reply_id(), &state.reply, rect, beside)
+        composer::height_beside(ui, state.box_id(), &state.reply, rect, beside)
     };
     let input = Rect::from_min_max(pos2(rect.left(), rect.bottom() - input_h), rect.max);
     let reason = facts.reply_blocked.filter(|_| composing.is_none());
@@ -819,15 +833,14 @@ pub(crate) fn show(
         let asked = review_view::show(ui, review_band, &mut state.review, review);
         actions.extend(asked.into_iter().map(Action::Review));
     }
-    state.composing = composing.is_some();
+    let box_id = state.box_id();
     if let Some(ready) = composing {
+        note_box(ui.ctx(), COMPOSERS, box_id);
         agent_ready::empty_state(ui, body, ready);
         let draft = Draft { text: &mut state.reply, focus: &mut state.focus_reply, recall: None };
         let files = (!state.files_root.as_os_str().is_empty())
             .then_some(at_files::Source { root: &state.files_root, paths: &state.files });
-        if let Some(text) =
-            agent_ready::composer(ui, input, draft, (ready, files, facts.seat.composer_id()))
-        {
+        if let Some(text) = agent_ready::composer(ui, input, draft, (ready, files, box_id)) {
             actions.push(Action::Reply(text));
             state.jump_to_latest();
         }
@@ -865,7 +878,6 @@ pub(crate) fn show(
             permission_keys(state.permission_at, facts, ui.input(|input| input.time)),
         ));
     } else if let Some(line) = facts.move_on {
-        let box_id = facts.seat.reply_id();
         let keyboard_free = ui.memory(|memory| memory.focused().is_none_or(|id| id == box_id));
         let enter =
             facts.seat.leads() && facts.keys_free && keyboard_free && state.reply.trim().is_empty();
@@ -888,7 +900,7 @@ pub(crate) fn show(
     };
     let outcome = reply_box(
         &mut input_ui,
-        facts.seat,
+        box_id,
         draft,
         facts.reply_blocked,
         (&state.commands, state.ghost.text(), files),
@@ -1697,21 +1709,39 @@ pub(crate) fn prompt_text(prompt: Prompt, has_buttons: bool) -> &'static str {
     }
 }
 
-fn reply_id() -> Id {
-    Id::new("reply-box")
+fn new_box_id() -> Id {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    Id::new(("reply-box", NEXT.fetch_add(1, Ordering::Relaxed)))
 }
 
-fn all_seats() -> impl Iterator<Item = Seat> {
-    let beside = (0..4).map(|place| Seat::Beside { place, active: false });
-    [Seat::Main, Seat::Peek].into_iter().chain(beside)
+const COMPOSERS: &str = "composer-boxes";
+const REPLY_BOXES: &str = "reply-boxes";
+
+fn note_box(ctx: &egui::Context, kind: &str, id: Id) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<IdSet>(Id::new(kind)).insert(id));
+}
+
+fn box_has_focus(ctx: &egui::Context, kind: &str) -> bool {
+    let Some(focused) = ctx.memory(egui::Memory::focused) else { return false };
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<IdSet>(Id::new(kind)).contains(&focused))
 }
 
 pub(crate) fn composer_has_focus(ctx: &egui::Context) -> bool {
-    ctx.memory(|memory| all_seats().any(|seat| memory.has_focus(seat.composer_id())))
+    box_has_focus(ctx, COMPOSERS)
 }
 
 pub(crate) fn reply_has_focus(ctx: &egui::Context) -> bool {
-    ctx.memory(|memory| all_seats().any(|seat| memory.has_focus(seat.reply_id())))
+    box_has_focus(ctx, REPLY_BOXES)
+}
+
+/// The keyboard stays in the leading chat's box when that chat turns into another tab's.
+fn keep_keyboard(ctx: &egui::Context, id: Id) {
+    let key = Id::new("leading-box");
+    let before = ctx.data(|data| data.get_temp::<Id>(key));
+    ctx.data_mut(|data| data.insert_temp(key, id));
+    if before.is_some_and(|before| before != id && ctx.memory(|memory| memory.has_focus(before))) {
+        ctx.memory_mut(|memory| memory.request_focus(id));
+    }
 }
 
 /// How long a permission card is up before a number key answers it, so a digit that was on its way
@@ -1737,7 +1767,7 @@ fn take_permission_keys(ui: &Ui, state: &mut ViewState, facts: &Facts<'_>) {
         state.permission_at = Some(now);
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(KEYS_AFTER));
         if state.reply.trim().is_empty() && !state.focus_reply {
-            ui.memory_mut(|memory| memory.surrender_focus(facts.seat.reply_id()));
+            ui.memory_mut(|memory| memory.surrender_focus(state.box_id()));
         }
         return;
     }
@@ -1766,7 +1796,7 @@ fn reply_mode(facts: &Facts<'_>, state: &ViewState) -> composer::Mode {
 
 pub(crate) fn reply_box(
     ui: &mut Ui,
-    seat: Seat,
+    id: Id,
     draft: Draft<'_>,
     blocked: Option<Blocked>,
     (commands, ghost, files): (&[SlashEntry], Option<&str>, Option<at_files::Source<'_>>),
@@ -1776,18 +1806,9 @@ pub(crate) fn reply_box(
         composer::Mode::ReplyOrAsk(true) => "Ask a copy of this chat",
         _ => blocked.map_or("Reply to the agent", Blocked::hint),
     };
-    let spec = Spec {
-        id: seat.reply_id(),
-        hint,
-        enabled: true,
-        commands,
-        ghost,
-        mode,
-        stop: working,
-        up,
-        account,
-        files,
-    };
+    let spec =
+        Spec { id, hint, enabled: true, commands, ghost, mode, stop: working, up, account, files };
+    note_box(ui.ctx(), REPLY_BOXES, id);
     composer::show(ui, draft, &spec)
 }
 
@@ -1815,7 +1836,7 @@ mod tests {
         let draft = Draft { text, focus, recall: None };
         super::reply_box(
             ui,
-            Seat::Main,
+            reply_id(),
             draft,
             None,
             (commands, ghost, None),
@@ -1882,6 +1903,10 @@ mod tests {
         state.reply = "use zod 4".into();
         run(&mut state, vec![]);
         assert_eq!(run(&mut state, vec![enter()]), [Action::Reply("use zod 4".into())]);
+    }
+
+    fn reply_id() -> Id {
+        Id::new("reply-box")
     }
 
     fn said(text: &str) -> tidewatch_core::transcript::Entry {
@@ -2886,6 +2911,34 @@ mod tests {
         frames.actions.clear();
         frames.run(&rows, Turn::Running, vec![enter()]);
         assert_eq!(frames.actions, [Action::Reply("/model opus".into())]);
+    }
+
+    #[test]
+    fn another_tabs_box_has_its_own_undo_and_keeps_the_keyboard() {
+        let rows = Rows::default();
+        let mut frames = Frames::new();
+        settle(&mut frames, &rows);
+        frames.run(&rows, Turn::Running, vec![Event::Text("alpha".into())]);
+        settle(&mut frames, &rows);
+        let mut first = std::mem::take(&mut frames.state);
+        frames.state.reply = "beta".into();
+        frames.state.focus_reply = false;
+        settle(&mut frames, &rows);
+        let undo = Event::Key {
+            key: Key::Z,
+            physical_key: Some(Key::Z),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        frames.run(&rows, Turn::Running, vec![undo.clone()]);
+        assert_eq!(frames.state.reply, "beta");
+        frames.run(&rows, Turn::Running, vec![Event::Text("!".into())]);
+        assert_eq!(frames.state.reply, "beta!", "typing goes on at the end of this tab's draft");
+        std::mem::swap(&mut frames.state, &mut first);
+        settle(&mut frames, &rows);
+        frames.run(&rows, Turn::Running, vec![undo]);
+        assert_eq!(frames.state.reply, "", "the first tab still undoes its own typing");
     }
 
     #[test]
