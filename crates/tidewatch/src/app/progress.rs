@@ -29,7 +29,7 @@ use crate::status_view::state_of;
 use crate::step_replies::{self, Replies};
 use crate::step_tick;
 use crate::wake::WAKE_SLACK_S;
-use crate::{avatar_glue, flow_glue, reader_glue, reader_view};
+use crate::{avatar_glue, flow_glue, reader_glue};
 use tidewatch_core::panel_event::{AskKind, Fact, Source as Logged, StepBy};
 use tidewatch_core::panel_rules::ReportDigest;
 use tidewatch_core::panel_state::StepReply;
@@ -513,8 +513,10 @@ impl Tidewatch {
         let Some(entry) = asked.get(step) else { return };
         let question = ask_model::question_of(entry);
         let said = spoken(&reply, &question);
+        let words = reader_glue::chat_words(&reply);
         let (text, closes) = ask_model::ledger_message(&question, total, reply);
-        if !text.trim().is_empty() && !self.send_ready_answer(tab, text, ctx, now) {
+        if !text.trim().is_empty() && !self.send_ready_answer(tab, (&text, words), ctx, now) {
+            self.forget_answered(tab);
             return;
         }
         self.note_answer(tab, Some(&question.text), &said);
@@ -539,19 +541,27 @@ impl Tidewatch {
         self.panel.push(tab, Logged::App, fact, wall_ms() as i64);
     }
 
-    fn send_ready_answer(&mut self, tab: u64, text: String, ctx: &egui::Context, now: f64) -> bool {
-        let shut = self.tabs.agent(tab).and_then(reader_glue::answer_blocked);
-        if let Some(reason) = shut {
-            self.show_toast(reason, ctx);
-            return false;
+    fn send_ready_answer(
+        &mut self,
+        tab: u64,
+        (text, words): (&str, Option<String>),
+        ctx: &egui::Context,
+        now: f64,
+    ) -> bool {
+        let answer = (text, words.as_deref());
+        match reader_glue::send_answer(&mut self.tabs, &mut self.flow, tab, answer, (ctx, now)) {
+            Ok(toast) => {
+                if let Some(toast) = toast {
+                    self.show_toast(toast, ctx);
+                }
+                ctx.request_repaint();
+                true
+            }
+            Err(why) => {
+                self.show_toast(why, ctx);
+                false
+            }
         }
-        let sent = vec![reader_view::Action::Reply(text)];
-        if let Some(toast) = reader_glue::apply(sent, &mut self.tabs, tab, &mut self.flow, ctx, now)
-        {
-            self.show_toast(toast, ctx);
-        }
-        ctx.request_repaint();
-        true
     }
 
     /// The question the Reader's card shows for tab `tab`, if any.

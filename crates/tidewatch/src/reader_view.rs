@@ -58,7 +58,7 @@ use crate::review::ReviewFacts;
 use crate::review_row_view;
 use crate::review_view::{self, ReviewAction};
 use crate::screen_kit::{Size, body, primary_button, quiet_button};
-use crate::send_line::SendLine;
+use crate::send_line::{SendLine, is_command};
 use crate::slash::Entry as SlashEntry;
 use crate::subagents_view;
 use crate::tidewatch_view::{self, Click, Clicked};
@@ -287,6 +287,15 @@ impl ViewState {
             self.reply = format!("{text}\n\n{}", self.reply);
         }
         self.focus_reply = true;
+    }
+
+    /// Words a question card refused go back in the box, unless the card's own field holds them.
+    pub(crate) fn give_back(&mut self, words: &str) {
+        let chat = Effect::Chat(words.to_owned());
+        let in_the_card = self.live.as_ref().is_some_and(|live| live.card.chat() == chat);
+        if !words.trim().is_empty() && !in_the_card {
+            self.keep_in_box(words);
+        }
     }
 
     /// Puts `message` into the box to be edited; the draft it replaces comes back after the send.
@@ -895,8 +904,8 @@ pub(crate) fn show(
         state.jump_to_latest();
     }
     if let Some(text) = outcome.sent {
-        let answer =
-            state.live.as_ref().and_then(|live| action_for(live, Effect::Chat(text.clone())));
+        let card = state.live.as_ref().filter(|_| !is_command(&text));
+        let answer = card.and_then(|live| action_for(live, Effect::Chat(text.clone())));
         actions.push(answer.unwrap_or(Action::Reply(text)));
         state.jump_to_latest();
     }
@@ -2863,6 +2872,20 @@ mod tests {
             "{:?}",
             frames.actions
         );
+    }
+
+    #[test]
+    fn a_slash_command_typed_under_a_question_card_runs_instead_of_answering_it() {
+        let mut rows = Rows::default();
+        rows.push(question_entry(tidewatch_core::transcript::ToolPhase::Call));
+        let mut frames = Frames::new();
+        frames.state.reply = "/model opus".into();
+        settle(&mut frames, &rows);
+        frames.state.focus_reply = true;
+        settle(&mut frames, &rows);
+        frames.actions.clear();
+        frames.run(&rows, Turn::Running, vec![enter()]);
+        assert_eq!(frames.actions, [Action::Reply("/model opus".into())]);
     }
 
     #[test]
