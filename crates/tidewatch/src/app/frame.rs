@@ -33,6 +33,45 @@ pub(super) struct FrameIntent {
     pub(super) settings_action: Option<settings_view::Action>,
 }
 
+/// The dialogs that can be over the tabs.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Clone, Copy, Debug, Default)]
+struct Over {
+    close_choice: bool,
+    trust: bool,
+    leftovers: bool,
+    open_link: bool,
+    new_task: bool,
+    paste_check: bool,
+    flow: bool,
+    service: bool,
+    new_agent: bool,
+    update_fix: bool,
+}
+
+impl Over {
+    fn dialog(self) -> Dialog {
+        let other = [
+            self.trust,
+            self.leftovers,
+            self.open_link,
+            self.new_task,
+            self.paste_check,
+            self.flow,
+            self.service,
+            self.new_agent,
+            self.update_fix,
+        ];
+        if self.close_choice {
+            Dialog::TabChoice
+        } else if other.contains(&true) {
+            Dialog::Other
+        } else {
+            Dialog::None
+        }
+    }
+}
+
 impl Tidewatch {
     pub(super) fn drain_events_and_jobs(&mut self, ctx: &egui::Context) {
         for done in self.jobs.drain() {
@@ -209,23 +248,20 @@ impl Tidewatch {
     }
 
     pub(super) fn key_gate(&self, active_id: u64, typing: bool) -> Gate {
-        let other = self.trust.dialog_open()
-            || self.leftovers.is_open()
-            || self.open_link.is_some()
-            || self.new_task.is_some()
-            || !self.pending_pastes.is_empty()
-            || self.flow.modal_open()
-            || self.services_ui.dialog_open()
-            || self.starting.is_open();
-        let dialog = if self.closing.is_some() {
-            Dialog::TabChoice
-        } else if other {
-            Dialog::Other
-        } else {
-            Dialog::None
+        let over = Over {
+            close_choice: self.closing.is_some(),
+            trust: self.trust.dialog_open(),
+            leftovers: self.leftovers.is_open(),
+            open_link: self.open_link.is_some(),
+            new_task: self.new_task.is_some(),
+            paste_check: !self.pending_pastes.is_empty(),
+            flow: self.flow.modal_open(),
+            service: self.services_ui.dialog_open(),
+            new_agent: self.starting.is_open(),
+            update_fix: self.updates.dialog_open(),
         };
         Gate {
-            dialog,
+            dialog: over.dialog(),
             settings: self.settings.is_some(),
             overview: self.overview,
             palette: self.palette.is_some() || self.broadcast.is_some(),
@@ -343,5 +379,19 @@ impl Tidewatch {
         if let Some(shot) = &mut self.screenshot {
             shot.tick(ctx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_update_fix_confirm_keeps_the_keys_from_the_tabs_behind_it() {
+        let gate = |over: Over| Gate { dialog: over.dialog(), ..Gate::default() };
+        let confirm = gate(Over { update_fix: true, ..Over::default() });
+        assert!(confirm.modal_open());
+        assert!(!confirm.allows(Command::CloseTab));
+        assert!(gate(Over::default()).allows(Command::CloseTab));
     }
 }
