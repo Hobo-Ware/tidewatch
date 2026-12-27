@@ -49,6 +49,12 @@ pub(crate) fn flat_look(row: &ItemRow<'_>, mark: Mark, today: Date) -> FlatLook 
     }
 }
 
+/// A step for the owner that they answered and the agent has not ticked: no alarm, and it says why.
+pub(crate) fn replied_look() -> FlatLook {
+    let tag = StepTag { text: "you replied".to_owned(), tone: TagTone::Quiet };
+    FlatLook { mark: Mark::Todo, ink: Ink::Open, tag: Some(tag), line: None }
+}
+
 /// A decision whose reason says the owner has not confirmed it yet.
 pub(crate) fn is_unconfirmed(why: Option<&str>) -> bool {
     why.is_some_and(|why| why.trim_start().to_lowercase().starts_with("unconfirmed"))

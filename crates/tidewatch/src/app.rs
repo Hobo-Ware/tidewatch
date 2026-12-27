@@ -238,6 +238,8 @@ pub(crate) struct Tidewatch {
     away: Presence,
     away_watch: crate::away_model::Watch,
     progress_ui: progress_view::Memory,
+    /// The rows and the report each tab's replies were last read at.
+    step_replies_read: HashMap<u64, (u64, Option<i64>)>,
     checklist: overview_checklist::Host,
     overview_state: crate::overview_view::State,
     today_folds: crate::today_folds::Folds,
@@ -523,6 +525,7 @@ impl Tidewatch {
             away: Presence::of(loaded.keep_awake.away),
             away_watch: crate::away_model::Watch::default(),
             progress_ui: progress_view::Memory::default(),
+            step_replies_read: HashMap::new(),
             checklist: overview_checklist::Host::new(),
             overview_state: crate::overview_fake::initial_state(),
             today_folds: crate::today_folds::Folds::default(),

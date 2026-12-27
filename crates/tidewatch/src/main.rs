@@ -260,6 +260,7 @@ mod slash_view;
 mod split;
 mod status_view;
 mod statusline;
+mod step_replies;
 mod step_tick;
 mod stopped_view;
 mod subagent_chat;

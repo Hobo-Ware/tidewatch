@@ -372,6 +372,10 @@ fn random_fact(rng: &mut Rng, n: u64) -> (Source, Fact) {
             Source::Tidewatch,
             Fact::StepMark { step: format!("step {}", n % 6), by: StepBy::Tidewatch },
         ),
+        27 if rng.percent(50) => (
+            Source::Transcript,
+            Fact::StepReplied { step: format!("step {}", n % 6), answered: rng.percent(50) },
+        ),
         27 => (Source::App, Fact::Restart),
         28 => (Source::App, Fact::Started { hooked: rng.percent(70) }),
         _ => (Source::Terminal, Fact::Terminal(TerminalSignal::TitleChanged)),

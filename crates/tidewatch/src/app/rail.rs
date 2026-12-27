@@ -77,7 +77,7 @@ impl Tidewatch {
                 pane_tabs::folder_tabs(previewing)
             },
             plan: ledger.map(|ledger| progress_model::ring(ledger).fraction),
-            waits: ledger.is_some_and(|ledger| !progress_model::you_steps(ledger).is_empty()),
+            waits: self.waits_on_owner(tab),
             changes: view.map_or_else(|| self.folders.rows(tab).len(), |view| view.changes().len()),
         };
         if let Some(side) = panel_rail::show(ui, rect, &rail) {

@@ -3,7 +3,7 @@
 
 use egui::{
     Align2, Color32, CornerRadius, Frame, Id, Label, Margin, Painter, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, TextStyle, Ui, text::LayoutJob, vec2,
+    Shape, Stroke, StrokeKind, TextStyle, Ui, pos2, text::LayoutJob, vec2,
 };
 use egui_extras::syntax_highlighting::{CodeTheme, highlight};
 
@@ -31,14 +31,17 @@ const HIGHLIGHTED: [&str; 5] = ["rs", "rust", "py", "python", "toml"];
 #[derive(Clone, Copy)]
 pub(crate) struct Look {
     pub(crate) fill: Color32,
+    /// Whether every quote gets a Copy button. In the owner's bubble, which has Copy in its toolbar,
+    /// only a long one does.
+    pub(crate) copy_short_quotes: bool,
 }
 
 impl Look {
     pub(crate) fn agent() -> Self {
-        Self { fill: brand::sunken() }
+        Self { fill: brand::sunken(), copy_short_quotes: true }
     }
     pub(crate) fn user() -> Self {
-        Self { fill: brand::user_code_fill() }
+        Self { fill: brand::user_code_fill(), copy_short_quotes: false }
     }
 }
 
@@ -158,17 +161,19 @@ fn paint_button(painter: &Painter, rect: Rect, copied: bool, response: &Response
         Stroke::new(1.0, line),
         StrokeKind::Inside,
     );
-    let icon =
-        Rect::from_min_size(rect.left_center() + vec2(BUTTON_PAD, -ICON / 2.0), vec2(ICON, ICON));
+    let word = if copied { "Copied" } else { "Copy" };
+    let inside = ICON + ICON_GAP + label_width(painter, word);
+    let start = pos2(rect.center().x - inside / 2.0, rect.center().y);
+    let icon = Rect::from_min_size(start - vec2(0.0, ICON / 2.0), vec2(ICON, ICON));
     if copied {
         paint_check(painter, icon, ink);
     } else {
         paint_copy(painter, icon, ink);
     }
     painter.text(
-        rect.left_center() + vec2(BUTTON_PAD + ICON + ICON_GAP, 0.0),
+        start + vec2(ICON + ICON_GAP, 0.0),
         Align2::LEFT_CENTER,
-        if copied { "Copied" } else { "Copy" },
+        word,
         body(Size::Compact.font()),
         ink,
     );

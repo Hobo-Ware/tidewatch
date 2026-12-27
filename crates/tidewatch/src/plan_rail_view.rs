@@ -15,7 +15,7 @@ use crate::plan_rail::{Compact, Full, Node, Rail, Step};
 use crate::progress_blocks::{Column, Facts, TagLayout, Under, under};
 use crate::progress_now_view::{Extras, extras};
 use crate::progress_ring::paint_mark;
-use crate::progress_sections::{Ink, flat_look};
+use crate::progress_sections::{Ink, flat_look, replied_look};
 use crate::reader_view::ellipsized;
 use crate::screen_kit::{Size, TEXT_BODY, TEXT_SECONDARY, body, heading};
 
@@ -215,7 +215,7 @@ fn step_row(
     let painter = ui.painter().clone();
     let row = &step.row;
     let shown = if step.lit { Mark::Doing } else { step.mark };
-    let look = flat_look(row, shown, facts.today);
+    let look = if step.replied { replied_look() } else { flat_look(row, shown, facts.today) };
     let ink = match look.ink {
         Ink::Done => brand::muted(),
         Ink::Active => brand::text(),

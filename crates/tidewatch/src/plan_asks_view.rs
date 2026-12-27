@@ -1,8 +1,10 @@
-//! Draws the Waiting on you block of the Plan panel: one amber card per ask, each with what to do
-//! and the buttons that do it (`plan_asks` decides what they say).
+//! Draws the Waiting on you block of the Plan panel: one card per ask, each with what to do and the
+//! buttons that do it (`plan_asks` decides what they say). What waits now is amber; a step for later
+//! is a quiet card under its own label.
 
 use egui::{
-    CornerRadius, OpenUrl, Rect, Sense, Ui, UiBuilder, epaint::text::TextFormat, pos2, vec2,
+    Color32, CornerRadius, OpenUrl, Rect, Sense, Ui, UiBuilder, epaint::text::TextFormat, pos2,
+    vec2,
 };
 
 use crate::brand;
@@ -31,12 +33,7 @@ pub(crate) enum Click {
     Prefill(String),
 }
 
-fn laid(
-    ui: &Ui,
-    text: &str,
-    (size, ink): (f32, egui::Color32),
-    (width, rows): (f32, usize),
-) -> Laid {
+fn laid(ui: &Ui, text: &str, (size, ink): (f32, Color32), (width, rows): (f32, usize)) -> Laid {
     let mut run = Text::new();
     run.run(text, &TextFormat::simple(body(size), ink));
     run.wrapped(width, rows).lay_out(ui.painter())
@@ -57,7 +54,13 @@ fn buttons_of(ask: &Ask) -> Vec<Button> {
             Button { label: link.open_label(), primary: true, click: None },
             button("Reply", false, Some(Click::Prefill(plan_asks::reply_text(step)))),
         ],
-        Ask::Waiting { step } => vec![
+        Ask::Later { step } => {
+            vec![button("Reply", false, Some(Click::Prefill(plan_asks::reply_text(step))))]
+        }
+        Ask::Waiting { step, asked: true } => {
+            vec![button("Reply", true, Some(Click::Prefill(plan_asks::reply_text(step))))]
+        }
+        Ask::Waiting { step, asked: false } => vec![
             button("Ask what it needs", true, Some(Click::Prefill(plan_asks::ask_text(step)))),
             button("Reply", false, Some(Click::Prefill(plan_asks::reply_text(step)))),
         ],
@@ -66,21 +69,35 @@ fn buttons_of(ask: &Ask) -> Vec<Button> {
 
 /// The `Waiting on you` label and a card per ask. Returns the click, if any.
 pub(crate) fn show(ui: &mut Ui, column: Column, asks: &[Ask]) -> Option<Click> {
-    let painter = ui.painter().clone();
-    let label =
-        painter.layout_no_wrap("WAITING ON YOU".to_owned(), heading(TEXT_TAG), brand::needs());
-    let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
-    painter.galley(
-        pos2(rect.left(), rect.center().y - label.size().y / 2.0),
-        label,
-        brand::needs(),
-    );
     let mut click = None;
+    let mut last = None;
     for (index, ask) in asks.iter().enumerate() {
-        ui.add_space(if index == 0 { 4.0 } else { CARD_GAP });
+        let due = ask.is_due();
+        if last == Some(due) {
+            ui.add_space(CARD_GAP);
+        } else {
+            if last.is_some() {
+                ui.add_space(CARD_GAP + 4.0);
+            }
+            let (text, ink) = label_of(due);
+            label(ui, column, text, ink);
+            ui.add_space(4.0);
+        }
+        last = Some(due);
         click = card(ui, column, ask, index).or(click);
     }
     click
+}
+
+fn label_of(due: bool) -> (&'static str, Color32) {
+    if due { ("WAITING ON YOU", brand::needs()) } else { ("LATER, FOR YOU", brand::muted()) }
+}
+
+fn label(ui: &mut Ui, column: Column, text: &str, ink: Color32) {
+    let painter = ui.painter().clone();
+    let label = painter.layout_no_wrap(text.to_owned(), heading(TEXT_TAG), ink);
+    let (rect, _) = ui.allocate_exact_size(vec2(column.width, LABEL_H), Sense::hover());
+    painter.galley(pos2(rect.left(), rect.center().y - label.size().y / 2.0), label, ink);
 }
 
 fn card(ui: &mut Ui, column: Column, ask: &Ask, index: usize) -> Option<Click> {
@@ -88,7 +105,7 @@ fn card(ui: &mut Ui, column: Column, ask: &Ask, index: usize) -> Option<Click> {
     let head = laid(ui, ask.headline(), (TEXT_BODY, brand::text()), (inner_w, 4));
     let sub = ask.sub().map(|text| laid(ui, &text, (TEXT_SECONDARY, brand::muted()), (inner_w, 2)));
     let quote = match ask {
-        Ask::Waiting { step } => Some(laid(
+        Ask::Waiting { step, .. } => Some(laid(
             ui,
             step,
             (TEXT_SECONDARY, brand::soft()),
@@ -108,9 +125,19 @@ fn card(ui: &mut Ui, column: Column, ask: &Ask, index: usize) -> Option<Click> {
         height += 6.0 + quote.size().y;
     }
     let (rect, _) = ui.allocate_exact_size(vec2(column.width, height), Sense::hover());
-    let inks = (brand::needs_fill(), brand::needs().gamma_multiply(0.45));
-    light::raised(ui.painter(), rect, CARD_RADIUS, inks, Lift::Card);
-    light::wash(ui.painter(), rect, CARD_RADIUS, brand::needs());
+    if ask.is_due() {
+        let inks = (brand::needs_fill(), brand::needs().gamma_multiply(0.45));
+        light::raised(ui.painter(), rect, CARD_RADIUS, inks, Lift::Card);
+        light::wash(ui.painter(), rect, CARD_RADIUS, brand::needs());
+    } else {
+        light::raised(
+            ui.painter(),
+            rect,
+            CARD_RADIUS,
+            (brand::card(), brand::item_line()),
+            Lift::Card,
+        );
+    }
     let left = rect.left() + PAD;
     let mut y = rect.top() + PAD;
     let id = ui.id().with(("plan-ask", index));

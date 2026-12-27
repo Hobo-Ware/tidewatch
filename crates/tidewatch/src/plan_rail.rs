@@ -24,6 +24,8 @@ pub(crate) struct Step<'s> {
     pub(crate) mark: Mark,
     pub(crate) by_tidewatch: bool,
     pub(crate) lit: bool,
+    /// A step for the owner that they wrote back about.
+    pub(crate) replied: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +85,7 @@ pub(crate) fn rail<'s>(
     stages: &'s [StageRows<'_>],
     today: Date,
     tick: impl Fn(&ItemRow<'_>) -> (Mark, bool),
+    replied: impl Fn(&str) -> bool,
 ) -> Rail<'s> {
     let mut lit = None;
     let nodes = stages
@@ -97,7 +100,9 @@ pub(crate) fn rail<'s>(
                 .iter()
                 .map(|row| {
                     let (mark, by_tidewatch) = tick(row);
-                    Step { row: row.clone(), mark, by_tidewatch, lit: false }
+                    let replied =
+                        open(mark) && matches!(row.when, Some(When::You)) && replied(row.text);
+                    Step { row: row.clone(), mark, by_tidewatch, lit: false, replied }
                 })
                 .collect();
             if stage.current {

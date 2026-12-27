@@ -640,6 +640,7 @@ fn copy_item(ui: &mut Ui, label: &str, text: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::step_replies::Replies;
     use crate::test_support::painted_text_rects;
 
     fn compare(ahead: usize, behind: usize) -> BaseCompare {
@@ -734,6 +735,7 @@ mod tests {
             let no_live = std::collections::HashSet::new();
             let mut out = Out::default();
             let output = self.ctx.run_ui(raw, |ui| {
+                let replies = Replies::default();
                 let progress = with_ledger.then_some(progress_view::Input {
                     asked_in_chat: false,
                     ledger: Some(ledger),
@@ -756,6 +758,7 @@ mod tests {
                     },
                     marks: &[],
                     checks: &[],
+                    replies: &replies,
                 });
                 let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, 600.0));
                 let face = face.as_ref().map(|avatar| Face { tab: 1, avatar });
