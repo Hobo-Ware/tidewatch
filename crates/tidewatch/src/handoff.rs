@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use stdusk_core::handoff::{Fallback, Layout, PaneMeta, capture_pane, fallback};
 use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::listener::Credential;
+use tidewatch_core::reply_draft::HeldMessage;
 use tidewatch_core::service_supervisor::Carry;
 use tidewatch_core::session::SavedSplit;
 use tidewatch_core::status::{AgentStatus, Reason};
@@ -31,6 +32,7 @@ use crate::pty;
 use crate::reader::Reader;
 use crate::reader_sent::OnItsWay;
 use crate::repo::Workspace;
+use crate::send_line::Until;
 use crate::tabs::{Action, Tab, Tabs};
 
 pub(crate) type Incoming = stdusk_core::handoff::Incoming<Handover>;
@@ -158,6 +160,9 @@ pub(crate) struct AgentEntry {
     /// The messages the agent has not shown in its transcript yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) on_their_way: Vec<OnItsWay>,
+    /// The messages held until the agent is free.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) held: Vec<HeldMessage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -200,6 +205,7 @@ fn agent_entry(tab: &AgentTab, credential: Option<Credential>) -> AgentEntry {
         panel_folded: tab.panel_folded,
         chosen_name: tab.chosen_name.clone(),
         on_their_way: tab.reader.rows.on_their_way(),
+        held: tab.reader.view.line.kept(),
     }
 }
 
@@ -413,6 +419,8 @@ fn agent_tab(entry: &AgentEntry, dir: &Path, now: f64, notes: &mut Vec<String>) 
     }
     let mut reader = Reader::for_agent(&entry.agent_id, session_id, dir.to_path_buf());
     reader.rows.carry(entry.on_their_way.clone());
+    let until = if entry.at_prompt { Until::Free } else { Until::TurnEnds };
+    reader.view.line.bring_back(&entry.held, until);
     AgentTab {
         agent_name: entry.agent_name.clone(),
         run,

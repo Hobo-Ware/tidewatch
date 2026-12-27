@@ -42,7 +42,7 @@ use crate::reader_view::{self, Action, Blocked, Facts, Prompt, Turn};
 use crate::recall::Recall;
 use crate::review::ReviewFacts;
 use crate::screen_kit::{Size, button_width, quiet_button};
-use crate::send_line::is_command;
+use crate::send_line::{Until, is_command};
 use crate::slash;
 use crate::tabs::Tabs;
 use crate::typing::runs_in_the_cli;
@@ -159,8 +159,8 @@ fn look_for_overdue(agent: &mut AgentTab, ctx: &Context) {
     }
 }
 
-/// Brings back a tab's sent messages and half-written reply the first time its notes folder is
-/// known, and saves the reply box once it stood still.
+/// Brings back a tab's sent messages, half-written reply and held messages the first time its notes
+/// folder is known, and saves them as they change.
 fn keep_reply_box(agent: &mut AgentTab, ctx: &Context, now: f64) {
     if !agent.reader.store.is_attached()
         && let Some(notes) = agent.run.notes_file.clone()
@@ -168,6 +168,9 @@ fn keep_reply_box(agent: &mut AgentTab, ctx: &Context, now: f64) {
         let (entries, draft) = agent.reader.store.attach(&notes);
         let view = &mut agent.reader.view;
         view.recall = Recall::with_entries(entries);
+        if let Some(draft) = &draft {
+            view.line.bring_back(&draft.held, Until::Owner);
+        }
         if let Some(draft) = draft.filter(|_| view.reply.is_empty()) {
             view.reply = draft.text;
             crate::tokens::append(
@@ -177,7 +180,7 @@ fn keep_reply_box(agent: &mut AgentTab, ctx: &Context, now: f64) {
         }
     }
     let view = &agent.reader.view;
-    if let Some(wake) = agent.reader.store.tick(&view.reply, now) {
+    if let Some(wake) = agent.reader.store.tick(&view.reply, &view.line, now) {
         request_wake(ctx, wake);
     }
 }
@@ -978,7 +981,9 @@ pub(crate) fn release_lines(
     let waiting: Vec<u64> = tabs
         .items()
         .iter()
-        .filter(|found| found.pane.agent.as_ref().is_some_and(|a| a.reader.view.line.len() > 0))
+        .filter(|found| {
+            found.pane.agent.as_ref().is_some_and(|a| a.reader.view.line.ready(None).is_some())
+        })
         .map(|found| found.id)
         .collect();
     for tab in waiting {
@@ -1008,7 +1013,7 @@ pub(crate) fn release_lines(
         }
     }
     if tabs.items().iter().any(|found| {
-        found.pane.agent.as_ref().is_some_and(|agent| agent.reader.view.line.len() > 0)
+        found.pane.agent.as_ref().is_some_and(|a| a.reader.view.line.ready(None).is_some())
     }) {
         ctx.request_repaint_after(Duration::from_secs_f64(0.5));
     }
@@ -2998,6 +3003,49 @@ mod tests {
         again.agent_mut(id2).unwrap().run.notes_file = Some(notes);
         drain(&mut again, &mut flow2, &ctx, 1.0);
         assert_eq!(again.agent_mut(id2).unwrap().reader.view.reply, "check the totals in");
+    }
+
+    #[test]
+    fn a_message_that_came_back_is_not_typed_until_the_agent_ends_a_turn_or_the_owner_sends_it() {
+        use tidewatch_core::status::HookKind;
+        for (until, goes) in [(Until::TurnEnds, true), (Until::Owner, false)] {
+            let (mut tabs, id, mut flow) = agent_in(AgentStatus::Done);
+            let ctx = Context::default();
+            let kept = [tidewatch_core::reply_draft::HeldMessage {
+                text: "then push".into(),
+                at_ms: 7,
+                parked: false,
+            }];
+            tabs.agent_mut(id).unwrap().reader.view.line.bring_back(&kept, until);
+            release_lines(&mut tabs, &mut flow, &ctx, 60.0);
+            assert_eq!(held(&mut tabs, id), ["then push"], "{until:?}");
+            let ended = tidewatch_core::status::HookEvent::bare(HookKind::TurnDone);
+            let event = tidewatch_core::events::TabEvent::Hook(ended);
+            let message = tidewatch_core::events::TabMessage { tab_id: id, generation: 0, event };
+            crate::agent_frame::route(&mut tabs, message, 61.0);
+            release_lines(&mut tabs, &mut flow, &ctx, 120.0);
+            assert_eq!(held(&mut tabs, id).is_empty(), goes, "{until:?}");
+        }
+    }
+
+    #[test]
+    fn a_held_message_comes_back_after_a_normal_quit() {
+        let dir = tempfile::tempdir().unwrap();
+        let notes = dir.path().join("tab").join("notes.json");
+        let ctx = Context::default();
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        tabs.agent_mut(id).unwrap().run.notes_file = Some(notes.clone());
+        drain(&mut tabs, &mut flow, &ctx, 1.0);
+        tabs.agent_mut(id).unwrap().reader.view.line.hold("then push", 7).unwrap();
+        drain(&mut tabs, &mut flow, &ctx, 1.1);
+        let (mut again, id2, mut flow2) = agent_in(AgentStatus::Working);
+        again.agent_mut(id2).unwrap().run.notes_file = Some(notes);
+        drain(&mut again, &mut flow2, &ctx, 1.0);
+        let line = &again.agent_mut(id2).unwrap().reader.view.line;
+        assert_eq!(
+            line.items().iter().map(|held| held.text.as_str()).collect::<Vec<_>>(),
+            ["then push"]
+        );
     }
 
     fn question_input() -> serde_json::Value {

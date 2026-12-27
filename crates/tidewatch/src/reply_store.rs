@@ -1,12 +1,13 @@
-//! A tab's reply box on disk: the messages sent before (for Up in an empty box) and the draft that
-//! was in the box, so a restart brings both back. The draft is written once it has stood still for
-//! `SETTLE_SECS`, so typing never writes per key and a send that empties the box removes the file.
+//! A tab's reply box on disk: sent messages, the draft and the held messages. The draft is written
+//! after `SETTLE_SECS`, held messages at once, since one left on disk would be sent again.
 
 use std::path::{Path, PathBuf};
 
 use tidewatch_core::message_history;
 use tidewatch_core::paths::{reply_draft_file_beside, reply_history_file_beside};
 use tidewatch_core::reply_draft::{self, Draft};
+
+use crate::send_line::SendLine;
 
 pub(crate) const SETTLE_SECS: f64 = 0.8;
 
@@ -39,17 +40,24 @@ impl ReplyStore {
         }
     }
 
-    /// Called every frame with the box as it is. Writes the draft once it stood still, and says when
-    /// to look again if a change is waiting.
-    pub(crate) fn tick(&mut self, text: &str, now: f64) -> Option<f64> {
+    /// Called every frame with the box and the held line as they are. Writes the draft once it stood
+    /// still, and says when to look again if a change is waiting.
+    pub(crate) fn tick(&mut self, text: &str, line: &SendLine, now: f64) -> Option<f64> {
         let (_, file) = self.files.as_ref()?;
+        if !line.is_kept_as(&self.saved.held) {
+            self.saved = Draft { text: text.to_owned(), pictures: Vec::new(), held: line.kept() };
+            let _ = reply_draft::save(file, &self.saved);
+            self.pending = None;
+            return None;
+        }
         if text == self.saved.text {
             self.pending = None;
             return None;
         }
         let same = self.pending.as_ref().is_some_and(|(draft, _)| draft.text == text);
         if !same {
-            let draft = Draft { text: text.to_owned(), pictures: Vec::new() };
+            let held = self.saved.held.clone();
+            let draft = Draft { text: text.to_owned(), pictures: Vec::new(), held };
             self.pending = Some((draft, now));
             return Some(SETTLE_SECS);
         }
@@ -78,13 +86,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut store = ReplyStore::default();
         assert_eq!(store.attach(&notes(dir.path())), (Vec::new(), None));
-        assert_eq!(store.tick("che", 0.0), Some(SETTLE_SECS));
-        assert_eq!(store.tick("check the totals", 0.5), Some(SETTLE_SECS));
+        assert_eq!(store.tick("che", &SendLine::default(), 0.0), Some(SETTLE_SECS));
+        assert_eq!(store.tick("check the totals", &SendLine::default(), 0.5), Some(SETTLE_SECS));
         let file = reply_draft_file_beside(&notes(dir.path()));
         assert!(!file.exists(), "typing is not saved per key");
-        assert!(store.tick("check the totals", 0.5 + SETTLE_SECS - 0.1).is_some());
+        assert!(
+            store.tick("check the totals", &SendLine::default(), 0.5 + SETTLE_SECS - 0.1).is_some()
+        );
         assert!(!file.exists());
-        assert_eq!(store.tick("check the totals", 0.5 + SETTLE_SECS), None);
+        assert_eq!(store.tick("check the totals", &SendLine::default(), 0.5 + SETTLE_SECS), None);
         let mut again = ReplyStore::default();
         let (_, draft) = again.attach(&notes(dir.path()));
         assert_eq!(draft.map(|draft| draft.text), Some("check the totals".to_owned()));
@@ -96,13 +106,29 @@ mod tests {
         let mut store = ReplyStore::default();
         store.attach(&notes(dir.path()));
         let file = reply_draft_file_beside(&notes(dir.path()));
-        assert_eq!(store.tick("", 0.0), None);
+        assert_eq!(store.tick("", &SendLine::default(), 0.0), None);
         assert!(!file.exists());
-        store.tick("half a thought", 1.0);
-        store.tick("half a thought", 1.0 + SETTLE_SECS);
+        store.tick("half a thought", &SendLine::default(), 1.0);
+        store.tick("half a thought", &SendLine::default(), 1.0 + SETTLE_SECS);
         assert!(file.exists());
-        store.tick("", 10.0);
-        assert_eq!(store.tick("", 10.0 + SETTLE_SECS), None);
+        store.tick("", &SendLine::default(), 10.0);
+        assert_eq!(store.tick("", &SendLine::default(), 10.0 + SETTLE_SECS), None);
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_held_message_is_written_at_once_and_one_that_left_the_line_is_gone_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ReplyStore::default();
+        store.attach(&notes(dir.path()));
+        let file = reply_draft_file_beside(&notes(dir.path()));
+        let mut line = SendLine::default();
+        let id = line.hold("then push", 7).unwrap();
+        assert_eq!(store.tick("", &line, 0.0), None);
+        let (_, draft) = ReplyStore::default().attach(&notes(dir.path()));
+        assert_eq!(draft.map(|draft| draft.held), Some(line.kept()));
+        line.delete(id);
+        assert_eq!(store.tick("", &line, 0.1), None);
         assert!(!file.exists());
     }
 
@@ -120,6 +146,6 @@ mod tests {
 
     #[test]
     fn a_store_with_no_files_never_asks_to_be_looked_at_again() {
-        assert_eq!(ReplyStore::default().tick("typed", 0.0), None);
+        assert_eq!(ReplyStore::default().tick("typed", &SendLine::default(), 0.0), None);
     }
 }

@@ -878,6 +878,27 @@ fn a_message_on_its_way_crosses_the_handover_and_is_not_called_lost() {
 }
 
 #[test]
+fn a_held_message_crosses_the_handover_and_a_layout_without_the_field_still_loads() {
+    let mut w = window();
+    let agent = w.tabs.agent_mut(w.agent_tab).unwrap();
+    agent.reader.view.line.hold("then push", 7).unwrap();
+    let (handover, _) = handover_of(&w);
+    let text = serde_json::to_string(&handover).unwrap();
+    let back: Handover = serde_json::from_str(&text).unwrap();
+    let mut entries = back.groups.iter().flat_map(|group| &group.tabs);
+    let entry = entries.find_map(|tab| tab.agent.as_ref().filter(|agent| !agent.held.is_empty()));
+    let tab = agent_tab(entry.unwrap(), Path::new("/w"), 0.0, &mut Vec::new());
+    let texts: Vec<_> = tab.reader.view.line.items().iter().map(|held| &held.text).collect();
+    assert_eq!(texts, ["then push"]);
+
+    let old = text.replace(r#","held":[{"text":"then push","at_ms":7}]"#, "");
+    assert_ne!(old, text);
+    let back: Handover = serde_json::from_str(&old).unwrap();
+    let mut agents = back.groups.iter().flat_map(|group| &group.tabs);
+    assert!(agents.all(|tab| tab.agent.as_ref().is_none_or(|agent| agent.held.is_empty())));
+}
+
+#[test]
 fn a_window_from_0_4_10_hands_its_agents_over_with_their_old_field_name() {
     let w = window();
     let (handover, _) = handover_of(&w);

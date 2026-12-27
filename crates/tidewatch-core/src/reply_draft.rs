@@ -1,5 +1,6 @@
-//! The half-written message of a tab's reply box, kept in `reply-draft.json` beside the tab's notes
-//! so a restart brings back the text and the files that were in it. An empty draft is no file.
+//! What a tab's reply box has not sent yet, kept in `reply-draft.json` beside the tab's notes so a
+//! restart brings it back: the half-written message, its files and the messages held for the agent.
+//! An empty draft is no file.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +14,24 @@ pub struct Draft {
     pub text: String,
     #[serde(default)]
     pub pictures: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<HeldMessage>,
+}
+
+/// A message the owner sent that waits for the agent to be free.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldMessage {
+    pub text: String,
+    pub at_ms: i64,
+    /// It came back with a reopened tab, so only the owner sends it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub parked: bool,
 }
 
 impl Draft {
     #[must_use]
     pub fn is_blank(&self) -> bool {
-        self.text.trim().is_empty() && self.pictures.is_empty()
+        self.text.trim().is_empty() && self.pictures.is_empty() && self.held.is_empty()
     }
 }
 
@@ -54,22 +67,36 @@ mod tests {
         let draft = Draft {
             text: "check the totals".into(),
             pictures: vec![kept.clone(), dir.path().join("gone.png")],
+            held: Vec::new(),
         };
         save(&file, &draft).unwrap();
         let back = load(&file).unwrap();
-        assert_eq!(back, Draft { text: "check the totals".into(), pictures: vec![kept] });
+        let want =
+            Draft { text: "check the totals".into(), pictures: vec![kept], held: Vec::new() };
+        assert_eq!(back, want);
     }
 
     #[test]
     fn a_blank_draft_removes_the_file_and_loads_as_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reply-draft.json");
-        save(&file, &Draft { text: "x".into(), pictures: Vec::new() }).unwrap();
+        save(&file, &Draft { text: "x".into(), ..Draft::default() }).unwrap();
         assert!(file.exists());
-        save(&file, &Draft { text: "  ".into(), pictures: Vec::new() }).unwrap();
+        save(&file, &Draft { text: "  ".into(), ..Draft::default() }).unwrap();
         assert!(!file.exists());
         save(&file, &Draft::default()).unwrap();
         assert_eq!(load(&file), None);
+    }
+
+    #[test]
+    fn held_messages_alone_keep_the_file_and_a_file_without_them_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("reply-draft.json");
+        let held = vec![HeldMessage { text: "then push".into(), at_ms: 5, parked: false }];
+        save(&file, &Draft { held: held.clone(), ..Draft::default() }).unwrap();
+        assert_eq!(load(&file).map(|draft| draft.held), Some(held));
+        std::fs::write(&file, r#"{"text":"old","pictures":[]}"#).unwrap();
+        assert_eq!(load(&file), Some(Draft { text: "old".into(), ..Draft::default() }));
     }
 
     #[test]

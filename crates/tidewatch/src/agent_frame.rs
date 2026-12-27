@@ -125,6 +125,10 @@ pub(crate) fn route<T>(tabs: &mut Tabs<Pane<T>>, message: TabMessage, now: f64) 
             agent.reader.rows.receipt(prompt);
             None
         }
+        TabEvent::Hook(hook) if hook.kind == HookKind::TurnDone => {
+            agent.reader.view.line.turn_ended();
+            None
+        }
         TabEvent::NoteReply { .. } => Some(Follow::ReloadNotes { tab: message.tab_id }),
         TabEvent::Progress { ledger } => {
             Some(Follow::Progress { tab: message.tab_id, ledger: ledger.clone() })
