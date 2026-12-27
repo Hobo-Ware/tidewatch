@@ -185,7 +185,7 @@ impl Tidewatch {
         let on = today_after(self.overview, out.today, picked_a_row);
         if on != self.overview {
             self.overview = on;
-            self.settings = None;
+            self.close_settings();
         }
         if out.new_tab {
             frame.actions.push(Action::New);
@@ -231,7 +231,7 @@ impl Tidewatch {
     pub(super) fn next_needs(&mut self, ctx: &egui::Context) {
         let Some(index) = next_needing(&self.tabs) else { return };
         self.overview = false;
-        self.settings = None;
+        self.close_settings();
         reveal(ctx, self.tabs.items()[index].id);
         self.dispatch(Action::Select(index), ctx);
     }

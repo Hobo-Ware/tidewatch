@@ -81,6 +81,37 @@ impl Settings {
     }
 }
 
+/// Unsaved provider edits of a Settings screen that was left, shown again when it reopens.
+#[derive(Default)]
+pub(crate) struct Parked(Option<provider_editor::Editor>);
+
+impl Parked {
+    pub(crate) fn close(&mut self, settings: &mut Option<Settings>) {
+        if let Some(closed) = settings.take()
+            && closed.providers.dirty
+        {
+            self.0 = Some(closed.providers);
+        }
+    }
+
+    pub(crate) fn reopen(&mut self, settings: &mut Settings, providers: &Providers) {
+        if let Some(mut editor) = self.0.take() {
+            editor.accounts_saved(providers.clone());
+            settings.providers = editor;
+        }
+    }
+
+    pub(crate) fn saved(&mut self) {
+        self.0 = None;
+    }
+
+    pub(crate) fn save_failed(&mut self, message: &str) {
+        if let Some(editor) = &mut self.0 {
+            editor.save_failed(message.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +132,44 @@ mod tests {
         let mut providers = Providers::seeded(&["claude".to_owned()]);
         providers.provider.get_mut("claude").unwrap().model = Some("sonnet".into());
         providers
+    }
+
+    #[test]
+    fn unsaved_provider_edits_are_back_when_settings_opens_again() {
+        let mut open = Some(settings());
+        let page = open.as_mut().unwrap();
+        page.providers.drafts[0].model = "haiku".into();
+        page.providers.touched();
+        let mut parked = Parked::default();
+        parked.close(&mut open);
+        assert!(open.is_none());
+        parked.save_failed("Could not save: disk full");
+        let mut reopened = settings();
+        parked.reopen(&mut reopened, &pulled_providers());
+        assert_eq!(reopened.providers.drafts[0].model, "haiku");
+        assert!(reopened.providers.dirty);
+        assert_eq!(reopened.providers.error.as_deref(), Some("Could not save: disk full"));
+    }
+
+    #[test]
+    fn a_page_without_edits_or_already_saved_reopens_from_disk() {
+        for edited in [false, true] {
+            let mut open = Some(settings());
+            let page = open.as_mut().unwrap();
+            page.providers.drafts[0].model = "haiku".into();
+            if edited {
+                page.providers.touched();
+            }
+            let mut parked = Parked::default();
+            parked.close(&mut open);
+            if edited {
+                parked.saved();
+            }
+            let mut reopened = settings();
+            parked.reopen(&mut reopened, &pulled_providers());
+            assert!(!reopened.providers.dirty, "edited: {edited}");
+            assert_ne!(reopened.providers.drafts[0].model, "haiku", "edited: {edited}");
+        }
     }
 
     #[test]

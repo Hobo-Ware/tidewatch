@@ -69,7 +69,7 @@ impl Tidewatch {
         let env = (var.to_owned(), dir.display().to_string());
         let Some(term) = crate::pty::spawn_sign_in(ctx, &dir, &account.agent, env) else { return };
         self.tabs.push(format!("Sign in: {}", account.name), Pane::shell(term));
-        self.settings = None;
+        self.close_settings();
         self.accounts.look_soon();
     }
 }

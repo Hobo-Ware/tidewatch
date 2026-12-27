@@ -27,7 +27,7 @@ impl Tidewatch {
         match go {
             Move::Open(index) => self.dispatch(Action::Select(index), ctx),
             Move::Leave(Back::Overview) => {
-                self.settings = None;
+                self.close_settings();
                 self.overview = true;
             }
             Move::Leave(Back::Tab(id)) => {

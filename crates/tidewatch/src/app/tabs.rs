@@ -270,7 +270,7 @@ impl Tidewatch {
             }
             _ => {}
         }
-        self.settings = None;
+        self.close_settings();
         if action != Action::New {
             self.overview = false;
         }

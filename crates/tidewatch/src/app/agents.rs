@@ -61,14 +61,19 @@ impl Tidewatch {
                 Ok(()) => {
                     let probes = self.catalog.set_providers(providers.clone());
                     self.probe_agents(probes, ctx);
+                    self.parked_providers.saved();
                     if let Some(settings) = &mut self.settings {
                         settings.providers_saved(&providers);
                     }
                     self.show_toast("Providers saved", ctx);
                 }
                 Err(message) => {
+                    let failed = format!("Could not save: {message}");
                     if let Some(settings) = &mut self.settings {
-                        settings.providers.save_failed(format!("Could not save: {message}"));
+                        settings.providers.save_failed(failed);
+                    } else {
+                        self.parked_providers.save_failed(&failed);
+                        self.show_toast(failed, ctx);
                     }
                 }
             },
