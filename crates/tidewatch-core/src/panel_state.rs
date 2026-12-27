@@ -55,6 +55,22 @@ pub struct AnswerSeen {
     pub at_ms: i64,
 }
 
+/// A step of the plan the owner wrote back about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepReply {
+    pub step: String,
+    /// The owner answered it. False when they only asked what the agent needs.
+    pub answered: bool,
+}
+
+impl StepReply {
+    /// Whether `other` adds nothing to this one.
+    #[must_use]
+    pub fn covers(&self, other: &Self) -> bool {
+        self.step == other.step && (self.answered || !other.answered)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Since {
     hook_tools: u32,
@@ -97,6 +113,8 @@ pub struct PanelState {
     marks: Vec<MarkSeen>,
     #[serde(default)]
     answered: Vec<AnswerSeen>,
+    #[serde(default)]
+    step_replies: Vec<StepReply>,
     last_by_source: BTreeMap<Source, i64>,
     since: Since,
     revs: Revs,
@@ -130,6 +148,7 @@ impl PanelState {
             checks: Vec::new(),
             marks: Vec::new(),
             answered: Vec::new(),
+            step_replies: Vec::new(),
             last_by_source: BTreeMap::new(),
             since: Since::default(),
             revs: Revs::default(),
@@ -180,6 +199,13 @@ impl PanelState {
     #[must_use]
     pub fn marks(&self) -> &[MarkSeen] {
         &self.marks
+    }
+
+    /// The steps the owner wrote back about. They outlive a new report, which often repeats a step
+    /// the owner has answered already.
+    #[must_use]
+    pub fn step_replies(&self) -> &[StepReply] {
+        &self.step_replies
     }
 
     /// The questions answered since the report was saved, oldest first.
@@ -310,6 +336,7 @@ impl PanelState {
                 self.fold_question_answered(question, answer, t);
             }
             Fact::StepMark { step, by } => self.fold_mark(step, *by, t),
+            Fact::StepReplied { step, answered } => self.fold_step_reply(step, *answered),
             Fact::Checkpoint(_) => {}
         }
     }
@@ -474,6 +501,19 @@ impl PanelState {
         self.marks.push(MarkSeen { step: step.to_owned(), by, at_ms: t });
         if self.marks.len() > MAX_MARKS {
             self.marks.remove(0);
+        }
+        self.revs.marks += 1;
+    }
+
+    fn fold_step_reply(&mut self, step: &str, answered: bool) {
+        let reply = StepReply { step: step.to_owned(), answered };
+        if self.step_replies.iter().any(|known| known.covers(&reply)) {
+            return;
+        }
+        self.step_replies.retain(|known| known.step != step);
+        self.step_replies.push(reply);
+        if self.step_replies.len() > MAX_MARKS {
+            self.step_replies.remove(0);
         }
         self.revs.marks += 1;
     }

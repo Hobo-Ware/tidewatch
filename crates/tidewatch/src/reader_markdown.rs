@@ -21,7 +21,7 @@ const PIECE_GAP: f32 = 8.0;
 const QUOTE_RADIUS: u8 = 10;
 const THUMB_W: f32 = 44.0;
 const THUMB_H: f32 = 32.0;
-const QUOTE_PAD: Margin = Margin { left: 16, right: 16, top: 14, bottom: 14 };
+const QUOTE_PAD: Margin = Margin { left: 16, right: 16, top: 13, bottom: 10 };
 const QUOTE_GAP: f32 = 12.0;
 const QUOTE_MARK: f32 = 18.0;
 const QUOTE_TEXT_PX: f32 = 16.0;
@@ -225,6 +225,14 @@ fn button_reserve(painter: &egui::Painter) -> f32 {
     (code_block::BUTTON_INSET + button + QUOTE_GAP - f32::from(QUOTE_PAD.right)).max(0.0)
 }
 
+const SHORT_QUOTE_CHARS: usize = 120;
+
+fn has_copy(text: &str, look: Look) -> bool {
+    let text = text.trim();
+    look.copy_short_quotes || text.contains('\n') || text.chars().count() > SHORT_QUOTE_CHARS
+}
+
+/// The width a quote needs in the owner's bubble.
 pub(crate) fn quote_width(painter: &egui::Painter, text: &str) -> f32 {
     let widest = text
         .lines()
@@ -232,8 +240,9 @@ pub(crate) fn quote_width(painter: &egui::Painter, text: &str) -> f32 {
             painter.layout_no_wrap(line.to_owned(), body(QUOTE_TEXT_PX), Color32::WHITE).size().x
         })
         .fold(0.0, f32::max);
+    let reserve = if has_copy(text, Look::user()) { button_reserve(painter) } else { 0.0 };
     widest.ceil()
-        + button_reserve(painter)
+        + reserve
         + QUOTE_MARK
         + QUOTE_GAP
         + f32::from(QUOTE_PAD.left + QUOTE_PAD.right)
@@ -254,7 +263,7 @@ pub(crate) fn quote_source(text: &str) -> String {
 
 fn quote(ui: &mut Ui, md: &str, look: Look) {
     let id = ui.id().with("quote-copy");
-    let reserve = button_reserve(ui.painter());
+    let reserve = if has_copy(md, look) { button_reserve(ui.painter()) } else { 0.0 };
     let framed = Frame::new()
         .fill(brand::sunken())
         .stroke(Stroke::new(BORDER, brand::item_line()))
@@ -275,7 +284,11 @@ fn quote(ui: &mut Ui, md: &str, look: Look) {
             });
         });
     let panel = framed.response.rect;
-    let copy = code_block::copy_button(ui, id, code_block::corner_anchor(panel), &quote_source(md));
+    let copy = if has_copy(md, look) {
+        code_block::copy_button(ui, id, code_block::corner_anchor(panel), &quote_source(md))
+    } else {
+        Rect::NOTHING
+    };
     #[cfg(test)]
     ui.data_mut(|data| data.insert_temp(egui::Id::new("quote-shown"), QuoteShown { panel, copy }));
     #[cfg(not(test))]
@@ -749,6 +762,25 @@ mod tests {
     }
 
     #[test]
+    fn a_short_quote_in_the_owners_bubble_has_no_copy_button_and_fits_on_one_line() {
+        let ctx = crate::fonts::test_context();
+        let text = "Approve both banners in admin under /shop/banners";
+        let mut drawn = Vec::new();
+        for _ in 0..2 {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SCREEN, 900.0))),
+                ..RawInput::default()
+            };
+            let out = ctx.run_ui(raw, |ui| {
+                ui.set_width(quote_width(ui.painter(), text));
+                show(ui, &format!("> {text}"), Look::user());
+            });
+            drawn = labels(&out);
+        }
+        assert_eq!(drawn, [text], "one row and no button");
+    }
+
+    #[test]
     fn a_click_on_the_quote_text_copies_nothing() {
         let ctx = crate::fonts::test_context();
         let quote = (480.0, DRAFT);
@@ -758,7 +790,7 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_in_the_users_bubble_gets_the_button_too() {
+    fn a_long_quote_in_the_users_bubble_gets_the_button_too() {
         let ctx = crate::fonts::test_context();
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(SCREEN, 900.0))),
@@ -768,7 +800,7 @@ mod tests {
         for _ in 0..2 {
             let out = ctx.run_ui(raw.clone(), |ui| {
                 ui.set_width(400.0);
-                show(ui, "> from me", Look::user());
+                show(ui, DRAFT, Look::user());
             });
             seen = labels(&out);
         }
@@ -776,13 +808,15 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_is_as_wide_as_its_text_plus_the_mark_and_the_button() {
+    fn a_quote_is_as_wide_as_its_text_plus_the_mark_and_a_long_one_adds_the_button() {
         let ctx = crate::fonts::test_context();
         let width = ctx.run_ui(RawInput::default(), |ui| {
             let wide = quote_width(ui.painter(), "a much longer line than the other\nshort");
             let narrow = quote_width(ui.painter(), "short");
             assert!(wide > narrow);
-            assert!(narrow > code_block::button_width(ui.painter()) + QUOTE_MARK);
+            assert!(narrow > QUOTE_MARK);
+            let two = quote_width(ui.painter(), "short\nshort");
+            assert!((two - narrow - button_reserve(ui.painter())).abs() < 0.5);
         });
         drop(width);
     }

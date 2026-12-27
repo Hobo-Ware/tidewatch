@@ -40,6 +40,7 @@ struct Panel {
     alerts: Option<u64>,
     blocks: Blocks,
     marks: Vec<MarkSeen>,
+    replies: Replies,
     texts: Vec<(String, Rect)>,
     action: Option<Action>,
     opened: Vec<String>,
@@ -61,6 +62,7 @@ impl Panel {
             alerts: None,
             blocks: Blocks::default(),
             marks: Vec::new(),
+            replies: Replies::default(),
             texts: Vec::new(),
             action: None,
             opened: Vec::new(),
@@ -85,7 +87,7 @@ impl Panel {
         let shown = self.shown;
         let links = self.links.as_ref();
         let (live, alerts) = (&self.live, self.alerts);
-        let (blocks, marks) = (&self.blocks, &self.marks);
+        let (blocks, marks, replies) = (&self.blocks, &self.marks, &self.replies);
         let output = self.ctx.run_ui(raw, |ui| {
             if holds_keys {
                 let at = Rect::from_min_size(pos2(0.0, 880.0), vec2(10.0, 10.0));
@@ -110,6 +112,7 @@ impl Panel {
                 blocks: blocks.clone(),
                 marks,
                 checks: &[],
+                replies,
             };
             action = show(ui, Rect::from_min_size(pos2(0.0, 0.0), size), &input, state);
         });
@@ -1967,4 +1970,48 @@ fn a_plain_link_row_is_one_line_with_its_state_at_the_right_of_its_title() {
     let state = panel.texts.iter().find(|(t, _)| t == "open").unwrap().1;
     assert!((title.center().y - kind.center().y).abs() < 4.0 && kind.right() < title.left());
     assert!(state.left() > title.right() && (state.center().y - title.center().y).abs() < 4.0);
+}
+
+const LISTS: &str = "Approve both banners in admin";
+
+fn waiting_report() -> TabLedger {
+    let step = |stage: &str, text: &str, status: &str| serde_json::json!({ "stage": stage, "text": text, "status": status });
+    let mut mine = step("Turn on", LISTS, "todo");
+    mine["when"] = serde_json::json!({ "you": true });
+    let report = serde_json::json!({
+        "goal": "Add the lists", "state": "waiting", "now": "Waiting for the deploy", "waiting_on": { "event": "the deploy finishes" },
+        "stages": [
+            { "name": "Ship", "kind": "ship", "status": "active" },
+            { "name": "Turn on", "kind": "ship", "status": "todo" },
+        ],
+        "steps": [step("Ship", "Merge", "done"), mine],
+    });
+    let ledger =
+        tidewatch_core::progress_report::ProgressReport::check(report.as_object().unwrap(), None)
+            .unwrap_or_else(|problems| panic!("{problems:?}"))
+            .to_ledger();
+    TabLedger { ledger, updated_ms: Some(0) }
+}
+
+fn answered(step: &str) -> Replies {
+    let steps =
+        vec![tidewatch_core::panel_state::StepReply { step: step.to_owned(), answered: true }];
+    Replies { steps, spoke_since: false }
+}
+
+#[test]
+fn the_card_and_its_buttons_go_once_the_owner_replied_and_the_step_says_so() {
+    let mut panel = Panel::new(SMALL, 520.0);
+    panel.ledger = Some(waiting_report());
+    panel.frame(Vec::new());
+    panel.frame(Vec::new());
+    for text in ["WAITING ON YOU", "Reply", "Ask what it needs", "you"] {
+        assert!(panel.drawn(text), "{text}: {:?}", panel.texts);
+    }
+    panel.replies = answered(LISTS);
+    panel.frame(Vec::new());
+    for text in ["WAITING ON YOU", "Reply", "Ask what it needs", "you"] {
+        assert!(!panel.drawn(text), "{text}: {:?}", panel.texts);
+    }
+    assert!(panel.drawn(LISTS) && panel.drawn("you replied"), "{:?}", panel.texts);
 }

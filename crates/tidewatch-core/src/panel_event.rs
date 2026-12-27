@@ -176,6 +176,11 @@ pub enum Fact {
         step: String,
         by: StepBy,
     },
+    /// The owner's message quoted this step of the plan (`answered`), or asked what it needs.
+    StepReplied {
+        step: String,
+        answered: bool,
+    },
     /// The whole state up to this event's `seq`, written when the log is trimmed.
     Checkpoint(Box<PanelState>),
 }
@@ -208,6 +213,7 @@ impl Fact {
             Self::Answered { .. } => "answered",
             Self::QuestionAnswered { .. } => "question_answered",
             Self::StepMark { .. } => "step_mark",
+            Self::StepReplied { .. } => "step_replied",
             Self::Checkpoint(_) => "checkpoint",
         }
     }

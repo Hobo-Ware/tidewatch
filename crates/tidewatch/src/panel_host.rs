@@ -18,7 +18,9 @@ use tidewatch_core::panel_event::{Event, Fact, PrFacts, Source};
 use tidewatch_core::panel_limits::Delivery;
 use tidewatch_core::panel_log::{CAP_EVENTS, Log};
 use tidewatch_core::panel_rules::ReportDigest;
-use tidewatch_core::panel_state::{AnswerSeen, Applied, CheckSeen, MarkSeen, PanelState};
+use tidewatch_core::panel_state::{
+    AnswerSeen, Applied, CheckSeen, MarkSeen, PanelState, StepReply,
+};
 use tidewatch_core::panel_store::{self, Writer};
 use tidewatch_core::panel_view::{PanelView, ReportMark};
 use tidewatch_core::paths::panel_log_file_beside;
@@ -286,6 +288,19 @@ impl Host {
             .get(&tab)
             .and_then(|panel| panel.ready.as_ref())
             .map_or_else(Vec::new, |ready| ready.state.marks().to_vec())
+    }
+
+    /// Whether the tab's log has been read, so what it holds can be told apart from nothing.
+    pub(crate) fn is_ready(&self, tab: u64) -> bool {
+        self.tabs.get(&tab).is_some_and(|panel| panel.ready.is_some())
+    }
+
+    /// The steps the owner wrote back about, from the tab's log.
+    pub(crate) fn step_replies(&self, tab: u64) -> &[StepReply] {
+        self.tabs
+            .get(&tab)
+            .and_then(|panel| panel.ready.as_ref())
+            .map_or(&[], |ready| ready.state.step_replies())
     }
 
     /// The checks Tidewatch ran and saw finish, from the tab's log.

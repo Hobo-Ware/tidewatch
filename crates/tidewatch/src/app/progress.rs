@@ -21,15 +21,18 @@ use crate::outbox::{Offer, Origin, Send};
 use crate::overview::{Overview, Stamp};
 use crate::overview_checklist::Source;
 use crate::panel_blocks::{Blocks, Kept, contradicted};
-use crate::progress_model::{ItemRow, look, look_as, questions, stage_rows};
+use crate::plan_asks;
+use crate::progress_model::{ItemRow, look, look_as, questions, stage_rows, you_asks, you_steps};
 use crate::progress_state::Facts;
 use crate::reader_glue::Opened;
 use crate::status_view::state_of;
+use crate::step_replies::{self, Replies};
 use crate::step_tick;
 use crate::wake::WAKE_SLACK_S;
 use crate::{avatar_glue, flow_glue, reader_glue, reader_view};
 use tidewatch_core::panel_event::{AskKind, Fact, Source as Logged, StepBy};
 use tidewatch_core::panel_rules::ReportDigest;
+use tidewatch_core::panel_state::StepReply;
 use tidewatch_core::panel_view::PanelView;
 use tidewatch_core::sent::{Reason as Said, because};
 use tidewatch_core::status::AgentStatus;
@@ -63,6 +66,7 @@ impl Tidewatch {
             self.tabs.items().iter().map(|tab| tab.id).collect();
         self.progress_ui.forget_except(|id| tabs.contains(&id));
         self.drive_answer_ticks();
+        self.drive_step_replies();
         self.drive_reported_states();
     }
 
@@ -262,6 +266,65 @@ impl Tidewatch {
             for step in texts {
                 let fact = Fact::StepMark { step, by: StepBy::Tidewatch };
                 self.panel.push(id, Logged::Tidewatch, fact, now_ms);
+            }
+        }
+    }
+
+    /// What the owner wrote back about the steps the tab's report leaves to them.
+    pub(super) fn step_replies_of(&self, tab: u64) -> Replies {
+        let Some((agent, known)) = self.tabs.agent(tab).zip(self.progress.ledger(tab)) else {
+            return Replies::default();
+        };
+        let steps = you_steps(&known.ledger);
+        if steps.is_empty() {
+            return Replies::default();
+        }
+        step_replies::read(
+            &agent.reader.rows,
+            &steps,
+            known.updated_ms,
+            self.panel.step_replies(tab),
+        )
+    }
+
+    /// Whether a step of the tab's plan waits on the owner now.
+    pub(super) fn waits_on_owner(&self, tab: u64) -> bool {
+        let Some(known) = self.progress.ledger(tab) else { return false };
+        let replies = self.step_replies_of(tab);
+        plan_asks::asks(None, &you_asks(&known.ledger), self.link_live.board(tab), &replies)
+            .iter()
+            .any(plan_asks::Ask::is_due)
+    }
+
+    /// Logs each reply about a step once the transcript has it, so it holds after a restart and
+    /// after the Reader dropped the row. A tab is read again only when its rows or report changed.
+    fn drive_step_replies(&mut self) {
+        let now_ms = wall_ms() as i64;
+        let ids: Vec<u64> = self
+            .tabs
+            .items()
+            .iter()
+            .filter(|tab| tab.pane.agent.is_some())
+            .map(|tab| tab.id)
+            .collect();
+        self.step_replies_read.retain(|id, _| ids.contains(id));
+        for id in ids {
+            let Some((agent, known)) = self.tabs.agent(id).zip(self.progress.ledger(id)) else {
+                continue;
+            };
+            let at = (agent.reader.rows.revision(), known.updated_ms);
+            if !self.panel.is_ready(id) || self.step_replies_read.insert(id, at) == Some(at) {
+                continue;
+            }
+            let steps = you_steps(&known.ledger);
+            let kept = self.panel.step_replies(id);
+            let new: Vec<StepReply> = step_replies::written(&agent.reader.rows, &steps)
+                .into_iter()
+                .filter(|reply| !kept.iter().any(|known| known.covers(reply)))
+                .collect();
+            for StepReply { step, answered } in new {
+                let fact = Fact::StepReplied { step, answered };
+                self.panel.push(id, Logged::Transcript, fact, now_ms);
             }
         }
     }

@@ -30,6 +30,7 @@ use crate::progress_now_view::{self as now_view, Extras};
 use crate::progress_sections_view as sections_view;
 use crate::progress_state::TabLedger;
 use crate::screen_kit::{TEXT_BODY, TEXT_SECONDARY, TEXT_TAG, body, heading};
+use crate::step_replies::Replies;
 
 const WIDE_PAD: f32 = 22.0;
 const NARROW_PAD: f32 = 14.0;
@@ -201,6 +202,8 @@ pub(crate) struct Input<'a> {
     pub(crate) marks: &'a [MarkSeen],
     /// The checks Tidewatch ran and saw finish.
     pub(crate) checks: &'a [CheckSeen],
+    /// What the owner wrote back about the steps only they can do.
+    pub(crate) replies: &'a Replies,
 }
 
 impl Input<'_> {
@@ -319,8 +322,8 @@ fn content(ui: &mut Ui, input: &Input<'_>, state: &mut TabState, stack: bool) ->
         }
     }
     let asked = input.asked().filter(|_| !input.asked_in_chat);
-    let you = ledger.map_or_else(Vec::new, model::you_steps);
-    let asks = plan_asks::asks(asked.as_ref(), &you, input.links);
+    let you = ledger.map_or_else(Vec::new, model::you_asks);
+    let asks = plan_asks::asks(asked.as_ref(), &you, input.links, input.replies);
     if !asks.is_empty() {
         gaps.before_small(ui);
         action = plan_asks_view::show(ui, column, &asks).map(|click| match click {
@@ -402,7 +405,8 @@ fn plan_block(
                 let ticked = panel_blocks::ticked_by_tidewatch(input.marks, row.text);
                 panel_blocks::tick(row.mark, ticked)
             };
-            let rail = plan_rail::rail(plan.stages, facts.today, tick);
+            let replied = |step: &str| input.replies.answered(step);
+            let rail = plan_rail::rail(plan.stages, facts.today, tick, replied);
             let picked = plan_rail_view::show(ui, column, &rail, (facts, plan.extras));
             action = picked.map(|(job, message)| Action::Ask { job, message });
         } else {

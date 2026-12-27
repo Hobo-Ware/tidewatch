@@ -159,6 +159,7 @@ impl Tidewatch {
         });
         let marks = self.panel.marks(active_id, now_ms);
         let checks = self.panel.checks(active_id);
+        let replies = self.step_replies_of(active_id);
         let side = self.side_layout();
         let open: Vec<String> =
             self.open_tool_questions(active_id).into_iter().map(|question| question.text).collect();
@@ -205,6 +206,7 @@ impl Tidewatch {
                 blocks,
                 marks: &marks,
                 checks: &checks,
+                replies: &replies,
             };
             Some(input)
         });

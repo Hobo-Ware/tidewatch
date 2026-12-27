@@ -578,6 +578,32 @@ pub(crate) fn you_steps(ledger: &Ledger) -> Vec<String> {
         .collect()
 }
 
+/// An open step only the owner can do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct YouStep {
+    pub(crate) text: String,
+    /// False while the agent says it waits on something else and has a step of its own before this.
+    pub(crate) due: bool,
+}
+
+pub(crate) fn you_asks(ledger: &Ledger) -> Vec<YouStep> {
+    let waits_elsewhere = ledger.shown_state() == State::Waiting && waiting_of(ledger).is_some();
+    let mut before = false;
+    let mut out = Vec::new();
+    for item in ledger.checklist.iter().flat_map(|phase| &phase.items) {
+        if matches!(item.mark, Mark::Done | Mark::Skipped) {
+            continue;
+        }
+        if item.when == Some(When::You) {
+            let text = item.text.trim().to_owned();
+            out.push(YouStep { text, due: !(waits_elsewhere && before) });
+        } else {
+            before = true;
+        }
+    }
+    out
+}
+
 /// The one question a card can answer with a click: its text, why it matters and the agent's options.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Ask {
@@ -981,6 +1007,30 @@ mod tests {
         assert_eq!(questions(&none), Vec::<&Entry>::new());
         let some = ledger("# Goal\nx\n\n## Needs you\n- Pick one -- it blocks the merge\n");
         assert_eq!(questions(&some)[0].text, "Pick one");
+    }
+
+    #[test]
+    fn a_step_for_the_owner_is_for_later_only_while_the_agent_waits_on_something_else() {
+        let cases = [
+            ("state: working", "- [ ] Deploy\n", true),
+            ("state: waiting", "- [ ] Deploy\n", true),
+            ("state: needs_you", "- [ ] Deploy\n", true),
+            ("elsewhere", "- [ ] Deploy\n", false),
+            ("elsewhere", "- [x] Deploy\n", true),
+        ];
+        for (state, before, due) in cases {
+            let status = if state == "elsewhere" { "state: waiting" } else { state };
+            let mut report = ledger(&format!(
+                "# Goal\nx\n\n## Status\n{status}\n\n## Checklist\n### 1. Ship\n{before}- [ ] Approve\n"
+            ));
+            if let Some(item) = report.checklist[0].items.last_mut() {
+                item.when = Some(When::You);
+            }
+            report.waiting_on = (state == "elsewhere")
+                .then(|| tidewatch_core::progress_report::WaitingOn::Event("a deploy".to_owned()));
+            let want = vec![YouStep { text: "Approve".to_owned(), due }];
+            assert_eq!(you_asks(&report), want, "{state} {before}");
+        }
     }
 
     #[test]
