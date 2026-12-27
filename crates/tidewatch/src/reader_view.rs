@@ -254,23 +254,27 @@ impl ViewState {
     pub(crate) fn set_sentence(&mut self, ctx: &egui::Context, text: &str) {
         let (before, after) = text.split_once('|').unwrap_or((text, ""));
         self.reply = format!("{before}{after}");
+        self.put_cursor(ctx, before.chars().count());
+    }
+
+    fn put_cursor(&mut self, ctx: &egui::Context, at: usize) {
         let id = self.box_id();
         let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let at = egui::text::CCursor::new(before.chars().count());
+        let at = egui::text::CCursor::new(at);
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
         state.store(ctx, id);
         self.focus_reply = true;
     }
 
+    fn append_and_focus(&mut self, ctx: &egui::Context, text: &str) {
+        self.reply.push_str(text);
+        self.put_cursor(ctx, self.reply.chars().count());
+    }
+
     /// Adds `text` to the box on a line of its own, the cursor behind it, and asks for the keyboard.
     pub(crate) fn prefill(&mut self, ctx: &egui::Context, text: &str) {
         self.reply = crate::plan_asks::prefilled(&self.reply, text);
-        let id = self.box_id();
-        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-        let at = egui::text::CCursor::new(self.reply.chars().count());
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(at)));
-        state.store(ctx, id);
-        self.focus_reply = true;
+        self.put_cursor(ctx, self.reply.chars().count());
         ctx.request_repaint();
     }
 
@@ -1796,8 +1800,7 @@ fn take_permission_keys(ui: &Ui, state: &mut ViewState, facts: &Facts<'_>) {
     });
     let is_key = |text: &str| matches!(text, "1" | "2" | "3");
     if let Some(text) = typed.filter(|text| !is_key(text)) {
-        let sentence = format!("{}{text}|", state.reply);
-        state.set_sentence(ui.ctx(), &sentence);
+        state.append_and_focus(ui.ctx(), &text);
     }
 }
 
@@ -2959,6 +2962,31 @@ mod tests {
         run(vec![], false, false);
         assert!(run(vec![enter()], false, false).0, "a dialog is open");
         assert!(!run(vec![enter()], true, false).0, "nothing else wants Enter");
+    }
+
+    #[test]
+    fn typing_under_a_permission_card_goes_to_the_end_of_a_draft_that_holds_a_bar() {
+        let rows = Rows::default();
+        let ctx = crate::fonts::test_context();
+        let mut state =
+            ViewState { reply: "cat a | wc".into(), focus_reply: false, ..ViewState::default() };
+        let mut run = |events: Vec<Event>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 700.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| {
+                let facts = facts(Some(Prompt::Permission), Turn::Running);
+                show(ui, ui.max_rect(), &rows, &mut state, &facts);
+            });
+            state.reply.clone()
+        };
+        run(vec![]);
+        run(vec![]);
+        assert_eq!(run(vec![Event::Text("!".into())]), "cat a | wc!");
+        assert_eq!(run(vec![Event::Text("?".into())]), "cat a | wc!?", "the cursor follows");
     }
 
     #[test]
