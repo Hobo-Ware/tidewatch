@@ -354,3 +354,19 @@ fn the_chip_shows_only_when_something_is_left_over_and_a_click_opens_the_dialog(
     run(&mut f.host, vec![button(false)]);
     assert!(f.host.is_open(), "a click on the chip opens the dialog");
 }
+
+#[test]
+fn a_worktree_a_tab_opened_again_leaves_the_list_and_cannot_be_discarded() {
+    let mut fixture = Fixture::new();
+    let reopened = fixture.worktree();
+    std::fs::write(reopened.path.join("work.txt"), "not committed\n").unwrap();
+    let other = fixture.worktree();
+    fixture.scan();
+    fixture.host.open(&fixture.ctx.clone());
+    fixture.settle();
+    fixture.host.spare([reopened.path.as_path()]);
+    assert_eq!(fixture.host.count(), 1);
+    let rows = &fixture.host.dialog.as_ref().unwrap().rows;
+    let paths: Vec<_> = rows.iter().map(|row| &row.leftover.path).collect();
+    assert_eq!(paths, [&other.path]);
+}
