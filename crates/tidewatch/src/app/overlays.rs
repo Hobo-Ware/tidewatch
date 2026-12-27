@@ -16,6 +16,11 @@ use crate::screen_kit::{FACE, body};
 use crate::toast::Toast;
 use crate::trust_view;
 
+/// Whether `show_central_panel` fills the middle with a screen that draws no toast of its own.
+fn screen_draws_no_toast(settings: bool, overview: bool, welcome: bool) -> bool {
+    settings || (overview && !welcome)
+}
+
 const TOAST_BOTTOM: f32 = 34.0;
 const TOAST_PAD: egui::Vec2 = egui::vec2(14.0, 8.0);
 const TOAST_FACE_GAP: f32 = 8.0;
@@ -60,6 +65,14 @@ impl Tidewatch {
         let now = ctx.input(|i| i.time);
         self.toast = Some(Toast::new(text, now));
         ctx.request_repaint();
+    }
+
+    pub(super) fn show_screen_toast(&mut self, ui: &mut egui::Ui, middle: Rect) {
+        let settings = self.settings.is_some();
+        if screen_draws_no_toast(settings, self.overview, self.welcome.is_some()) {
+            let screen = ui.new_child(egui::UiBuilder::new().max_rect(middle));
+            self.show_toast_pill(&screen);
+        }
     }
 
     pub(super) fn show_toast_pill(&mut self, ui: &egui::Ui) {
@@ -129,6 +142,26 @@ mod tests {
             crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
         }
         texts
+    }
+
+    #[test]
+    fn every_screen_without_its_own_toast_gets_one_and_no_screen_gets_two() {
+        let cases = [
+            ((false, false, false), false),
+            ((false, false, true), false),
+            ((false, true, false), true),
+            ((false, true, true), false),
+            ((true, false, false), true),
+            ((true, true, false), true),
+            ((true, false, true), true),
+        ];
+        for ((settings, overview, welcome), want) in cases {
+            assert_eq!(
+                screen_draws_no_toast(settings, overview, welcome),
+                want,
+                "settings {settings}, overview {overview}, welcome {welcome}"
+            );
+        }
     }
 
     #[test]
