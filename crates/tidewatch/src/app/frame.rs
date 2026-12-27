@@ -208,7 +208,7 @@ impl Tidewatch {
         ctx.request_repaint();
     }
 
-    fn key_gate(&self, active_id: u64, typing: bool) -> Gate {
+    pub(super) fn key_gate(&self, active_id: u64, typing: bool) -> Gate {
         let other = self.trust.dialog_open()
             || self.leftovers.is_open()
             || self.open_link.is_some()

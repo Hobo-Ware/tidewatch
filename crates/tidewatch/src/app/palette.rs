@@ -78,7 +78,11 @@ impl Tidewatch {
 
     pub(super) fn show_palette(&mut self, ctx: &egui::Context) {
         let Some(mut open) = self.palette.take() else { return };
-        let items = palette::items(&self.palette_sources(), Platform::CURRENT);
+        let active_id = self.tabs.items()[self.tabs.active()].id;
+        let items = palette::offered(
+            palette::items(&self.palette_sources(), Platform::CURRENT),
+            self.key_gate(active_id, false),
+        );
         match palette_view::show(ctx, &mut open, &items, &self.palette_faces()) {
             Some(Outcome::Close) => {}
             Some(Outcome::Run(target)) => self.run_target(target, ctx),
