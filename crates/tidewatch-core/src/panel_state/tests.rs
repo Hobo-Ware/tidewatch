@@ -577,6 +577,18 @@ fn the_answered_questions_are_listed_for_the_steps_they_tick_until_the_next_repo
 }
 
 #[test]
+fn a_tick_tidewatch_made_ends_with_the_next_report_which_knows_better() {
+    let mut tape = Tape::new();
+    tape.started();
+    tape.saved(1_100, "working", NO_QUESTION, 1_100);
+    let tick = Fact::StepMark { step: "Pick the base".into(), by: StepBy::Tidewatch };
+    tape.put(Source::Tidewatch, tick, 1_300);
+    assert_eq!(tape.state.marks().len(), 1);
+    tape.saved(1_600, "working", NO_QUESTION, 1_600);
+    assert_eq!(tape.state.marks().len(), 0);
+}
+
+#[test]
 fn an_answered_question_ends_the_wait_the_report_held_for_it() {
     let mut tape = Tape::new();
     tape.started();

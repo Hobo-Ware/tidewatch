@@ -305,6 +305,7 @@ impl PanelState {
                 self.answered_after_save = false;
                 self.since = Since::default();
                 self.answered.clear();
+                self.marks.clear();
                 self.revs.report += 1;
             }
             Fact::Job(report) => self.fold_job(report, t),
