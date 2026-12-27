@@ -316,6 +316,26 @@ impl ViewState {
         }
     }
 
+    /// Gives a held review's message back to the review's field, ahead of what was typed there since.
+    pub(crate) fn return_review_message(&mut self, message: &str) {
+        let typed = &mut self.review.message;
+        if typed.trim().is_empty() {
+            message.clone_into(typed);
+        } else {
+            *typed = format!("{message}\n\n{typed}");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_review(&mut self, text: &str) {
+        text.clone_into(&mut self.review.message);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn review_message(&self) -> &str {
+        &self.review.message
+    }
+
     /// Puts `message` into the box to be edited; the draft it replaces comes back after the send.
     pub(crate) fn load_message(&mut self, message: &str) {
         self.recall.load_message(message, &mut self.reply);
@@ -523,7 +543,6 @@ pub(crate) enum Action {
     Aside(AsideAction),
     /// A click on the line that says who waits next.
     MoveOn(move_on::Click),
-    /// Something the owner should know about what he just clicked.
     Toast(&'static str),
 }
 
