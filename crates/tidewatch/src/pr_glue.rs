@@ -342,6 +342,12 @@ impl Host {
         self.finish(tab, outs)
     }
 
+    pub(crate) fn asked(&mut self, tab: u64, card: u64) {
+        let Some(watch) = self.tabs.get_mut(&tab) else { return };
+        watch.asked(card);
+        self.saver.save(&watch.file, watch.cards.clone());
+    }
+
     pub(crate) fn send_now(
         &mut self,
         tab: u64,
