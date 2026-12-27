@@ -54,21 +54,27 @@ pub(crate) fn window_is_away(focused: Option<bool>, minimized: Option<bool>) -> 
 }
 
 /// What to tell the user about a status change, if it is worth a notification: a tab that now needs
-/// you, finished or failed.
+/// you, finished or failed. A turn that ended reads as `shown`, the tone the sidebar gives the tab.
 pub(crate) fn for_change(
     tab_title: &str,
     change: &Change,
+    shown: Tone,
     detail: Option<&str>,
 ) -> Option<(Tone, Notification)> {
     let tone = Tone::of(&change.to);
     if tone == Tone::of(&change.from) {
         return None;
     }
-    let what = match &change.to {
+    let (tone, what) = match &change.to {
         AgentStatus::NeedsYou(Reason::Quiet) => return None,
-        AgentStatus::NeedsYou(reason) => format!("needs you ({})", reason_label(*reason)),
-        AgentStatus::Done => "is done".to_owned(),
-        AgentStatus::Failed(why) => format!("failed: {why}"),
+        AgentStatus::NeedsYou(reason) => (tone, format!("needs you ({})", reason_label(*reason))),
+        AgentStatus::Done => match shown {
+            Tone::Needs => (shown, "needs you".to_owned()),
+            Tone::Blocked => (shown, "is blocked".to_owned()),
+            Tone::Waiting => (shown, "is waiting".to_owned()),
+            _ => (tone, "is done".to_owned()),
+        },
+        AgentStatus::Failed(why) => (tone, format!("failed: {why}")),
         _ => return None,
     };
     let mut body = format!("{tab_title} {what}");
@@ -93,6 +99,7 @@ pub(crate) struct Notifier {
     /// The same gap for what a pull request did, kept apart from status changes.
     pr_limiter: RateLimiter,
     send: Box<dyn Fn(Notification) + Send + Sync>,
+    held: Vec<(u64, Change)>,
 }
 
 impl Notifier {
@@ -101,7 +108,17 @@ impl Notifier {
             limiter: RateLimiter::new(MIN_GAP_SECS),
             pr_limiter: RateLimiter::new(MIN_GAP_SECS),
             send: Box::new(send),
+            held: Vec::new(),
         }
+    }
+
+    /// Keeps a change until the tab's report has been weighed against it.
+    pub(crate) fn hold(&mut self, tab: u64, change: Change) {
+        self.held.push((tab, change));
+    }
+
+    pub(crate) fn take_held(&mut self) -> Vec<(u64, Change)> {
+        std::mem::take(&mut self.held)
     }
 
     pub(crate) fn desktop() -> Self {
@@ -115,6 +132,7 @@ impl Notifier {
         tab: u64,
         tab_title: &str,
         change: &Change,
+        shown: Tone,
         detail: Option<&str>,
         away: bool,
         now: f64,
@@ -122,7 +140,7 @@ impl Notifier {
         if !away {
             return false;
         }
-        let Some((tone, notification)) = for_change(tab_title, change, detail) else {
+        let Some((tone, notification)) = for_change(tab_title, change, shown, detail) else {
             return false;
         };
         if !self.limiter.allow(tab, tone, now) {
@@ -234,6 +252,21 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_ends_is_worded_as_the_sidebar_shows_the_tab() {
+        let ended = change(AgentStatus::Working, AgentStatus::Done);
+        let cases = [
+            (Tone::Done, "t is done"),
+            (Tone::Working, "t is done"),
+            (Tone::Needs, "t needs you"),
+            (Tone::Blocked, "t is blocked"),
+            (Tone::Waiting, "t is waiting"),
+        ];
+        for (shown, body) in cases {
+            assert_eq!(for_change("t", &ended, shown, None).unwrap().1.body, body, "{shown:?}");
+        }
+    }
+
+    #[test]
     fn the_limiter_lets_a_kind_of_change_through_once_per_gap() {
         let mut limiter = RateLimiter::new(60.0);
         assert!(limiter.allow(1, Tone::Needs, 0.0));
@@ -269,16 +302,20 @@ mod tests {
 
     #[test]
     fn needs_you_done_and_failed_are_worth_a_notification() {
-        let (tone, n) = for_change("brave-otter", &needs(), Some("Bash: touch hello.txt")).unwrap();
+        let (tone, n) =
+            for_change("brave-otter", &needs(), Tone::Done, Some("Bash: touch hello.txt")).unwrap();
         assert_eq!(tone, Tone::Needs);
         assert_eq!(n.title, "Tidewatch");
         assert_eq!(n.body, "brave-otter needs you (wants permission)\nBash: touch hello.txt");
 
         let done = change(AgentStatus::Working, AgentStatus::Done);
-        assert_eq!(for_change("t", &done, None).unwrap().1.body, "t is done");
+        assert_eq!(for_change("t", &done, Tone::Done, None).unwrap().1.body, "t is done");
 
         let failed = change(AgentStatus::Working, AgentStatus::Failed("exited with code 2".into()));
-        assert_eq!(for_change("t", &failed, None).unwrap().1.body, "t failed: exited with code 2");
+        assert_eq!(
+            for_change("t", &failed, Tone::Done, None).unwrap().1.body,
+            "t failed: exited with code 2"
+        );
     }
 
     #[test]
@@ -291,17 +328,17 @@ mod tests {
             change(AgentStatus::Working, AgentStatus::NeedsYou(Reason::Quiet)),
         ];
         for c in quiet {
-            assert_eq!(for_change("t", &c, None), None, "{c:?}");
+            assert_eq!(for_change("t", &c, Tone::Done, None), None, "{c:?}");
         }
     }
 
     #[test]
     fn a_long_detail_is_cut_to_its_first_line() {
         let detail = "\n  first line\nsecond line".to_owned();
-        let (_, n) = for_change("t", &needs(), Some(&detail)).unwrap();
+        let (_, n) = for_change("t", &needs(), Tone::Done, Some(&detail)).unwrap();
         assert!(n.body.ends_with("\nfirst line"), "{}", n.body);
         let long = "x".repeat(300);
-        let (_, n) = for_change("t", &needs(), Some(&long)).unwrap();
+        let (_, n) = for_change("t", &needs(), Tone::Done, Some(&long)).unwrap();
         assert_eq!(n.body.lines().nth(1).unwrap().chars().count(), DETAIL_CHARS);
         assert!(n.body.ends_with("..."));
     }
@@ -312,14 +349,14 @@ mod tests {
         let sink = Arc::clone(&sent);
         let mut notifier = Notifier::new(move |n| sink.lock().unwrap().push(n.body));
 
-        assert!(!notifier.offer(1, "t", &needs(), None, false, 0.0));
-        assert!(notifier.offer(1, "t", &needs(), None, true, 1.0));
-        assert!(!notifier.offer(1, "t", &needs(), None, true, 2.0));
+        assert!(!notifier.offer(1, "t", &needs(), Tone::Done, None, false, 0.0));
+        assert!(notifier.offer(1, "t", &needs(), Tone::Done, None, true, 1.0));
+        assert!(!notifier.offer(1, "t", &needs(), Tone::Done, None, true, 2.0));
         let done = change(AgentStatus::Working, AgentStatus::Done);
-        assert!(notifier.offer(1, "t", &done, None, true, 3.0));
+        assert!(notifier.offer(1, "t", &done, Tone::Done, None, true, 3.0));
         let working = change(AgentStatus::Done, AgentStatus::Working);
-        assert!(!notifier.offer(1, "t", &working, None, true, 4.0));
-        assert!(notifier.offer(2, "u", &needs(), None, true, 5.0));
+        assert!(!notifier.offer(1, "t", &working, Tone::Done, None, true, 4.0));
+        assert!(notifier.offer(2, "u", &needs(), Tone::Done, None, true, 5.0));
         assert_eq!(sent.lock().unwrap().len(), 3);
     }
 
@@ -335,7 +372,7 @@ mod tests {
         assert!(!notifier.offer_pr(1, Tone::Failed, pr("again"), true, 2.0));
         assert!(notifier.offer_pr(1, Tone::Needs, pr("a comment"), true, 3.0));
         assert!(
-            notifier.offer(1, "t", &needs(), None, true, 4.0),
+            notifier.offer(1, "t", &needs(), Tone::Done, None, true, 4.0),
             "status changes keep their own gap"
         );
         notifier.forget(1);

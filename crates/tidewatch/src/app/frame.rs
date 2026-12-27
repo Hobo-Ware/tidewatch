@@ -181,6 +181,7 @@ impl Tidewatch {
         self.drive_pr(ctx, now);
         self.drive_away(ctx, now);
         self.drive_progress(ctx);
+        self.announce_changes(ctx, now);
         self.drive_group_merge(ctx);
         self.drive_terminals();
         self.drive_avatar_choice(ctx);
