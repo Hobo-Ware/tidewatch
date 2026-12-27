@@ -486,7 +486,8 @@ fn a_log_cut_anywhere_loads_every_whole_line_before_the_cut() {
             cut_at -= 1;
         }
         std::fs::write(&file, &text[..cut_at]).unwrap();
-        let whole_lines = text[..cut_at].matches('\n').count();
+        let line_is_whole = text[cut_at..].starts_with('\n');
+        let whole_lines = text[..cut_at].matches('\n').count() + usize::from(line_is_whole);
         let back = panel_store::load(&file);
         assert_eq!(back.events(), &log.events()[..whole_lines], "seed {seed} cut at {cut_at}");
         assert_eq!(back.replay(), PanelState::replay(&log.events()[..whole_lines]), "seed {seed}");

@@ -4,6 +4,7 @@
 use tidewatch_core::panel_state::{AnswerSeen, MarkSeen};
 use tidewatch_core::progress::Mark;
 
+use crate::choice;
 use crate::panel_blocks::ticked_by_tidewatch;
 use crate::progress_model::ItemRow;
 
@@ -72,6 +73,15 @@ pub(crate) fn matching(question: &str, answer: &str, steps: &[ItemRow<'_>]) -> O
     }
 }
 
+/// Whether an answer settles something: skipping the question, asking to talk about it or saying no
+/// leaves the step to the agent's next report.
+fn settles(answer: &str) -> bool {
+    let answer = answer.trim();
+    let first = answer.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default();
+    answer != choice::CHAT_LABEL
+        && !["skip", "skipped", "no", "not"].iter().any(|word| first.eq_ignore_ascii_case(word))
+}
+
 /// The texts of the steps the answers since the report tick, each once, leaving out the steps
 /// Tidewatch ticked already.
 pub(crate) fn ticks(
@@ -80,7 +90,7 @@ pub(crate) fn ticks(
     marks: &[MarkSeen],
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for answer in answers {
+    for answer in answers.iter().filter(|answer| settles(&answer.answer)) {
         let Some(index) = matching(&answer.question, &answer.answer, steps) else { continue };
         let text = steps[index].text;
         let ticked = ticked_by_tidewatch(marks, text) || out.iter().any(|done| done == text);

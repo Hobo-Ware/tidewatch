@@ -82,3 +82,22 @@ fn the_ticks_skip_steps_tidewatch_ticked_and_name_each_step_once() {
     assert_eq!(ticks(&steps, &answers, &marks), ["Step 2: the workflow profile card"]);
     assert_eq!(ticks(&steps, &[], &[]), Vec::<String>::new());
 }
+
+#[test]
+fn only_an_answer_that_settles_the_question_ticks_its_step() {
+    let steps = walk();
+    let cases = [
+        ("Yes", true),
+        ("Now: bump the dependency", true),
+        ("Skipped", false),
+        (choice::CHAT_LABEL, false),
+        ("No, keep the old words", false),
+        ("Not yet", false),
+        ("Notify the team first", true),
+    ];
+    for (said, ticked) in cases {
+        let question = "Step 3 pull request messages: do the new words hold?";
+        let answer = AnswerSeen { answer: said.to_owned(), ..answered(question) };
+        assert_eq!(ticks(&steps, &[answer], &[]).len(), usize::from(ticked), "{said}");
+    }
+}
