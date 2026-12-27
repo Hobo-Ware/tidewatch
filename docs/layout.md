@@ -544,7 +544,7 @@ crates/tidewatch/       the egui app
   src/app/leaving.rs     the window going away and coming back: what every agent looked like at each of the two, and the clicks on that line
   src/panel_rail.rs      the right pane folded to a strip: a progress ring for Plan, then Changes, History and Preview, each an icon over one short word; a click opens the pane on that side (drawn)
   src/app/rail.rs        folding the right pane per agent (Cmd+Shift+B, saved with the session); a chosen preview shows the pane while it is open
-  src/app/beside.rs      chats side by side: the row of chats on show at once, up to four where they fit; the active tab is one of them, so the panel and the keys follow the chat last clicked; a tab outside the row shows alone
+  src/app/beside.rs      chats side by side: the row of chats on show at once, up to four where they fit; the active tab is one of them, so the panel and the keys follow the chat last clicked; a tab outside the row shows alone; active or not, a column and its Reader draw under ids made from the tab (`reader_glue::chat_column`, `chat_scope`)
   src/app/peek.rs        Peek: another agent's chat in a small window beside the list (the eye on a hovered row, or Space with an empty reply box), with its question card and reply box, Esc closes it
   src/app/reviewing.rs   the review in the middle of the window: opening it on a file from the panel, the history or the chat, and closing it
   src/review_pane.rs     draws it: `1 of 3 files seen`, the files with a tick each, the open file's line (`file_view.rs`) and its diff with notes

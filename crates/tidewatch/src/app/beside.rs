@@ -154,7 +154,8 @@ impl Tidewatch {
         ctx: &egui::Context,
     ) {
         let now = ctx.input(|i| i.time);
-        ui.push_id(("chat-column", place), |ui| {
+        let seat = Seat::Beside { place, active: false };
+        ui.scope_builder(reader_glue::chat_column(tab), |ui| {
             let mut area = column;
             self.show_column_header(ui, &mut area, tab, ctx);
             let Some(found) = self.tabs.get_mut(tab) else { return };
@@ -164,7 +165,6 @@ impl Tidewatch {
                 TerminalGrid::measure(ui, layout::agent_grid(area), self.terminal_font.in_use());
             let reader_on = shown == Some(Shown::Reader);
             self.show_terminal(ui, &grid, (tab, false), name.as_deref(), reader_on, frame);
-            let seat = Seat::Beside { place, active: false };
             let at = ReaderAt { area, tab, seat, keys_free: false };
             self.show_reader(ui, at, shown, ctx, now);
         });

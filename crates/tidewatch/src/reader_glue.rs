@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use egui::{Context, Rect, RichText, Ui, UiBuilder, pos2, vec2};
+use egui::{Context, Id, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use stdusk_core::terminal::PtyTerm;
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::clock::now_ms;
@@ -298,6 +298,17 @@ pub(crate) struct Seated<'a> {
     pub(crate) keys_free: bool,
 }
 
+/// A chat's column, header included, draws under ids made from its tab, active or not, so a click
+/// still lands after the press moved the focus to that column.
+pub(crate) fn chat_column(tab: u64) -> UiBuilder {
+    UiBuilder::new().id(Id::new(("chat-column", tab)))
+}
+
+/// The same for the Reader alone. The peek card may show a tab that is also on screen behind it.
+fn chat_scope(tab: u64, seat: reader_view::Seat) -> UiBuilder {
+    UiBuilder::new().id(Id::new(("chat", tab, seat == reader_view::Seat::Peek)))
+}
+
 /// Draws the Reader of the tab in `area`, and returns what the user (or a dev switch) asked for.
 pub(crate) fn draw(
     ui: &mut Ui,
@@ -461,7 +472,12 @@ pub(crate) fn draw(
     if let Some(pixels) = dev.take_scroll_up(now) {
         reader.view.scroll_up_by(pixels);
     }
-    let mut actions = reader_view::show(ui, area, &reader.rows, &mut reader.view, &facts);
+    let scope = chat_scope(tab, seated.seat).max_rect(area);
+    let mut actions = ui
+        .scope_builder(scope, |ui| {
+            reader_view::show(ui, area, &reader.rows, &mut reader.view, &facts)
+        })
+        .inner;
     actions.extend(dev.drive_card(now, reader.view.live_mut()));
     actions.extend(dev.actions(now, facts.prompt));
     actions
@@ -2273,6 +2289,118 @@ mod tests {
     }
 
     const PICTURED: &str = "match this /tmp/tw/pastes/shot.png and rebase";
+
+    #[test]
+    fn a_click_in_the_other_chat_side_by_side_fires_at_once_and_keeps_its_scroll() {
+        use crate::bubble_toolbar::{Placed, Tool, placed_id, tool_id};
+        use tidewatch_core::transcript::{Entry, Role};
+        let (mut tabs, [left, right], _) = two_agents(AgentStatus::Done, AgentStatus::Done);
+        for (tab, who) in [(left, "left"), (right, "right")] {
+            let rows = &mut tabs.agent_mut(tab).unwrap().reader.rows;
+            for n in 0..20 {
+                for (role, text) in [(Role::User, "asks"), (Role::Assistant, "answers")] {
+                    rows.push(Entry {
+                        role,
+                        text: format!("{who} {text} {n}"),
+                        tool: None,
+                        ts: None,
+                        images: Vec::new(),
+                        end_turn: false,
+                    });
+                }
+            }
+        }
+        let ctx = crate::fonts::test_context();
+        let mut active = left;
+        let frame = |tabs: &mut Tabs<Pane<PtyTerm>>, active: u64, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 700.0))),
+                events,
+                focused: true,
+                ..egui::RawInput::default()
+            };
+            let mut asked = Vec::new();
+            let out = ctx.run_ui(raw, |ui| {
+                let mut columns = [(left, 0_u8), (right, 1)];
+                columns.sort_by_key(|(tab, _)| *tab == active);
+                for (tab, place) in columns {
+                    let at = pos2(f32::from(place) * 700.0, 0.0);
+                    let area = Rect::from_min_size(at, vec2(690.0, 700.0));
+                    let pane = &mut tabs.get_mut(tab).unwrap().pane;
+                    let leads = tab == active;
+                    let seated = Seated {
+                        seat: reader_view::Seat::Beside { place, active: leads },
+                        move_on: None,
+                        keys_free: leads,
+                    };
+                    let mut chat = |ui: &mut Ui| {
+                        let mut dev = DevReader::default();
+                        asked.extend(draw(
+                            ui,
+                            area,
+                            tab,
+                            pane,
+                            &mut dev,
+                            1.0,
+                            None,
+                            None,
+                            None,
+                            None,
+                            &[],
+                            None,
+                            seated,
+                        ));
+                    };
+                    if leads {
+                        chat(ui);
+                    } else {
+                        ui.push_id(("chat-column", place), chat);
+                    }
+                }
+            });
+            let mut texts = Vec::new();
+            for clipped in &out.shapes {
+                crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
+            }
+            (asked, texts)
+        };
+        let shown = |texts: &[(String, Rect)], want: &str| {
+            texts.iter().find(|(text, _)| text == want).map(|(_, rect)| *rect)
+        };
+        for _ in 0..4 {
+            frame(&mut tabs, active, vec![]);
+        }
+        tabs.agent_mut(right).unwrap().reader.view.scroll_up_by(400.0);
+        let mut texts = Vec::new();
+        for _ in 0..30 {
+            texts = frame(&mut tabs, active, vec![]).1;
+        }
+        let (n, at) = (0..20)
+            .filter_map(|n| Some((n, shown(&texts, &format!("right asks {n}"))?)))
+            .find(|(_, rect)| rect.top() > 100.0 && rect.bottom() < 450.0)
+            .expect("a message of the scrolled chat on screen");
+        frame(&mut tabs, active, vec![egui::Event::PointerMoved(at.center())]);
+        frame(&mut tabs, active, vec![]);
+        let rows = &tabs.agent_mut(right).unwrap().reader.rows;
+        let text = format!("right asks {n}");
+        let seq = rows.stamped().find(|(row, _)| row.text == text).unwrap().0.seq;
+        let placed = ctx.data(|data| data.get_temp::<Placed>(placed_id(seq))).expect("a toolbar");
+        let tool = ctx.read_response(tool_id(placed.id, Tool::SendAgain)).unwrap().rect.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: tool,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut tabs, active, vec![egui::Event::PointerMoved(tool)]);
+        let mut asked = frame(&mut tabs, active, vec![button(true)]).0;
+        active = right;
+        asked.extend(frame(&mut tabs, active, vec![]).0);
+        let (released, texts) = frame(&mut tabs, active, vec![button(false)]);
+        asked.extend(released);
+        assert_eq!(asked, [Action::SendAgain { text, forget: None }]);
+        assert_eq!(shown(&texts, &format!("right asks {n}")), Some(at), "the chat did not jump");
+    }
 
     #[test]
     fn a_broadcast_goes_through_each_ticked_tabs_reply_path_with_the_same_text() {
