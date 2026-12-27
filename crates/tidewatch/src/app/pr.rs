@@ -1,6 +1,7 @@
 //! The app's side of the PR cards: polling GitHub for each agent tab, card actions and
 //! the Overview and chat strip pills.
 
+use tidewatch_core::closed_tabs;
 use tidewatch_core::job::JobBoard;
 use tidewatch_core::pr_ask;
 use tidewatch_core::pr_prompt::Trigger;
@@ -25,6 +26,14 @@ use crate::{flow_glue, pr_strip};
 use tidewatch_core::worktree::{BranchChoice, RemoveMode, Terms, Why};
 use tidewatch_core::worktree_safety::Owner;
 
+fn merged_terms(closed: Option<closed_tabs::Tab>, delivered: Option<String>) -> Terms {
+    Terms::new(BranchChoice::Delete, RemoveMode::Safe)
+        .why(Why::MergedTab)
+        .owner(Owner::ThisWindow)
+        .delivered(delivered)
+        .closed(closed)
+}
+
 fn auto_because(trigger: Trigger) -> &'static str {
     match trigger {
         Trigger::FailedChecks => because::AUTO_CHECKS,
@@ -35,8 +44,7 @@ fn auto_because(trigger: Trigger) -> &'static str {
 
 const PAUSED: &str = "Auto sends are paused until you type in this tab";
 
-/// Whether the message was typed or waits in the tab's line to be.
-fn taken(offer: Offer) -> bool {
+fn typed_or_in_line(offer: Offer) -> bool {
     matches!(offer, Offer::Go | Offer::Wait)
 }
 
@@ -93,7 +101,6 @@ impl Tidewatch {
         }
     }
 
-    /// Returns whether a message was taken for an agent.
     fn apply_pr(&mut self, applied: Vec<Applied>, ctx: &egui::Context, now: f64) -> bool {
         let mut told: Option<Trigger> = None;
         let mut took = false;
@@ -137,7 +144,7 @@ impl Tidewatch {
             Offer::Paused => self.show_toast(PAUSED, ctx),
             Offer::Go | Offer::Wait | Offer::Saving => {}
         }
-        taken(offer)
+        typed_or_in_line(offer)
     }
 
     pub(super) fn apply_pr_actions(
@@ -224,15 +231,14 @@ impl Tidewatch {
             return;
         }
         let Some(paths) = self.paths.clone() else { return };
+        let closed = self.closed_facts(tab);
         let Some((shell, worktree)) = self.tabs.get_mut(tab).and_then(|t| t.pane.begin_remove())
         else {
             return;
         };
         let trust = self.trust.grant();
-        let terms = Terms::new(BranchChoice::Delete, RemoveMode::Safe)
-            .why(Why::MergedTab)
-            .owner(Owner::ThisWindow)
-            .delivered(self.pr.watch(tab).and_then(crate::pr_watch::Watch::pr_head));
+        let terms =
+            merged_terms(closed, self.pr.watch(tab).and_then(crate::pr_watch::Watch::pr_head));
         worktree_jobs::remove(&self.jobs, ctx, paths, tab, shell, worktree, terms, trust);
     }
 
@@ -261,7 +267,7 @@ impl Tidewatch {
         if let Offer::Refuse(reason) = offer {
             self.show_toast(reason, ctx);
         }
-        if taken(offer) {
+        if typed_or_in_line(offer) {
             self.pr.asked(tab, card);
         }
     }
@@ -302,8 +308,26 @@ mod tests {
             (Offer::Refuse("no agent"), false),
         ];
         for (offer, want) in cases {
-            assert_eq!(taken(offer), want, "{offer:?}");
+            assert_eq!(typed_or_in_line(offer), want, "{offer:?}");
         }
+    }
+
+    #[test]
+    fn removing_a_merged_tab_keeps_its_session_for_resume() {
+        let tab = closed_tabs::Tab {
+            title: "heron".into(),
+            agent: "claude".into(),
+            model: None,
+            effort: None,
+            level: tidewatch_core::agents::Level::Edits,
+            session_id: Some("3f2b".into()),
+            label: String::new(),
+            chosen_name: None,
+            summary: None,
+            avatar: None,
+        };
+        let terms = merged_terms(Some(tab.clone()), Some("abc".into()));
+        assert_eq!((terms.closed, terms.delivered), (Some(tab), Some("abc".into())));
     }
 
     #[test]
