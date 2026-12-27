@@ -270,9 +270,13 @@ impl Tidewatch {
             }
             _ => {}
         }
-        self.close_settings();
-        if action != Action::New {
-            self.overview = false;
+        match Leaves::of(action) {
+            Leaves::Nothing => {}
+            Leaves::Settings => self.close_settings(),
+            Leaves::SettingsAndOverview => {
+                self.close_settings();
+                self.overview = false;
+            }
         }
         match action {
             Action::New if self.welcome.is_some() => {
@@ -297,6 +301,24 @@ impl Tidewatch {
     }
 }
 
+/// The screens a tab action leaves. Closing a tab shows none, so it leaves none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leaves {
+    Nothing,
+    Settings,
+    SettingsAndOverview,
+}
+
+impl Leaves {
+    fn of(action: Action) -> Self {
+        match action {
+            Action::Close(_) | Action::CloseActive => Self::Nothing,
+            Action::New => Self::Settings,
+            _ => Self::SettingsAndOverview,
+        }
+    }
+}
+
 fn kept_extra_worktrees_toast(kept: &[std::path::PathBuf]) -> Option<String> {
     let home = tidewatch_core::paths::home_dir();
     let folders: Vec<String> = kept
@@ -316,8 +338,23 @@ fn kept_extra_worktrees_toast(kept: &[std::path::PathBuf]) -> Option<String> {
 mod tests {
     use tidewatch_core::paths::TidewatchPaths;
 
-    use super::remove_staged;
+    use super::{Leaves, remove_staged};
     use crate::attachments;
+    use crate::tabs::Action;
+
+    #[test]
+    fn closing_a_tab_leaves_the_owner_on_the_screen_they_are_on() {
+        let cases = [
+            (Action::Close(2), Leaves::Nothing),
+            (Action::CloseActive, Leaves::Nothing),
+            (Action::New, Leaves::Settings),
+            (Action::Select(1), Leaves::SettingsAndOverview),
+            (Action::ShowGroup(1), Leaves::SettingsAndOverview),
+        ];
+        for (action, want) in cases {
+            assert_eq!(Leaves::of(action), want, "{action:?}");
+        }
+    }
 
     #[test]
     fn closing_a_draft_removes_what_its_box_staged_and_nothing_of_another_draft() {
