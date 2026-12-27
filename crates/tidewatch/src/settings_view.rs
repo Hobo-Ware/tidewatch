@@ -60,8 +60,10 @@ pub(crate) enum Action {
     TerminalFont(tidewatch_core::prefs::FontChoice),
     TerminalCopyOnSelect(bool),
     LoginItem(login_item::Click),
-    /// The Sync card: the switch, the repo, Sync now or Create private repo.
-    Sync(crate::sync_view::Change),
+    /// The Sync card: the switch, the repo, Sync now or Create private repo, in that order of use.
+    Sync(Vec<crate::sync_view::Change>),
+    /// Two cards changed in one frame, both to apply in this order.
+    Both(Box<Action>, Box<Action>),
     /// The Workflow card changed a repo's profile: all of it. Applies at once too.
     Workflow {
         repo: std::path::PathBuf,

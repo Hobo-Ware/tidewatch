@@ -46,11 +46,12 @@ pub(crate) enum Change {
 #[derive(Default)]
 pub(crate) struct Editor {
     pub(crate) repo: String,
+    saved: String,
 }
 
 impl Editor {
     pub(crate) fn new(repo: &str) -> Self {
-        Self { repo: repo.to_owned() }
+        Self { repo: repo.to_owned(), saved: repo.to_owned() }
     }
 
     fn problem(&self) -> bool {
@@ -87,8 +88,10 @@ pub(crate) fn note_text(note: &Note) -> Option<(String, bool)> {
     }
 }
 
-pub(crate) fn card(ui: &mut Ui, editor: &mut Editor, view: &View) -> Option<Change> {
-    let mut change = None;
+/// Everything asked for in one frame, the repo first: leaving its field and clicking a control land
+/// in the same frame, and the control has to act on the new repo.
+pub(crate) fn card(ui: &mut Ui, editor: &mut Editor, view: &View) -> Vec<Change> {
+    let (mut switched, mut typed, mut pressed) = (None, None, None);
     if std::env::var_os("TIDEWATCH_DEV_SCROLL_SYNC").is_some() {
         ui.scroll_to_cursor(Some(egui::Align::TOP));
     }
@@ -99,18 +102,17 @@ pub(crate) fn card(ui: &mut Ui, editor: &mut Editor, view: &View) -> Option<Chan
             "Pull on launch, push when a setting changes.",
             view.enabled,
         ) {
-            change = Some(Change::Enabled(on));
+            switched = Some(Change::Enabled(on));
         }
-        if let Some(text) = repo_row(ui, editor) {
-            change = Some(Change::Repo(text));
-        }
+        typed = repo_row(ui, editor).filter(|text| *text != editor.saved);
         if let Note::MissingRepo { slug } = &view.note
             && create_row(ui, slug.as_deref(), view.busy)
+            && typed.is_none()
         {
-            change = Some(Change::CreateRepo);
+            pressed = Some(Change::CreateRepo);
         }
         if last_row(ui, view) {
-            change = Some(Change::SyncNow);
+            pressed = Some(Change::SyncNow);
         }
         if let Some((text, problem)) = note_text(&view.note) {
             let ink = if problem { brand::orange() } else { brand::muted() };
@@ -132,7 +134,10 @@ pub(crate) fn card(ui: &mut Ui, editor: &mut Editor, view: &View) -> Option<Chan
             |_| {},
         );
     });
-    change
+    if let Some(repo) = &typed {
+        editor.saved.clone_from(repo);
+    }
+    typed.map(Change::Repo).into_iter().chain(switched).chain(pressed).collect()
 }
 
 fn repo_row(ui: &mut Ui, editor: &mut Editor) -> Option<String> {
@@ -253,19 +258,14 @@ mod tests {
         }
     }
 
-    fn frame(
-        ctx: &Context,
-        events: Vec<Event>,
-        editor: &mut Editor,
-        view: &View,
-    ) -> Option<Change> {
+    fn frame(ctx: &Context, events: Vec<Event>, editor: &mut Editor, view: &View) -> Vec<Change> {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 900.0))),
             focused: true,
             events,
             ..RawInput::default()
         };
-        let mut out = None;
+        let mut out = Vec::new();
         let _ = ctx.run_ui(raw, |ui| out = card(ui, editor, view));
         out
     }
@@ -286,13 +286,16 @@ mod tests {
             for busy in [false, true] {
                 let mut editor = Editor::new("you/x");
                 let view = View { note: note.clone(), busy, ..view() };
-                assert_eq!(frame(&ctx, Vec::new(), &mut editor, &view), None);
+                assert_eq!(frame(&ctx, Vec::new(), &mut editor, &view), []);
             }
         }
     }
 
-    fn click_at(ctx: &Context, editor: &mut Editor, view: &View, label_y: f32) -> Option<Change> {
-        let at = pos2(850.0, label_y);
+    fn click_at(ctx: &Context, editor: &mut Editor, view: &View, label_y: f32) -> Vec<Change> {
+        click(ctx, editor, view, pos2(850.0, label_y))
+    }
+
+    fn click(ctx: &Context, editor: &mut Editor, view: &View, at: egui::Pos2) -> Vec<Change> {
         let press = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
@@ -311,14 +314,66 @@ mod tests {
         let mut editor = Editor::new("you/x");
         let view = view();
         frame(&ctx, Vec::new(), &mut editor, &view);
-        let mut found = None;
+        let mut found = Vec::new();
         for y in (40..120).step_by(4) {
-            if let Some(change) = click_at(&ctx, &mut editor, &view, y as f32) {
-                found = Some(change);
+            found = click_at(&ctx, &mut editor, &view, y as f32);
+            if !found.is_empty() {
                 break;
             }
         }
-        assert_eq!(found, Some(Change::Enabled(false)));
+        assert_eq!(found, [Change::Enabled(false)]);
+    }
+
+    fn painted_at(ctx: &Context, editor: &mut Editor, view: &View, wanted: &str) -> egui::Pos2 {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 900.0))),
+            focused: true,
+            ..RawInput::default()
+        };
+        let out = ctx.run_ui(raw, |ui| {
+            card(ui, editor, view);
+        });
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
+        }
+        texts.iter().find(|(text, _)| text == wanted).expect(wanted).1.center()
+    }
+
+    #[test]
+    fn a_repo_typed_and_then_a_click_on_sync_now_saves_the_repo_first() {
+        let ctx = crate::fonts::test_context();
+        let mut editor = Editor::new("you/old");
+        let view = view();
+        frame(&ctx, Vec::new(), &mut editor, &view);
+        let field = painted_at(&ctx, &mut editor, &view, "you/old");
+        let button = painted_at(&ctx, &mut editor, &view, "Sync now");
+        click(&ctx, &mut editor, &view, field);
+        editor.repo = "you/new".to_owned();
+        assert_eq!(
+            click(&ctx, &mut editor, &view, button),
+            [Change::Repo("you/new".to_owned()), Change::SyncNow]
+        );
+    }
+
+    #[test]
+    fn a_click_on_the_switch_is_not_eaten_by_the_repo_field_losing_the_keyboard() {
+        let ctx = crate::fonts::test_context();
+        let mut editor = Editor::new("you/old");
+        let view = view();
+        frame(&ctx, Vec::new(), &mut editor, &view);
+        let switch = (40..120)
+            .step_by(4)
+            .map(|y| pos2(850.0, y as f32))
+            .find(|at| !click(&ctx, &mut editor, &view, *at).is_empty())
+            .expect("the switch");
+        let field = painted_at(&ctx, &mut editor, &view, "you/old");
+        click(&ctx, &mut editor, &view, field);
+        editor.repo = "you/new".to_owned();
+        assert_eq!(
+            click(&ctx, &mut editor, &view, switch),
+            [Change::Repo("you/new".to_owned()), Change::Enabled(false)]
+        );
     }
 
     #[test]

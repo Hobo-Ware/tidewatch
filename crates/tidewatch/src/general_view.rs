@@ -117,11 +117,12 @@ pub(crate) fn page(
             let repo = general.workflow.as_ref()?.path.clone();
             Some(Action::Workflow { repo, workflow })
         });
-    let sync = sync_view::card(ui, sync, &general.sync).map(Action::Sync);
+    let sync = sync_view::card(ui, sync, &general.sync);
+    let sync = (!sync.is_empty()).then_some(Action::Sync(sync));
     let updates = updates_view::section(ui, updates).map(Action::Updates);
     about_card(ui, &general.on_time);
     footer_note(ui, file);
-    restore
+    let other = restore
         .map(Action::Restore)
         .or(resume.map(Action::ResumeAgents))
         .or(open_at_login.map(Action::LoginItem))
@@ -136,8 +137,16 @@ pub(crate) fn page(
         .or(budget)
         .or(github)
         .or(workflow)
-        .or(sync)
-        .or(updates)
+        .or(updates);
+    together(sync, other)
+}
+
+/// Leaving the Sync repo field by clicking another card asks for both in one frame.
+fn together(first: Option<Action>, then: Option<Action>) -> Option<Action> {
+    match (first, then) {
+        (Some(first), Some(then)) => Some(Action::Both(Box::new(first), Box::new(then))),
+        (first, then) => first.or(then),
+    }
 }
 
 pub(crate) const EMOJI_CREDIT: &str =
