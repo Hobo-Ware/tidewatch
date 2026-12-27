@@ -111,6 +111,10 @@ impl Tidewatch {
                     let send = Send::auto(&text, Reason::PullRequest, because::PR_ENDED);
                     self.send_pr_text(tab, send, ctx, now);
                 }
+                Out::SawEnd => {
+                    self.flow.pr_ended(tab);
+                    ctx.request_repaint();
+                }
                 Out::Toast(text) => self.show_toast(text, ctx),
                 Out::Notify(notice) => {
                     let (focused, minimized) =

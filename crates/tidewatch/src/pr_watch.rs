@@ -122,6 +122,8 @@ pub(crate) enum Out {
     Paste(String),
     /// The pull request ended: Tidewatch tells the agent so on its own.
     Ended(String),
+    /// A look just saw the pull request merged or closed.
+    SawEnd,
     Toast(String),
     Notify(Notice),
     Save,
@@ -554,6 +556,7 @@ impl Watch {
             self.cards.add(event.at_ms, event.body.clone());
             if let Some(text) = pr_prompt::ended_text(&event.body) {
                 self.ending = Some(text);
+                outs.push(Out::SawEnd);
             }
             if let Some(notice) = notice(&event.body, number, tab_title) {
                 outs.push(Out::Notify(notice));

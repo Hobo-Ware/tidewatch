@@ -1,6 +1,7 @@
 //! What a tab knows about its branch's pull request (PLAN.md, D4): whether one is open, the lines of
 //! its diff that take a comment, and whether a note may be posted to it. The lookup is cheap but
-//! still a network call, so it runs on tab focus and when an agent that was asked to open one goes idle, never every frame.
+//! still a network call, so it runs on tab focus, once when a turn ends and once when the pull
+//! request merges or closes, never every frame or on a timer.
 
 use kelp_core::review::{Side, Thread};
 use tidewatch_core::pr::PullRequest;
@@ -24,12 +25,14 @@ pub(crate) enum Lookup {
 pub(crate) enum Why {
     Focus,
     Asked,
+    News,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct PrState {
     pub(crate) lookup: Lookup,
     checked_at: Option<f64>,
+    finding: bool,
     lines: Option<PrDiffLines>,
     pub(crate) pulling: bool,
 }
@@ -60,25 +63,29 @@ impl PrState {
         Some(Chip { text: format!("PR #{} open", pr.number), url: pr.url.clone() })
     }
 
-    /// Whether to look now. For an agent that was asked to open one always; on focus when the last answer is stale.
+    /// Whether to look now. On focus when the last answer is stale, else always, one look at a time.
     pub(crate) fn should_find(&self, why: Why, now: f64) -> bool {
-        if matches!(self.lookup, Lookup::Checking) {
+        if self.finding {
             return false;
         }
         match why {
-            Why::Asked => true,
+            Why::Asked | Why::News => true,
             Why::Focus => self.checked_at.is_none_or(|at| now - at >= REFRESH_SECS),
         }
     }
 
     pub(crate) fn find_started(&mut self) {
-        self.lookup = Lookup::Checking;
+        self.finding = true;
+        if self.pr().is_none() {
+            self.lookup = Lookup::Checking;
+        }
     }
 
     /// The answer of `pr::find_open`. The diff lines belong to the pull request they were read for,
     /// so they are dropped when it changes.
     pub(crate) fn found(&mut self, result: Result<Option<PullRequest>, GhError>, now: f64) {
         self.checked_at = Some(now);
+        self.finding = false;
         let previous = self.pr().cloned();
         self.lookup = match result {
             Ok(Some(pr)) => Lookup::Open(pr),
@@ -208,6 +215,17 @@ mod tests {
         assert!(!state.should_find(Why::Focus, 10.0 + REFRESH_SECS - 1.0));
         assert!(state.should_find(Why::Focus, 10.0 + REFRESH_SECS));
         assert!(state.should_find(Why::Asked, 11.0));
+    }
+
+    #[test]
+    fn an_open_pull_request_stays_on_show_while_it_is_looked_up_again() {
+        let mut state = open_with_lines();
+        state.find_started();
+        assert!(state.chip().is_some());
+        assert!(!state.should_find(Why::News, 1.0), "one look at a time");
+        state.found(Ok(None), 2.0);
+        assert_eq!(state.chip(), None);
+        assert!(state.should_find(Why::News, 2.0));
     }
 
     #[test]
