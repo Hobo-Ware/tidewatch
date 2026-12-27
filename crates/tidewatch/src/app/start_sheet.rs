@@ -64,11 +64,10 @@ impl Starting {
             Ok(listed) => Listing::Ready(listed),
             Err(error) => Listing::Failed(error.to_string()),
         });
-        if let Some(form) = self.open.as_deref_mut()
-            && form.repo() == repo
-            && form.source.side() == side
-        {
-            form.source.listing = listing.clone();
+        for form in self.open.iter_mut().chain(self.kept.values_mut()) {
+            if form.repo() == repo && form.source.side() == side {
+                form.source.listing = listing.clone();
+            }
         }
         if matches!(*listing, Listing::Ready(_)) {
             self.lists.insert((repo, side), (now, listing));
@@ -245,6 +244,20 @@ mod tests {
 
     fn listed(number: u64) -> Listed {
         Listed { number, title: "Totals".into(), url: "u".into(), branch: None }
+    }
+
+    #[test]
+    fn a_list_that_arrives_after_the_sheet_closed_is_there_when_it_opens_again() {
+        let mut sheet = form("/work/web", "fix the totals");
+        sheet.show_side(Side::Pull);
+        let mut starting = Starting { open: Some(sheet), ..Starting::default() };
+        assert!(starting.close().is_none());
+        starting.land(
+            Asked { repo: "/work/web".into(), side: Side::Pull, result: Ok(vec![listed(7)]) },
+            1.0,
+        );
+        let kept = &starting.kept[std::path::Path::new("/work/web")];
+        assert_eq!(*kept.source.listing, Listing::Ready(vec![listed(7)]));
     }
 
     #[test]
