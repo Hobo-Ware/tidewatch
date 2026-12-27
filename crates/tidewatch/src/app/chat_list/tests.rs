@@ -1216,6 +1216,12 @@ fn a_row_says_ready_exactly_when_the_header_does() {
     assert_eq!(status_words(FirstPrompt::Awaiting, &working, Tone::Working), "Ready");
     assert_eq!(status_words(FirstPrompt::Awaiting, &AgentStatus::Done, Tone::Done), "Ready");
     assert_ne!(status_words(FirstPrompt::Sent, &working, Tone::Working), "Ready");
+    for (reason, want) in
+        [(Reason::Permission, "Wants permission"), (Reason::Question, "Asked a question")]
+    {
+        let status = AgentStatus::NeedsYou(reason);
+        assert_eq!(status_words(FirstPrompt::Sent, &status, Tone::Needs), want);
+    }
     let asked = status_words(FirstPrompt::Awaiting, &working, Tone::Needs);
     assert_eq!(asked, crate::status_view::label(Tone::Needs));
 }

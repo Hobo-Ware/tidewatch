@@ -330,10 +330,11 @@ impl Board {
         let total = self.total();
         let agents = if total == 1 { "1 agent".to_owned() } else { format!("{total} agents") };
         let parts = [
-            (self.needs.len(), "need you"),
+            (self.needs.len(), if self.needs.len() == 1 { "needs you" } else { "need you" }),
+            (self.counts.failed, "failed"),
             (self.working.len(), "working"),
             (self.waiting.len(), "waiting"),
-            (self.idle.len(), "idle"),
+            (self.idle.len() - self.counts.failed, "idle"),
         ];
         let shown = parts
             .iter()
@@ -475,7 +476,7 @@ pub(crate) fn needs_line(row: &Row, line: &str) -> String {
     }
 }
 
-fn capitalized(text: &str) -> String {
+pub(crate) fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
@@ -650,12 +651,20 @@ mod tests {
     }
 
     #[test]
+    fn the_summary_names_a_failed_agent_and_never_calls_it_idle() {
+        let rows =
+            vec![row(1, "a", AgentStatus::Failed("x".into())), row(2, "b", AgentStatus::Done)];
+        let overview = build(vec![place("web", rows)]);
+        assert_eq!(overview.board(None).summary(), "2 agents \u{b7} 1 failed \u{b7} 1 idle");
+    }
+
+    #[test]
     fn the_summary_leaves_out_every_part_that_is_zero() {
         let overview = build(vec![place("web", vec![row(1, "a", AgentStatus::Working)])]);
         assert_eq!(overview.board(None).summary(), "1 agent \u{b7} 1 working");
         let asks =
             build(vec![place("web", vec![row(1, "a", AgentStatus::NeedsYou(Reason::Permission))])]);
-        assert_eq!(asks.board(None).summary(), "1 agent \u{b7} 1 need you");
+        assert_eq!(asks.board(None).summary(), "1 agent \u{b7} 1 needs you");
     }
 
     #[test]
@@ -974,7 +983,10 @@ mod tests {
         let chips: Vec<_> = board.chips.iter().map(|c| (c.label.as_str(), c.count)).collect();
         assert_eq!(chips, [("web", 3), ("api", 4)]);
         assert_eq!(board.total(), 7);
-        assert_eq!(board.summary(), "7 agents \u{b7} 1 need you \u{b7} 3 working \u{b7} 3 idle");
+        assert_eq!(
+            board.summary(),
+            "7 agents \u{b7} 1 needs you \u{b7} 1 failed \u{b7} 3 working \u{b7} 2 idle"
+        );
     }
 
     #[test]
@@ -984,7 +996,7 @@ mod tests {
         assert_eq!(titles(&board.working), ["a1", "a2"]);
         assert_eq!(titles(&board.idle), ["a3"]);
         assert_eq!(board.chips.len(), 2);
-        assert_eq!(board.summary(), "4 agents \u{b7} 1 need you \u{b7} 2 working \u{b7} 1 idle");
+        assert_eq!(board.summary(), "4 agents \u{b7} 1 needs you \u{b7} 1 failed \u{b7} 2 working");
         let web = two_repos().board(Some("web"));
         assert_eq!(
             (web.needs.len(), titles(&web.working), titles(&web.idle)),
