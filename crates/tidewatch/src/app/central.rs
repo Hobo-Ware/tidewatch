@@ -270,27 +270,32 @@ impl Tidewatch {
             self.show_toast_pill(ui);
             return;
         }
-        self.show_column_header(ui, &mut areas.terminal, active_id, ctx);
-        self.show_restart_line(ui, &mut areas.terminal, ctx, active_id);
-        let agent_name = self.tabs.items()[self.tabs.active()]
-            .pane
-            .agent
-            .as_ref()
-            .map(|agent| agent.agent_name.clone());
-        let grid_area =
-            if agent_name.is_some() { layout::agent_grid(areas.terminal) } else { areas.terminal };
-        let grid = TerminalGrid::measure(ui, grid_area, self.terminal_font.in_use());
-        let shown = reader_glue::shown(self.tabs.active_pane_mut());
-        let reader_on = shown == Some(Shown::Reader);
-        let tab = (active_id, true);
-        self.show_terminal(ui, &grid, tab, agent_name.as_deref(), reader_on, frame);
-        let at = ReaderAt {
-            area: areas.terminal,
-            tab: active_id,
-            seat: place.map_or(Seat::Main, |place| Seat::Beside { place, active: true }),
-            keys_free: !frame.keys.modal_open,
-        };
-        self.show_reader(ui, at, shown, ctx, now);
+        ui.scope_builder(reader_glue::chat_column(active_id), |ui| {
+            self.show_column_header(ui, &mut areas.terminal, active_id, ctx);
+            self.show_restart_line(ui, &mut areas.terminal, ctx, active_id);
+            let agent_name = self.tabs.items()[self.tabs.active()]
+                .pane
+                .agent
+                .as_ref()
+                .map(|agent| agent.agent_name.clone());
+            let grid_area = if agent_name.is_some() {
+                layout::agent_grid(areas.terminal)
+            } else {
+                areas.terminal
+            };
+            let grid = TerminalGrid::measure(ui, grid_area, self.terminal_font.in_use());
+            let shown = reader_glue::shown(self.tabs.active_pane_mut());
+            let reader_on = shown == Some(Shown::Reader);
+            let tab = (active_id, true);
+            self.show_terminal(ui, &grid, tab, agent_name.as_deref(), reader_on, frame);
+            let at = ReaderAt {
+                area: areas.terminal,
+                tab: active_id,
+                seat: place.map_or(Seat::Main, |place| Seat::Beside { place, active: true }),
+                keys_free: !frame.keys.modal_open,
+            };
+            self.show_reader(ui, at, shown, ctx, now);
+        });
 
         if panels {
             self.show_panes(ui, &areas, ctx, frame);
