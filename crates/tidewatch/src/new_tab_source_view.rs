@@ -66,7 +66,7 @@ fn find_field(ui: &mut Ui, rect: Rect, state: &mut NewTab) {
         Side::Issue => "Find an issue",
         Side::Branch => "Find a branch",
     };
-    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink(1.0)));
     let field = field_frame_on(&mut child, brand::segment(), false, |ui| {
         ui.add_sized(
             vec2(ui.available_width(), FIELD_H - 12.0),
