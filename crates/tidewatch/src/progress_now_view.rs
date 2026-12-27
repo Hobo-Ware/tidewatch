@@ -5,7 +5,7 @@
 use egui::{CornerRadius, Rect, Sense, Ui, UiBuilder, pos2, vec2};
 
 use crate::brand;
-use crate::job_model::{BarCard, Card, Segment, SegmentsCard, StalledCard};
+use crate::job_model::{BarCard, Card, Segment, SegmentsCard, StalledAsk, StalledCard};
 use crate::job_view;
 use crate::light::{self, Lift};
 use crate::link_text::Text;
@@ -33,6 +33,7 @@ const STUCK_PAD_Y: f32 = 8.0;
 const STUCK_GAP: f32 = 10.0;
 const MIN_STUCK_TEXT_W: f32 = 140.0;
 const ASK_TO_CHECK: &str = "Ask agent to check";
+const ASKED: &str = "Asked";
 
 fn format(font: egui::FontId, ink: egui::Color32) -> egui::epaint::text::TextFormat {
     egui::epaint::text::TextFormat::simple(font, ink)
@@ -106,8 +107,8 @@ pub(crate) fn extras(ui: &mut Ui, column: Column, extras: &Extras<'_>) -> Option
     for job in extras.jobs {
         if let Card::Stalled(card) = job {
             gap(ui, 6.0);
-            if stuck_row(ui, column, card) {
-                action = Some((card.id, card.ask.clone()));
+            if let Some(message) = stuck_row(ui, column, card) {
+                action = Some((card.id, message));
             }
         }
     }
@@ -159,10 +160,15 @@ fn jobs_label(ui: &mut Ui, column: Column, age: &str) {
     panel_blocks::paint_age(&painter, head.right(), mid, age);
 }
 
-/// A job that stopped moving: an orange left edge, orange text and a small ghost button.
-fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
+/// A job that stopped moving: an orange left edge, orange text and a small ghost button, which
+/// reads `Asked` and is off once the agent was asked. Returns the message of a click.
+fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> Option<String> {
+    let (label, message) = match &card.ask {
+        StalledAsk::Offer(message) => (ASK_TO_CHECK, Some(message)),
+        StalledAsk::Asked => (ASKED, None),
+    };
     let inner_w = (column.width - 2.0 * STUCK_PAD_X).max(MIN_TEXT_W);
-    let button_w = button_width(ui, ASK_TO_CHECK, Size::Compact).min(inner_w);
+    let button_w = button_width(ui, label, Size::Compact).min(inner_w);
     let beside = inner_w - button_w - STUCK_GAP >= MIN_STUCK_TEXT_W;
     let room = if beside { inner_w - button_w - STUCK_GAP } else { inner_w };
     let mut run = Text::new();
@@ -198,7 +204,8 @@ fn stuck_row(ui: &mut Ui, column: Column, card: &StalledCard) -> bool {
         Rect::from_min_size(pos2(left, top + text_h + STUCK_GAP / 2.0), vec2(button_w, button_h))
     };
     let mut child = ui.new_child(UiBuilder::new().max_rect(button).id_salt(("stuck-ask", card.id)));
-    quiet_button(&mut child, ASK_TO_CHECK, true, Size::Compact).clicked()
+    let clicked = quiet_button(&mut child, label, message.is_some(), Size::Compact).clicked();
+    message.filter(|_| clicked).cloned()
 }
 
 fn paragraph(

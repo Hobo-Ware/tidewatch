@@ -369,12 +369,23 @@ fn a_task_that_ended_has_no_row() {
 }
 
 #[test]
-fn a_launch_wakes_the_frame_when_it_turns_quiet() {
+fn an_agent_that_starts_again_has_no_background_commands_left() {
     let fx = Fx::new();
     let mut host = Host::new(true, false);
     fx.until_loaded(&mut host, 1, NOW);
     launch(&mut host, "a", NOW);
-    assert_eq!(fx.tick(&mut host, &[1], NOW + 1_000), Some(NOW + 90_000));
+    host.agent_restarted(1);
+    assert_eq!(host.background_silent(1, NOW + 120_000).len(), 0);
+}
+
+#[test]
+fn a_launch_wakes_the_frame_for_its_first_line_and_when_it_turns_quiet() {
+    let fx = Fx::new();
+    let mut host = Host::new(true, false);
+    fx.until_loaded(&mut host, 1, NOW);
+    launch(&mut host, "a", NOW);
+    assert_eq!(fx.tick(&mut host, &[1], NOW + 1_000), Some(NOW + 1_000 + FIRST_LINE_EVERY_MS));
+    assert_eq!(fx.tick(&mut host, &[1], NOW + 88_000), Some(NOW + 90_000));
 }
 
 #[test]

@@ -176,6 +176,17 @@ fn the_port_comes_from_what_the_service_printed_and_goes_with_the_process() {
 }
 
 #[test]
+fn a_port_printed_right_after_a_look_asks_for_one_more_frame_and_then_for_none() {
+    let mut fx = fixture(&[service("web", "sleep 30", true)]);
+    fx.host.drive();
+    let wait = fx.host.drive().expect("output between two looks needs a look of its own");
+    assert!(wait <= PORT_SCAN_NEW_SECS, "{wait}");
+    std::thread::sleep(Duration::from_secs_f64(wait + 0.05));
+    assert_eq!(fx.host.drive(), None);
+    fx.host.shutdown();
+}
+
+#[test]
 fn a_port_saved_by_an_older_version_shows_until_the_output_names_one() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();

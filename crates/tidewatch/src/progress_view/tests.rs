@@ -1733,7 +1733,7 @@ fn stuck(id: u64, line: &str) -> Card {
     Card::Stalled(crate::job_model::StalledCard {
         id,
         line: line.to_owned(),
-        ask: format!("job {id} has not moved. Check on it."),
+        ask: crate::job_model::StalledAsk::Offer(format!("job {id} has not moved. Check on it.")),
     })
 }
 

@@ -69,7 +69,7 @@ struct Done {
 }
 
 struct Drawn {
-    source: Source,
+    generation: u64,
     tab: u64,
     content: Content,
     bounds: Bounds,
@@ -231,7 +231,7 @@ impl Host {
         let shown = preview_view::show(ui, area, &facts);
         if let Some(rect) = shown.child {
             self.drawn = Some(Drawn {
-                source: open.source.clone(),
+                generation: open.generation,
                 tab,
                 content: content_of(&open.source, open.renderer),
                 bounds: Bounds::of(rect, ui.ctx().zoom_factor()),
@@ -259,18 +259,18 @@ impl Host {
         true
     }
 
-    /// Puts the system view where the preview drew its body this frame, creates it when the source
-    /// changed, and drops it when the preview was not drawn. `covered`: a dialog or menu is over it.
+    /// Puts the system view where the preview drew its body this frame, creates it when another
+    /// preview was opened, and drops it when the preview was not drawn. `covered`: a dialog or menu is over it.
     pub(crate) fn end_frame(&mut self, window: &eframe::Frame, covered: bool, now: f64) {
         let Some(drawn) = self.drawn.take() else {
             self.child = None;
             return;
         };
-        if self.child.as_ref().is_some_and(|child| child.source != drawn.source) {
+        if self.child.as_ref().is_some_and(|child| child.generation != drawn.generation) {
             self.child = None;
         }
         if self.child.is_none() {
-            match Child::create(window, drawn.source.clone(), &drawn.content, drawn.bounds) {
+            match Child::create(window, drawn.generation, &drawn.content, drawn.bounds) {
                 Ok(child) => self.child = Some(child),
                 Err(error) => {
                     if let Some(open) = self.open.get_mut(&drawn.tab) {

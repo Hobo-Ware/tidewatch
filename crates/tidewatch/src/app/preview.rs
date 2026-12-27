@@ -20,7 +20,7 @@ impl Tidewatch {
             if tab != active_id {
                 self.select_tab(tab, ctx);
             }
-            self.open_preview(tab, source, ctx);
+            self.owner_opens_preview(tab, source, ctx);
         }
         if self.preview.dev_hide_due(active_id, now) {
             self.preview.close(active_id);
@@ -28,12 +28,17 @@ impl Tidewatch {
         }
     }
 
-    /// Opens `source` in `tab`'s Preview pane. An agent's call lands in its own tab and leaves the
-    /// owner's view alone; the owner's click comes here for the tab in front.
-    pub(super) fn open_preview(&mut self, tab: u64, source: Source, ctx: &egui::Context) {
+    /// The owner clicked something to preview: a diff or file open in `tab` makes room for it.
+    pub(super) fn owner_opens_preview(&mut self, tab: u64, source: Source, ctx: &egui::Context) {
         if let Some(view) = self.views.get_mut(&tab) {
             view.back_to_terminal();
         }
+        self.open_preview(tab, source, ctx);
+    }
+
+    /// Opens `source` in `tab`'s Preview pane. An agent's call lands in its own tab and leaves the
+    /// diff the owner reads there open.
+    pub(super) fn open_preview(&mut self, tab: u64, source: Source, ctx: &egui::Context) {
         self.progress_ui.tab(tab).pane = Some(pane_tabs::PaneTab::Preview);
         self.preview.open(tab, source, ctx);
     }

@@ -2,7 +2,7 @@
 //! ledger an agent sends is stored and logged.
 
 use tidewatch_core::job::{Agent, JobBoard};
-use tidewatch_core::progress::Ledger;
+use tidewatch_core::progress::{Ledger, State};
 use tidewatch_core::question::{Given, Question, Reply};
 
 use jiff::tz::TimeZone;
@@ -199,6 +199,27 @@ impl Tidewatch {
         }
     }
 
+    /// Asks the agent about a stuck job. The button is only there while the agent works, so the
+    /// message goes in mid-turn, or waits its turn in the line.
+    pub(super) fn ask_about_job(&mut self, tab: u64, job: u64, message: &str, ctx: &egui::Context) {
+        let send = Send::by_hand(message, Said::StuckJob, because::STUCK_JOB);
+        let now = ctx.input(|i| i.time);
+        match flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now) {
+            Offer::Go | Offer::Wait => {
+                let found = self
+                    .job_live
+                    .board(tab)
+                    .and_then(|board| board.jobs.iter().find(|j| j.id == job));
+                if let Some(job) = found {
+                    self.progress_ui.tab(tab).asked_jobs.note(job);
+                }
+                ctx.request_repaint();
+            }
+            Offer::Refuse(reason) => self.show_toast(reason, ctx),
+            Offer::Paused | Offer::Saving => {}
+        }
+    }
+
     /// Types the message and presses Enter, only while the agent is idle and no other message
     /// just went in. False when it did not go.
     pub(super) fn ask_agent(
@@ -287,8 +308,11 @@ impl Tidewatch {
         )
     }
 
-    /// Whether a step of the tab's plan waits on the owner now.
+    /// Whether a question or a step of the tab's plan waits on the owner now.
     pub(super) fn waits_on_owner(&self, tab: u64) -> bool {
+        if self.ask_of(tab).is_some() || !self.open_tool_questions(tab).is_empty() {
+            return true;
+        }
         let Some(known) = self.progress.ledger(tab) else { return false };
         let replies = self.step_replies_of(tab);
         plan_asks::asks(None, &you_asks(&known.ledger), self.link_live.board(tab), &replies)
@@ -346,7 +370,11 @@ impl Tidewatch {
             let reported = self.panel.reported(id, now_ms, || {
                 ledger.map(|known| (known.updated_ms, ReportDigest::of(&known.ledger)))
             });
+            let still_asks = self.ask_given.contains_key(&id)
+                && self.ask_of(id).is_some_and(|ask| ask.index > 0);
             if let Some(agent) = self.tabs.agent_mut(id) {
+                let idle = *agent.run.status() == AgentStatus::Done;
+                let reported = if still_asks && idle { Some(State::NeedsYou) } else { reported };
                 agent.run.set_reported(reported);
             }
         }
@@ -403,8 +431,15 @@ impl Tidewatch {
         }
     }
 
+    /// Closes the service log and the sub-agent chat, which are drawn over the chat.
+    fn uncover_chat(&mut self) {
+        self.services_ui.close_logs();
+        self.subagent_chat.close();
+    }
+
     /// The Answer button: the Reader in front, its reply box asking for the keyboard.
     pub(super) fn open_reply_box_of(&mut self, tab: u64) {
+        self.uncover_chat();
         if let Some(agent) = self.tabs.agent_mut(tab) {
             agent.reader.set_wants_reader(true);
             agent.reader.view.request_reply_focus();
@@ -417,6 +452,7 @@ impl Tidewatch {
     /// Reply and Ask what it needs: the Reader in front with `text` in its reply box, the cursor
     /// behind it. Nothing is sent; the owner presses send.
     pub(super) fn prefill_reply_box_of(&mut self, tab: u64, text: &str, ctx: &egui::Context) {
+        self.uncover_chat();
         if let Some(agent) = self.tabs.agent_mut(tab) {
             agent.reader.set_wants_reader(true);
             agent.reader.view.prefill(ctx, text);
