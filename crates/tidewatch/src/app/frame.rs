@@ -9,11 +9,11 @@ use super::Tidewatch;
 use super::repos::RepoCommand;
 use crate::commands::{self, Card, Command, Dialog, Focus, Gate};
 use crate::progress_view;
-use crate::reader_glue;
 use crate::settings_view;
 use crate::tab_view::TabView;
 use crate::tabs::{Action, Step};
 use crate::updates::Wish;
+use crate::{reader_glue, reader_view};
 
 pub(super) struct KeyRoute {
     pub(super) modal_open: bool,
@@ -65,6 +65,7 @@ impl KeyboardReturn {
             (Self::Uncovering { held, theirs }, false) => {
                 match held.filter(|_| focused.is_none() || focused == theirs) {
                     Some(held) => {
+                        let held = reader_view::heir_of(ctx, held);
                         ctx.memory_mut(|memory| memory.request_focus(held));
                         ctx.request_repaint();
                         Self::Uncovered(Some(held))

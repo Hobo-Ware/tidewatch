@@ -1752,9 +1752,26 @@ pub(crate) fn reply_has_focus(ctx: &egui::Context) -> bool {
     box_has_focus(ctx, REPLY_BOXES)
 }
 
+const LEADING_BOX: &str = "leading-box";
+
+/// The field that takes over from `held`: itself while it is still drawn, else the leading chat's
+/// box when `held` was the box of a chat that is no longer on screen.
+pub(crate) fn heir_of(ctx: &egui::Context, held: Id) -> Id {
+    let boxes = [COMPOSERS, REPLY_BOXES];
+    let was_a_box = ctx.data_mut(|data| {
+        boxes
+            .iter()
+            .any(|kind| data.get_temp_mut_or_default::<IdSet>(Id::new(*kind)).contains(&held))
+    });
+    if !was_a_box || ctx.read_response(held).is_some() {
+        return held;
+    }
+    ctx.data(|data| data.get_temp::<Id>(Id::new(LEADING_BOX))).unwrap_or(held)
+}
+
 /// The keyboard stays in the leading chat's box when that chat turns into another tab's.
 fn keep_keyboard(ctx: &egui::Context, id: Id) {
-    let key = Id::new("leading-box");
+    let key = Id::new(LEADING_BOX);
     let before = ctx.data(|data| data.get_temp::<Id>(key));
     ctx.data_mut(|data| data.insert_temp(key, id));
     if before.is_some_and(|before| before != id && ctx.memory(|memory| memory.has_focus(before))) {
@@ -2922,6 +2939,20 @@ mod tests {
             "{:?}",
             frames.actions
         );
+    }
+
+    #[test]
+    fn the_keyboard_goes_to_the_new_tabs_box_after_the_palette_switched_tabs() {
+        let rows = Rows::default();
+        let mut frames = Frames::new();
+        settle(&mut frames, &rows);
+        let first = frames.state.box_id();
+        assert_eq!(heir_of(&frames.ctx, first), first, "its box is still on screen");
+        frames.state = ViewState { focus_reply: false, ..ViewState::default() };
+        settle(&mut frames, &rows);
+        assert_eq!(heir_of(&frames.ctx, first), frames.state.box_id());
+        let elsewhere = Id::new("a-search-field");
+        assert_eq!(heir_of(&frames.ctx, elsewhere), elsewhere);
     }
 
     #[test]
