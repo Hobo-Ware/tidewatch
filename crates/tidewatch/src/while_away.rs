@@ -114,6 +114,11 @@ impl WhileAway {
         self.news = news;
     }
 
+    /// News about a chat the owner has since opened or closed is old.
+    pub(crate) fn drop_old(&mut self, on_show: &[u64], is_open: impl Fn(u64) -> bool) {
+        self.news.retain(|item| is_open(item.tab) && !on_show.contains(&item.tab));
+    }
+
     pub(crate) fn take(&mut self, click: &Click) {
         match click {
             Click::Open(tab) => self.news.retain(|item| item.tab != *tab),
@@ -230,6 +235,20 @@ mod tests {
                 .collect();
             assert_eq!(found, want, "{after:?}");
         }
+    }
+
+    #[test]
+    fn a_chat_the_owner_opened_or_closed_is_no_longer_news() {
+        let tab = |id: u64, tone| Snap { tab: id, name: format!("task {id}"), tone, pr: None };
+        let looked = |tone| move || [3, 4, 5].map(|id| tab(id, tone)).to_vec();
+        let mut away = WhileAway::default();
+        away.frame(true, 0, Vec::new);
+        away.frame(false, 1_000, looked(Tone::Working));
+        away.frame(true, 1_000 + MIN_AWAY_MS, looked(Tone::Done));
+        away.drop_old(&[], |_| true);
+        assert_eq!(away.news().len(), 3);
+        away.drop_old(&[3], |id| id != 4);
+        assert_eq!(away.news().iter().map(|item| item.tab).collect::<Vec<_>>(), [5]);
     }
 
     #[test]

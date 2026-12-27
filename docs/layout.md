@@ -540,7 +540,7 @@ crates/tidewatch/       the egui app
   src/move_on.rs         the line that takes the answer card's place once the owner answered: what they said, who waits next and what that agent asks, with a button that goes there (words pure, drawn); `Nobody else is waiting` leaves by itself after 6 seconds
   src/app/moving_on.rs   the app's side of it: who waits next, read fresh on each frame, and opening that agent
   src/left_off.rs        where the owner left off in a chat: when they last looked at it, the line over what came since, and their last request held at the top once it has scrolled out of view (pure, drawn)
-  src/while_away.rs      what happened while the window was away (agents that finished or failed, pull requests approved, merged or with failed checks) as one line on the Overview, each part a click (pure, drawn)
+  src/while_away.rs      what happened while the window was away (agents that finished or failed, pull requests approved, merged or with failed checks) as one line on the Overview, each part a click; a chat opened or closed since drops off it (pure, drawn)
   src/app/leaving.rs     the window going away and coming back: what every agent looked like at each of the two, and the clicks on that line
   src/panel_rail.rs      the right pane folded to a strip: a progress ring for Plan, then Changes, History and Preview, each an icon over one short word; a click opens the pane on that side (drawn)
   src/app/rail.rs        folding the right pane per agent (Cmd+Shift+B, saved with the session); a chosen preview shows the pane while it is open
