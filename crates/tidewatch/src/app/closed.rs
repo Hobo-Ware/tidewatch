@@ -136,6 +136,8 @@ impl Tidewatch {
         };
         let before: HashSet<u64> = self.tabs.in_group(group).map(|(_, tab)| tab.id).collect();
         let now = ctx.input(|i| i.time);
+        let reopened = plan.tabs.iter().filter_map(|tab| tab.worktree.as_ref());
+        self.leftovers.spare(reopened.map(|worktree| worktree.path.as_path()));
         self.apply_planned_tab(&plan, group, ctx, now);
         if let Some(note) = notes.first() {
             self.show_toast(format!("Started without part of the setup: {note}"), ctx);

@@ -155,6 +155,11 @@ impl Cleanup {
         }
     }
 
+    /// Drops the row of a worktree a tab works in again, unless its removal already runs.
+    pub(crate) fn spare(&mut self, path: &Path) {
+        self.rows.retain(|row| row.leftover.path != path || row.state == RowState::Removing);
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.rows.iter().any(|row| matches!(row.state, RowState::Inspecting | RowState::Removing))
     }

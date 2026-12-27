@@ -153,6 +153,8 @@ impl Tidewatch {
             Some(Wish::Toast(text)) => self.show_toast(text, ctx),
             None => {}
         }
+        let worktrees = self.tabs.items().iter().filter_map(|tab| tab.pane.worktree.as_ref());
+        self.leftovers.spare(worktrees.map(|worktree| worktree.path.as_path()));
         let toasts = [self.trust.drain(ctx), self.leftovers.tick()];
         for text in toasts.into_iter().flatten() {
             self.show_toast(text, ctx);

@@ -62,6 +62,20 @@ impl Host {
         merge(&mut self.leftovers, found);
     }
 
+    /// Takes the worktrees a tab works in off the list and the open dialog: Discard would delete the
+    /// work of a tab that was opened again.
+    pub(crate) fn spare<'a>(&mut self, in_use: impl IntoIterator<Item = &'a Path>) {
+        if self.leftovers.is_empty() && self.dialog.is_none() {
+            return;
+        }
+        for path in in_use {
+            self.leftovers.retain(|leftover| leftover.path != path);
+            if let Some(dialog) = &mut self.dialog {
+                dialog.spare(path);
+            }
+        }
+    }
+
     pub(crate) fn count(&self) -> usize {
         self.leftovers.len()
     }
