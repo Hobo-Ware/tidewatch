@@ -915,8 +915,6 @@ fn folded_line(
     let meta = options_text(live.card.question().options.len());
     let meta_galley = painter.layout_no_wrap(meta, body(TEXT_TAG), brand::muted());
     let meta_left = button_left - FOLDED_GAP - meta_galley.size().x;
-    let shows_meta = meta_left - FOLDED_GAP - text_left >= FOLDED_MIN_TEXT;
-    let text_right = if shows_meta { meta_left } else { button_left } - FOLDED_GAP;
     let mut job = LayoutJob::default();
     job.append(
         &format!("{profile} asks:"),
@@ -924,7 +922,11 @@ fn folded_line(
         TextFormat::simple(heading(TEXT_BODY), brand::text()),
     );
     job.append(&format!(" {headline}"), 0.0, TextFormat::simple(body(TEXT_BODY), brand::text()));
-    job.wrap = egui::text::TextWrapping::truncate_at_width((text_right - text_left).max(1.0));
+    let room = |right: f32| (right - FOLDED_GAP - text_left).max(1.0);
+    let whole = painter.layout_job(job.clone()).size().x;
+    let shows_meta = whole <= room(meta_left);
+    let text_room = room(if shows_meta { meta_left } else { button_left });
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_room);
     let galley = painter.layout_job(job);
     painter.galley(pos2(text_left, mid - galley.size().y / 2.0), galley, brand::text());
     if shows_meta {
@@ -1627,6 +1629,25 @@ mod tests {
         screen.grab = true;
         screen.frame(vec![key(Key::Enter, Modifiers::NONE)]);
         assert!(!screen.live.is_folded());
+    }
+
+    #[test]
+    fn the_folded_line_gives_up_the_option_count_before_it_cuts_the_question() {
+        for (text, counted) in [
+            ("Where?", true),
+            ("The show merge refuses 146682 into 60968. How should we finish the show?", false),
+        ] {
+            let mut screen = Screen::folded();
+            screen.live.card = Card::new(vec![Question {
+                text: text.into(),
+                header: None,
+                decision: None,
+                select: Select::Single,
+                options: vec![option("Stage"), option("Run")],
+            }]);
+            screen.settle();
+            assert_eq!(screen.text("2 options").is_some(), counted, "{text}: {:?}", screen.texts);
+        }
     }
 
     #[test]
