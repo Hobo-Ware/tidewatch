@@ -11,6 +11,12 @@ use crate::accounts_view::{Change, Fact};
 use crate::agent_jobs;
 use crate::pane::Pane;
 use crate::settings::Section;
+use crate::tabs::Tabs;
+
+fn show_in_front<T>(tabs: &mut Tabs<T>, overview: &mut bool, account: &str, pane: T) {
+    tabs.push(format!("Sign in: {account}"), pane);
+    *overview = false;
+}
 
 impl Tidewatch {
     /// What the Accounts page shows, looked up again every 5 s while it is open.
@@ -68,8 +74,23 @@ impl Tidewatch {
         }
         let env = (var.to_owned(), dir.display().to_string());
         let Some(term) = crate::pty::spawn_sign_in(ctx, &dir, &account.agent, env) else { return };
-        self.tabs.push(format!("Sign in: {}", account.name), Pane::shell(term));
+        show_in_front(&mut self.tabs, &mut self.overview, &account.name, Pane::shell(term));
         self.close_settings();
         self.accounts.look_soon();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_in_from_settings_over_the_overview_shows_the_sign_in_tab() {
+        let mut tabs = Tabs::new(0);
+        let mut overview = true;
+        show_in_front(&mut tabs, &mut overview, "Work", 1);
+        assert!(!overview);
+        let front = &tabs.items()[tabs.active()];
+        assert_eq!((front.title.as_str(), front.pane), ("Sign in: Work", 1));
     }
 }
