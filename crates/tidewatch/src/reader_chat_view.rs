@@ -50,7 +50,7 @@ pub(crate) const AVATAR_GAP: f32 = 12.0;
 /// Where the agent's text starts, beside its face.
 pub(crate) const TEXT_LEFT: f32 = AVATAR + AVATAR_GAP;
 pub(crate) const META_H: f32 = 16.0;
-const QUEUED_OPACITY: f32 = 0.55;
+const QUEUED_OPACITY: f32 = 0.75;
 const QUEUED_SPIN: f32 = 11.0;
 const QUEUED_GAP: f32 = 6.0;
 pub(crate) const META_GAP: f32 = 6.0;

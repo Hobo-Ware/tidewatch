@@ -141,7 +141,7 @@ const MODES: [(PrMode, &str); 3] =
 
 fn mode_help(mode: PrMode) -> &'static str {
     match mode {
-        PrMode::Ask => "Ask me shows a card with one button.",
+        PrMode::Ask => "Ask me shows a card and does nothing until you click.",
         PrMode::Auto => {
             "Auto does the ticked jobs by itself, only when the agent is idle, at most 3 times per PR. It tells the agent each time."
         }
@@ -286,10 +286,14 @@ fn popover(chip: &Response, strip: &Strip<'_>) -> Option<Action> {
                         .color(brand::soft()),
                 );
                 ui.label(
-                    egui::RichText::new("AUTO MAY")
-                        .size(TEXT_TAG)
-                        .extra_letter_spacing(0.8)
-                        .color(brand::faint()),
+                    egui::RichText::new(if policy.mode == PrMode::Auto {
+                        "AUTO DOES"
+                    } else {
+                        "WHEN SET TO AUTO"
+                    })
+                    .size(TEXT_TAG)
+                    .extra_letter_spacing(0.8)
+                    .color(brand::faint()),
                 );
                 for job in JOBS {
                     let on = policy.allows(job.which);

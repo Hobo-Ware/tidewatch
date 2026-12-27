@@ -199,7 +199,7 @@ impl Supervisor {
     }
 
     /// The owner-facing line under the name: `up 2h 14m · :3309`, `restarting in 4s`,
-    /// `gave up after 5 crashes, Start to try again`, `stopped`.
+    /// `crashed 5 times, press Start`, `stopped`.
     #[must_use]
     pub fn line(&self, now: f64, port: Option<u16>) -> String {
         match self.state {
@@ -213,7 +213,7 @@ impl Supervisor {
                 format!("restarting in {}", duration_text((until - now).max(0.0).ceil()))
             }
             State::Crashed { .. } => {
-                format!("gave up after {GIVE_UP_EXITS} crashes, Start to try again")
+                format!("crashed {GIVE_UP_EXITS} times, press Start")
             }
             State::Stopped => "stopped".to_owned(),
         }
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(sup.line(197.0, None), "restarting in 4s");
         assert_eq!(sup.line(200.2, None), "restarting in 1s");
         let crashed = Supervisor { state: State::Crashed { exit: 2, at: 1.0 }, ..sup };
-        assert_eq!(crashed.line(5.0, None), "gave up after 5 crashes, Start to try again");
+        assert_eq!(crashed.line(5.0, None), "crashed 5 times, press Start");
     }
 
     #[test]

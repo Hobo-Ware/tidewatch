@@ -10,7 +10,7 @@ use crate::brand;
 use crate::overview::{Row, ask_button, fmt_elapsed, idle_line, needs_line};
 use crate::overview_agents::{Lane, lead_of, progress_text};
 
-const PICK_CHARS: usize = 36;
+const PICK_CHARS: usize = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Group {
@@ -212,6 +212,19 @@ mod tests {
             .map(|(n, (label, main))| Pick::new(label, PickDoes::Option(n), *main))
             .collect();
         assert_eq!(card.picks, want);
+    }
+
+    #[test]
+    fn an_answer_of_a_usual_length_is_never_cut() {
+        let long = "Keep the new loss and rerun the whole benchmark";
+        let asking = WORKING.replace(
+            "## Checklist",
+            &format!(
+                "## Needs you\n- Which loss? -- why -- options: {long}* | Neither\n\n## Checklist"
+            ),
+        );
+        let card = card(&row(AgentStatus::NeedsYou(Reason::Question), &asking), Group::Needs);
+        assert_eq!((card.picks[0].label.as_str(), &card.picks[0].whole), (long, &None));
     }
 
     #[test]

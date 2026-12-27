@@ -28,7 +28,7 @@ pub(crate) fn card(ui: &mut Ui, github: GithubPrefs) -> Option<GithubPrefs> {
         let picked = settings_ui::row(
             ui,
             "When a pull request changes",
-            "Ask me shows a card with one button. Auto does the jobs switched on below by itself, only when the agent is idle, and tells the agent. A tab can change it from its PR strip.",
+            "Ask me shows a card and does nothing until you click. Auto does the jobs switched on below by itself, only when the agent is idle, and tells the agent. A tab can change it from its PR strip.",
             Control::new(settings_ui::inline_width(ui, &labels), 28.0),
             |ui| settings_ui::pick(ui, "github-mode", &labels, active),
         );
