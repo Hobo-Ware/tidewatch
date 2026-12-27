@@ -34,12 +34,15 @@ impl Tidewatch {
             (tab.id, agent.map(|agent| agent.run.status()))
         }));
         for tab in hearing {
+            if self.flow.outbox.withdraw(tab, Reason::Away) {
+                continue;
+            }
             let wakes = self
                 .tabs
                 .agent(tab)
                 .is_some_and(|agent| support::of(&agent.run.agent_id).wakes_itself.yes());
             let (text, because) = told(self.away.is_away(), wakes);
-            let send = Send::by_hand(&text, Reason::Away, because);
+            let send = Send::by_hand(&text, Reason::Away, because).patient();
             flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now);
         }
     }
