@@ -252,7 +252,7 @@ impl Tidewatch {
                 Err(message) => {
                     self.show_toast(format!("Could not close the tab: {message}"), ctx);
                     if let Some(tab) = self.tabs.get_mut(tab) {
-                        tab.pane.remove_failed(message);
+                        tab.pane.remove_refused(message, |dir| crate::pty::spawn_shell(ctx, dir));
                     }
                 }
             },

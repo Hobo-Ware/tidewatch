@@ -199,6 +199,7 @@ impl Tidewatch {
             if reader_on || !leads { Vec::new() } else { self.take_dev_wheel(ui.ctx(), now) };
         let mut copied = false;
         let mut mouse_pasted = None;
+        let mut start_again = false;
         let Some(found) = self.tabs.get_mut(active_id) else { return };
         let Pane { body, agent, .. } = &mut found.pane;
         match body {
@@ -281,6 +282,7 @@ impl Tidewatch {
                             egui::pos2(area.right(), bottom),
                         );
                         if stopped_view::show(ui, band) {
+                            start_again = agent.resume_line.is_none();
                             reader_glue::resume_in(term, agent, now);
                         }
                         above = Some(band);
@@ -300,6 +302,9 @@ impl Tidewatch {
             }
             Body::Removing => status_message(ui, area, "Removing worktree...", brand::muted()),
             Body::Failed(message) => status_message(ui, area, message, brand::red()),
+        }
+        if start_again {
+            self.restart_agent(active_id, ui.ctx());
         }
         self.drop_if_single(active_id);
         self.bell.paint(ui, area, now);

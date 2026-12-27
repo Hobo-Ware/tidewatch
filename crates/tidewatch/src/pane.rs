@@ -250,6 +250,21 @@ impl<T> Pane<T> {
     pub(crate) fn remove_failed(&mut self, message: String) {
         self.body = Body::Failed(message);
     }
+
+    /// A removal refused after the shell was stopped: an agent whose worktree is still there gets a
+    /// new shell and offers Resume, so it keeps its session and is saved as an agent tab.
+    pub(crate) fn remove_refused(&mut self, message: String, shell: impl FnOnce(&Path) -> T) {
+        let dir = self.worktree.as_ref().map(|worktree| worktree.path.as_path());
+        match (&mut self.agent, dir.filter(|dir| dir.is_dir())) {
+            (Some(agent), Some(dir)) if agent.launched.is_some() => {
+                agent.run.hosted_by_shell();
+                agent.resume_line = None;
+                agent.resume_note = None;
+                self.body = Body::Shell(shell(dir));
+            }
+            _ => self.remove_failed(message),
+        }
+    }
 }
 
 /// Titles of the tabs of the visible repo that run an agent straight in the shared folder (the
@@ -648,6 +663,31 @@ mod tests {
         pane.remove_failed("locked".into());
         assert!(matches!(&pane.body, Body::Failed(m) if m == "locked"));
         assert_eq!(pane.begin_remove(), Some((None, worktree())));
+    }
+
+    #[test]
+    fn a_refused_removal_keeps_the_agent_session_and_gives_its_tab_a_shell_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut tabs, id) = tabs_with_creating();
+        finish_open(&mut tabs, id, Ok(opened(Some(started(&[])))), 0.0, |_, _| 6);
+        let pane = &mut tabs.get_mut(id).unwrap().pane;
+        pane.worktree.as_mut().unwrap().path = dir.path().to_path_buf();
+        pane.begin_remove();
+        pane.remove_refused("2 uncommitted files".into(), |_| 9);
+        assert_eq!(shell_of(pane), Some(9));
+        let agent = pane.agent.as_mut().unwrap();
+        agent.run.refresh(1.0);
+        assert_eq!(agent.run.status(), &AgentStatus::Stopped);
+        let saved = crate::session_save::saved_tab(tabs.get(id).unwrap(), dir.path());
+        assert!(matches!(saved, Some(tidewatch_core::session::SavedTab::Agent(_))));
+    }
+
+    #[test]
+    fn a_refused_removal_of_a_worktree_that_is_gone_stays_an_error() {
+        let mut pane = Pane { body: Body::Shell(3), worktree: Some(worktree()), agent: None };
+        pane.begin_remove();
+        pane.remove_refused("locked".into(), |_| 9);
+        assert!(matches!(&pane.body, Body::Failed(m) if m == "locked"));
     }
 
     #[test]
