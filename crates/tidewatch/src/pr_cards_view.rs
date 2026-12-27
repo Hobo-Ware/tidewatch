@@ -56,11 +56,14 @@ impl<'a> Data<'a> {
             || self.handling == Handling::Paused
     }
 
-    /// The chat header's button: what the newest open card asks for, or that it was asked.
+    /// The chat header's button: what the newest open card asks for, or that the agent has an ask
+    /// it has not finished with.
     pub(crate) fn next(&self) -> Option<Next> {
         let context = self.context();
         let last = self.cards().last();
-        if let Some(card) = last
+        if self.watch.cards.fixing
+            && let Some(card) = last
+            && !card.handled
             && let Body::Sent { headline, .. } = &card.body
         {
             let text = format!("Asked {}", model::age(self.now_ms, card.at_ms));
