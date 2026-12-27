@@ -552,7 +552,11 @@ fn a_card_whose_message_waits_for_the_first_send_says_so() {
 
 fn handled(handling: Handling, bodies: Vec<Body>, pending: &[Pending]) -> Model {
     let last = bodies.len() - 1;
+    let gone = pr_prompt::ask_of(&bodies[last]).filter(|_| pending.is_empty());
     let mut cards = cards_of(bodies);
+    if let Some((ask, _)) = gone {
+        cards.add(1_000, sent(ask.tag));
+    }
     cards.seen = Some(Seen { conflicting: true, ..Seen::default() });
     let context = Context {
         handling,
@@ -731,5 +735,34 @@ fn an_asked_card_keeps_its_other_buttons() {
             panic!("no card")
         };
         assert_eq!(labels(&model), want, "{body:?}");
+    }
+}
+
+fn sent(tag: &str) -> Body {
+    Body::Sent {
+        via: Via::Auto,
+        tag: tag.to_owned(),
+        headline: "h".into(),
+        extra_lines: 0,
+        text: "t".into(),
+    }
+}
+
+#[test]
+fn a_card_in_auto_says_sent_only_when_its_message_went_and_offers_the_ask_otherwise() {
+    let cases = [
+        (vec![failed()], "Auto is on for this tab", true),
+        (vec![failed(), sent("Review")], "Auto is on for this tab", true),
+        (vec![failed(), sent("CI failure")], "Sent to Builder", false),
+    ];
+    for handling in [Handling::Answers, Handling::Agent] {
+        for (bodies, note, offers) in cases.clone() {
+            let cards = cards_of(bodies.clone());
+            let context = Context { handling, ..context(&cards, PrMode::Auto) };
+            let Some(Look::Card(model)) = look(0, context) else { panic!("no card") };
+            assert_eq!(model.note.as_deref(), Some(note), "{handling:?} {bodies:?}");
+            let asked = model.buttons.iter().any(|b| matches!(b.action, CardAction::Ask(_)));
+            assert_eq!(asked, offers, "{handling:?} {bodies:?}");
+        }
     }
 }

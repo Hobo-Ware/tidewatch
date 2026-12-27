@@ -195,7 +195,7 @@ fn merged_buttons(cleanup: &Cleanup, busy: Busy, card: u64) -> Vec<Button> {
 pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
     let card = context.cards.cards().get(index)?;
     let current = context.cards.is_current(index);
-    let hands_off = context.hands_off(&card.body);
+    let hands_off = context.hands_off(index, &card.body);
     let offers = current && !hands_off;
     let asks = offers && !card.asked;
     let model = |icon, ink, title: String, sub: String| Model {
@@ -279,7 +279,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 if let Some(run) = jobs.iter().find(|job| !job.passed).and_then(|job| job.run_id) {
                     m.buttons.push(quiet("Re-run", CardAction::Rerun(run)));
                 }
-                m.note = Some(note_of(&context, &card.body));
+                m.note = Some(note_of(&context, &card.body, hands_off));
             }
             Look::Card(m)
         }
@@ -326,7 +326,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 m.buttons.push(quiet("Open as notes", CardAction::OpenNotes));
             }
             if current {
-                m.note = Some(note_of(&context, &card.body));
+                m.note = Some(note_of(&context, &card.body, hands_off));
             }
             Look::Card(m)
         }
@@ -347,7 +347,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 m.buttons.push(open("Reply myself", page));
             }
             if current && (hands_off || (offers && withheld(&context, &card.body))) {
-                m.note = Some(note_of(&context, &card.body));
+                m.note = Some(note_of(&context, &card.body, hands_off));
             }
             Look::Card(m)
         }
@@ -362,7 +362,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 m.buttons.push(ask("resolve"));
             }
             if current {
-                m.note = Some(note_of(&context, &card.body));
+                m.note = Some(note_of(&context, &card.body, hands_off));
             }
             Look::Card(m)
         }
@@ -436,27 +436,43 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
 }
 
 impl Context<'_> {
-    /// The agent answers this card on its own, so it offers the owner nothing to ask: Auto is on
-    /// and has sends left, and the card's kind is one the tab's tick boxes hand over.
-    fn hands_off(&self, body: &Body) -> bool {
-        self.handling != Handling::Owner && pr_prompt::wanted(&self.policy, body)
+    /// The agent answers this card on its own, so it offers the owner nothing to ask: Auto takes
+    /// its kind, and the message waits, has gone or is paused at the cap.
+    fn hands_off(&self, index: usize, body: &Body) -> bool {
+        self.handling != Handling::Owner
+            && pr_prompt::wanted(&self.policy, body)
+            && (self.handling == Handling::Paused
+                || self.waiting(body).is_some()
+                || self.sent_after(index, body))
+    }
+
+    fn waiting(&self, body: &Body) -> Option<&Pending> {
+        let (ask, _) = pr_prompt::ask_of(body)?;
+        self.pending.iter().find(|pending| pending.message.ask.tag == ask.tag)
+    }
+
+    fn sent_after(&self, index: usize, body: &Body) -> bool {
+        let Some((ask, _)) = pr_prompt::ask_of(body) else { return false };
+        self.cards
+            .cards()
+            .iter()
+            .skip(index + 1)
+            .any(|card| matches!(&card.body, Body::Sent { tag, .. } if tag == ask.tag))
     }
 }
 
 /// The quiet line at the right of a card's buttons: what Auto does with it.
-fn note_of(context: &Context<'_>, body: &Body) -> String {
+fn note_of(context: &Context<'_>, body: &Body, hands_off: bool) -> String {
     if withheld(context, body) {
         return UNTRUSTED_NOTE.to_owned();
     }
-    if !context.hands_off(body) {
+    if !hands_off {
         return auto_note(context.mode).to_owned();
     }
     if context.handling == Handling::Paused {
         return format!("Auto paused after {} sends", budget(true));
     }
-    let waiting = pr_prompt::ask_of(body)
-        .and_then(|(ask, _)| context.pending.iter().find(|p| p.message.ask.tag == ask.tag));
-    match waiting {
+    match context.waiting(body) {
         Some(pending) if pending.confirm => "Waiting for you to send it".to_owned(),
         Some(_) => format!("Queued for {}", context.profile),
         None => format!("Sent to {}", context.profile),
