@@ -293,9 +293,8 @@ impl Host {
                 }
                 Done::Committed { tab, found } => {
                     let Some(watch) = self.tabs.get_mut(&tab) else { continue };
-                    let outs =
-                        if watch.committed(found, now_ms) { vec![Out::Save] } else { vec![] };
-                    (tab, outs)
+                    watch.committed(found, now_ms);
+                    (tab, vec![Out::Save])
                 }
                 Done::AfterMerge { tab, commits } => {
                     let Some(watch) = self.tabs.get_mut(&tab) else { continue };

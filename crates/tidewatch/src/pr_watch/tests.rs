@@ -1301,3 +1301,76 @@ fn a_close_is_told_and_never_pasted_into_an_agent_that_waits_on_you() {
     };
     assert_eq!(tag, "Closed");
 }
+
+fn header(watch: &Watch) -> Option<crate::next_step::Next> {
+    let default = GithubPrefs::default();
+    crate::pr_cards_view::Data {
+        watch,
+        profile: "Builder",
+        handling: watch.handling(default),
+        policy: watch.policy(default),
+        now_ms: 300_000_000,
+    }
+    .next()
+}
+
+fn header_label(watch: &Watch) -> String {
+    match header(watch) {
+        Some(crate::next_step::Next::Button { label, .. }) => label,
+        Some(crate::next_step::Next::Said { text, .. }) => text,
+        None => String::new(),
+    }
+}
+
+fn card_id(watch: &Watch, of: fn(&Body) -> bool) -> u64 {
+    watch.cards.cards().iter().find(|card| of(&card.body)).expect("the card").id
+}
+
+fn with_news(body: Body) -> Watch {
+    let mut watch = ready(Some(42));
+    watch.observe(&AgentStatus::Done);
+    watch.look_started();
+    watch.polled(Ok(polled(vec![body], false, false)), GithubPrefs::default(), "t", 5.0, 9_000);
+    watch
+}
+
+#[test]
+fn the_header_says_asked_only_until_the_agent_finishes_with_the_ask() {
+    let mut watch = with_news(failed());
+    let id = card_id(&watch, |body| matches!(body, Body::ChecksFailed { .. }));
+    watch.ask(id, 6.0, 10_000).unwrap();
+    assert!(header_label(&watch).starts_with("Asked "), "{}", header_label(&watch));
+    watch.observe(&AgentStatus::Working);
+    watch.observe(&AgentStatus::Done);
+    watch.committed(None, 11_000);
+    assert!(!header_label(&watch).starts_with("Asked "), "{}", header_label(&watch));
+}
+
+#[test]
+fn an_ask_saved_open_is_settled_by_an_agent_at_rest_after_a_restart() {
+    let mut watch = with_news(failed());
+    let id = card_id(&watch, |body| matches!(body, Body::ChecksFailed { .. }));
+    watch.ask(id, 6.0, 10_000).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pr_cards.json");
+    watch.cards.save(&file).unwrap();
+    let mut restarted = Watch::new(file.clone());
+    assert!(restarted.take_load());
+    restarted.observe(&AgentStatus::Done);
+    restarted.loaded(Cards::load(&file), 0.0);
+    assert!(restarted.observe(&AgentStatus::Done), "the commit check runs for the saved ask");
+}
+
+#[test]
+fn news_that_the_pull_request_ended_is_no_ask_so_the_header_offers_clean_up() {
+    let mut watch = with_news(failed());
+    let id = card_id(&watch, |body| matches!(body, Body::ChecksFailed { .. }));
+    watch.ask(id, 6.0, 10_000).unwrap();
+    watch.look_started();
+    let merged = Body::Merged { number: 42, base: "main".into() };
+    watch.polled(Ok(polled(vec![merged], false, true)), GithubPrefs::default(), "t", 7.0, 11_000);
+    let outs = watch.flush(GithubPrefs::default(), 6.0 + crate::note_send::HOLD_SECS, 12_000);
+    assert!(outs.iter().any(|out| matches!(out, Out::Ended(_))), "{outs:?}");
+    watch.cleanup = Cleanup::Checked(safe_report());
+    assert_eq!(header_label(&watch), "Clean up");
+}

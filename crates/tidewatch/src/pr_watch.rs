@@ -304,7 +304,9 @@ impl Watch {
         first
     }
 
+    /// The agent's status is taken anew, so an ask saved as open is settled by an agent at rest.
     pub(crate) fn loaded(&mut self, cards: Cards, now: f64) {
+        self.status = AgentStatus::SettingUp;
         self.ended = cards.seen.as_ref().is_some_and(|seen| seen.ended);
         self.cards = cards;
         self.cards.drop_noise();
@@ -679,7 +681,7 @@ impl Watch {
         }
         let Some(text) = self.ending.take() else { return Vec::new() };
         let tag = if self.closed() { "Closed" } else { "Merged" };
-        self.cards.add(
+        let news = self.cards.add(
             now_ms,
             Body::Sent {
                 via: Via::Auto,
@@ -689,6 +691,7 @@ impl Watch {
                 text: text.clone(),
             },
         );
+        self.cards.handle(news);
         self.hold_until = Some(now + HOLD_SECS);
         self.own_turn = OwnTurn::Due;
         vec![Out::Ended(text), Out::Save]
