@@ -32,7 +32,6 @@ const NAME_FONT: f32 = 15.0;
 const NAME_ROOM: f32 = 170.0;
 /// What the pull request's chip needs at its shortest, `#1234` and its arrow.
 const CHIP_ROOM: f32 = 92.0;
-const MIN_QUIET: f32 = 36.0;
 const VIEWS: [(Icon, &str); 2] =
     [(Icon::Reader, "Chat"), (Icon::Terminal, "The agent's own terminal")];
 
@@ -257,6 +256,19 @@ fn show_next(ui: &mut Ui, (right, y): (f32, f32), room: f32, next: &Next) -> (f3
     }
 }
 
+/// As many of `parts` as fit in `room`, from the first; `None` when not even that one does.
+fn whole_parts(
+    painter: &egui::Painter,
+    parts: &[&str],
+    room: f32,
+) -> Option<std::sync::Arc<egui::Galley>> {
+    let laid_out = |count: usize| {
+        let text = parts[..count].join(" \u{b7} ");
+        painter.layout_no_wrap(text, body(FACT_FONT), brand::muted())
+    };
+    (1..=parts.len()).rev().map(laid_out).find(|galley| galley.size().x <= room)
+}
+
 /// The state, why it waits and who runs the tab in one quiet line, with the whole of it on hover.
 /// Returns where it ends.
 fn quiet_text(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, line: &Line, right: f32) -> f32 {
@@ -266,12 +278,9 @@ fn quiet_text(ui: &Ui, painter: &egui::Painter, at: egui::Pos2, line: &Line, rig
         .flatten()
         .filter(|part| !part.is_empty())
         .collect();
-    let room = right - at.x;
-    if room < MIN_QUIET {
+    let Some(words) = whole_parts(painter, &said, right - at.x) else {
         return at.x;
-    }
-    let text = said.join(" \u{b7} ");
-    let words = ellipsized(painter, &text, body(FACT_FONT), brand::muted(), room);
+    };
     let rect = Rect::from_min_size(pos2(at.x, at.y - words.size().y / 2.0), words.size());
     painter.galley(rect.min, words, brand::muted());
     let tip = format!("{}\n{}", line.label, line.who);
@@ -514,6 +523,19 @@ mod tests {
     fn the_branch_names_where_it_forked_from() {
         assert_eq!(place("agent/sunny-reef", Some("main")), "agent/sunny-reef from main");
         assert_eq!(place("agent/sunny-reef", None), "agent/sunny-reef");
+    }
+
+    #[test]
+    fn the_quiet_line_drops_whole_parts_instead_of_ending_in_a_stub() {
+        let ctx = crate::fonts::test_context();
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let parts = ["Done", "Claude Code"];
+            let wide = whole_parts(ui.painter(), &parts, 400.0).unwrap();
+            assert_eq!(wide.text(), "Done \u{b7} Claude Code");
+            let tight = whole_parts(ui.painter(), &parts, wide.size().x - 1.0).unwrap();
+            assert_eq!((tight.text(), tight.elided), ("Done", false));
+            assert!(whole_parts(ui.painter(), &parts, tight.size().x - 1.0).is_none());
+        });
     }
 
     #[test]
