@@ -61,7 +61,7 @@ use crate::review::ReviewFacts;
 use crate::review_row_view;
 use crate::review_view::{self, ReviewAction};
 use crate::screen_kit::{Size, body, primary_button, quiet_button};
-use crate::send_line::{SendLine, is_command};
+use crate::send_line::{SendLine, Until, is_command};
 use crate::slash::Entry as SlashEntry;
 use crate::subagents_view;
 use crate::tidewatch_view::{self, Click, Clicked};
@@ -816,7 +816,11 @@ pub(crate) fn show(
         } else if reason.is_some() {
             "Held by Tidewatch \u{b7} sent when the agent is running again"
         } else {
-            "Held by Tidewatch \u{b7} sent as soon as the agent is free"
+            match state.line.items()[0].until {
+                Until::Free => "Held by Tidewatch \u{b7} sent as soon as the agent is free",
+                Until::TurnEnds => "Held by Tidewatch \u{b7} sent when the agent's turn ends",
+                Until::Owner => "Kept from before the restart \u{b7} sent when you press Send now",
+            }
         };
         let shown = held_view::Shown {
             items: state.line.items(),
