@@ -173,8 +173,7 @@ impl Tidewatch {
         }
     }
 
-    /// Takes what agents reported, feeds terminal signals into every agent tab's status and
-    /// notifies for changes while the window is away.
+    /// Takes what agents reported and feeds terminal signals into every agent tab's status.
     pub(super) fn drive_agents(&mut self, ctx: &egui::Context, now: f64) {
         let now_ms = wall_ms() as i64;
         self.panel.sync(&self.tabs, ctx);
@@ -199,11 +198,9 @@ impl Tidewatch {
                 self.follow(follow, ctx);
             }
         }
-        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
-        let away = notify::window_is_away(focused, minimized);
+        let minimized = ctx.input(|i| i.viewport().minimized);
         self.panel.collect(&mut self.tabs, now, now_ms);
-        let polled =
-            agent_frame::poll(&mut self.tabs, TermSnapshot::of, &mut self.notifier, away, now);
+        let polled = agent_frame::poll(&mut self.tabs, TermSnapshot::of, &mut self.notifier, now);
         agent_frame::watch_steps(
             &mut self.tabs,
             |term: &PtyTerm| crate::long_step::Screen::of(&term.grid_snapshot()),
@@ -240,6 +237,13 @@ impl Tidewatch {
             request_wake(ctx, (at - now).max(0.0));
         }
         schedule(ctx, polled.wake, now, minimized == Some(true));
+    }
+
+    /// Notifies for this frame's status changes while the window is away.
+    pub(super) fn announce_changes(&mut self, ctx: &egui::Context, now: f64) {
+        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+        let away = notify::window_is_away(focused, minimized);
+        agent_frame::announce(&self.tabs, &mut self.notifier, away, now);
     }
 }
 

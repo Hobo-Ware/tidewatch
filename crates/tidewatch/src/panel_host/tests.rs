@@ -63,7 +63,7 @@ fn tone(tabs: &Tabs<Pane<u32>>) -> Tone {
 fn poll(tabs: &mut Tabs<Pane<u32>>, now: f64) {
     let quiet = |_: &u32| TermSnapshot::default();
     let mut notifier = Notifier::new(|_| {});
-    agent_frame::poll(tabs, quiet, &mut notifier, false, now);
+    agent_frame::poll(tabs, quiet, &mut notifier, now);
 }
 
 fn timed(fact: Fact, ts_ms: i64) -> Timed {
@@ -123,7 +123,7 @@ fn an_esc_claude_reports_only_by_its_title_ends_the_turn_for_the_tab_and_its_pan
     let mut look = |tabs: &mut Tabs<Pane<u32>>, title: &str, now: f64| {
         host.collect(tabs, now, (now * 1000.0) as i64);
         let seen = |_: &u32| snapshot(true, title);
-        agent_frame::poll(tabs, seen, &mut Notifier::new(|_| {}), false, now);
+        agent_frame::poll(tabs, seen, &mut Notifier::new(|_| {}), now);
         let panel = host.view(id, (now * 1000.0) as i64).map(|view| view.tone);
         (tone(tabs), panel)
     };

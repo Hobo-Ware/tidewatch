@@ -202,7 +202,6 @@ pub(crate) fn poll<T>(
     tabs: &mut Tabs<Pane<T>>,
     snapshot: impl Fn(&T) -> TermSnapshot,
     notifier: &mut Notifier,
-    away: bool,
     now: f64,
 ) -> Polled {
     let mut wake = Wake::default();
@@ -224,8 +223,7 @@ pub(crate) fn poll<T>(
             eprintln!("tidewatch: status fallback tab={} rule={rule} {status:?}", tab.id);
         }
         if let Some(change) = change {
-            let label = crate::tab_title::of_agent(agent, &tab.title).1;
-            notifier.offer(tab.id, &label, &change, agent.run.detail(), away, now);
+            notifier.hold(tab.id, change.clone());
             changes.push((tab.id, change));
         }
         if status_view::is_animated(agent.run.shown_tone()) {
@@ -236,6 +234,17 @@ pub(crate) fn poll<T>(
         }
     }
     Polled { wake, changes, seen: looked }
+}
+
+/// Sends the notices for this frame's status changes. Runs once the reports were weighed, so a
+/// notice says what the sidebar says.
+pub(crate) fn announce<T>(tabs: &Tabs<Pane<T>>, notifier: &mut Notifier, away: bool, now: f64) {
+    for (id, change) in notifier.take_held() {
+        let Some((tab, agent)) = tabs.get(id).zip(tabs.agent(id)) else { continue };
+        let label = crate::tab_title::of_agent(agent, &tab.title).1;
+        let shown = agent.run.shown_tone();
+        notifier.offer(id, &label, &change, shown, agent.run.detail(), away, now);
+    }
 }
 
 /// Reads the screen of each agent with an open call for new output, at most every ten seconds and
@@ -381,7 +390,7 @@ mod tests {
         let quiet = |_: &u32| TermSnapshot::default();
         let (mut tabs, id) = tabs_with_agent();
         let (mut notifier, _) = recording_notifier();
-        poll(&mut tabs, quiet, &mut notifier, false, 1.0);
+        poll(&mut tabs, quiet, &mut notifier, 1.0);
         assert_eq!(
             route(&mut tabs, hook(id, HookKind::TurnStarted, None), 2.0),
             Some(Follow::TurnStarted { tab: id }),
@@ -389,7 +398,7 @@ mod tests {
         );
         let prompt = hook(id, HookKind::PermissionNeeded, Some("Bash: touch hello.txt"));
         assert_eq!(route(&mut tabs, prompt, 3.0), None);
-        poll(&mut tabs, quiet, &mut notifier, false, 3.0);
+        poll(&mut tabs, quiet, &mut notifier, 3.0);
         assert_eq!(tones(&tabs), [Tone::Needs]);
         assert_eq!(route(&mut tabs, hook(99, HookKind::TurnDone, None), 4.0), None);
         assert_eq!(route(&mut tabs, hook(0, HookKind::TurnDone, None), 4.0), None);
@@ -402,7 +411,7 @@ mod tests {
         let (mut notifier, _) = recording_notifier();
         tabs.agent_mut(id).unwrap().run.await_report();
         let quiet_at = tidewatch_core::status::STATUS_QUIET_SECS;
-        poll(&mut tabs, quiet, &mut notifier, false, quiet_at);
+        poll(&mut tabs, quiet, &mut notifier, quiet_at);
         assert_eq!(tones(&tabs), [Tone::Done]);
         let status = |tabs: &Tabs<Pane<u32>>| {
             let tab = tabs.get(id).unwrap();
@@ -450,7 +459,7 @@ mod tests {
         let (mut tabs, id) = tabs_with_agent();
         let (mut notifier, _) = recording_notifier();
         route(&mut tabs, hook(id, HookKind::TurnStarted, None), 1.0);
-        poll(&mut tabs, quiet, &mut notifier, false, 1.0);
+        poll(&mut tabs, quiet, &mut notifier, 1.0);
         assert_eq!(tones(&tabs), [Tone::Working]);
         let (sender, _receiver) = std::sync::mpsc::channel();
         let question = tidewatch_core::question::Question {
@@ -469,7 +478,7 @@ mod tests {
             },
         };
         assert_eq!(route(&mut tabs, message, 2.0), None);
-        poll(&mut tabs, quiet, &mut notifier, false, 2.0);
+        poll(&mut tabs, quiet, &mut notifier, 2.0);
         assert_eq!(tones(&tabs), [Tone::Needs]);
         let agent = tabs.get_mut(id).unwrap().pane.agent.as_ref().unwrap();
         assert!(agent.reader.rows.pending_question().is_some());
@@ -546,19 +555,39 @@ mod tests {
         let quiet = |_: &u32| TermSnapshot::default();
         let (mut tabs, id) = tabs_with_agent();
         let (mut notifier, sent) = recording_notifier();
-        poll(&mut tabs, quiet, &mut notifier, true, 1.0);
+        poll(&mut tabs, quiet, &mut notifier, 1.0);
+        announce(&tabs, &mut notifier, true, 1.0);
         route(&mut tabs, hook(id, HookKind::PermissionNeeded, Some("Bash: touch hello.txt")), 2.0);
-        poll(&mut tabs, quiet, &mut notifier, false, 2.0);
+        poll(&mut tabs, quiet, &mut notifier, 2.0);
+        announce(&tabs, &mut notifier, false, 2.0);
         assert_eq!(*sent.lock().unwrap(), Vec::<String>::new());
 
         let (mut tabs, id) = tabs_with_agent();
-        poll(&mut tabs, quiet, &mut notifier, true, 1.0);
+        poll(&mut tabs, quiet, &mut notifier, 1.0);
+        announce(&tabs, &mut notifier, true, 1.0);
         route(&mut tabs, hook(id, HookKind::PermissionNeeded, Some("Bash: touch hello.txt")), 2.0);
-        poll(&mut tabs, quiet, &mut notifier, true, 2.0);
+        poll(&mut tabs, quiet, &mut notifier, 2.0);
+        announce(&tabs, &mut notifier, true, 2.0);
         assert_eq!(
             *sent.lock().unwrap(),
             ["brave-otter needs you (wants permission)\nBash: touch hello.txt"]
         );
+    }
+
+    #[test]
+    fn a_notice_reads_the_report_weighed_after_the_turn_ended() {
+        let quiet = |_: &u32| TermSnapshot::default();
+        let (mut tabs, id) = tabs_with_agent();
+        let (mut notifier, sent) = recording_notifier();
+        route(&mut tabs, hook(id, HookKind::TurnStarted, None), 1.0);
+        poll(&mut tabs, quiet, &mut notifier, 1.0);
+        announce(&tabs, &mut notifier, true, 1.0);
+        route(&mut tabs, hook(id, HookKind::TurnDone, None), 2.0);
+        poll(&mut tabs, quiet, &mut notifier, 2.0);
+        let reported = tidewatch_core::progress::State::NeedsYou;
+        tabs.agent_mut(id).unwrap().run.set_reported(Some(reported));
+        announce(&tabs, &mut notifier, true, 2.0);
+        assert_eq!(*sent.lock().unwrap(), ["brave-otter needs you"]);
     }
 
     #[test]
@@ -570,7 +599,7 @@ mod tests {
             activity: true,
             ..Default::default()
         };
-        let wake = poll(&mut tabs, working, &mut notifier, false, 1.0).wake;
+        let wake = poll(&mut tabs, working, &mut notifier, 1.0).wake;
         assert_eq!(tones(&tabs), [Tone::Working]);
         assert!(wake.animate);
     }
@@ -580,12 +609,12 @@ mod tests {
         let quiet = |_: &u32| TermSnapshot::default();
         let (mut tabs, id) = tabs_with_agent();
         let (mut notifier, _) = recording_notifier();
-        let wake = poll(&mut tabs, quiet, &mut notifier, false, 1.0).wake;
+        let wake = poll(&mut tabs, quiet, &mut notifier, 1.0).wake;
         assert!(wake.animate);
         assert_eq!(wake.next_change, Some(tidewatch_core::status::STATUS_QUIET_SECS));
 
         route(&mut tabs, hook(id, HookKind::TurnDone, Some("done")), 2.0);
-        let wake = poll(&mut tabs, quiet, &mut notifier, false, 2.0).wake;
+        let wake = poll(&mut tabs, quiet, &mut notifier, 2.0).wake;
         assert_eq!(wake, Wake { animate: false, next_change: None });
     }
 
@@ -594,7 +623,7 @@ mod tests {
         let mut tabs: Tabs<Pane<u32>> = Tabs::new(Pane::shell(0));
         tabs.push("new worktree".into(), Pane::creating());
         let (mut notifier, _) = recording_notifier();
-        let wake = poll(&mut tabs, |_| unreachable!(), &mut notifier, true, 1.0).wake;
+        let wake = poll(&mut tabs, |_| unreachable!(), &mut notifier, 1.0).wake;
         assert_eq!(wake, Wake::default());
         assert_eq!(tones(&tabs), Vec::<Tone>::new());
     }
@@ -656,7 +685,7 @@ mod tests {
                 })
                 .token;
             let (mut notifier, _) = recording_notifier();
-            poll(&mut tabs, |_: &u32| TermSnapshot::default(), &mut notifier, false, 1.0);
+            poll(&mut tabs, |_: &u32| TermSnapshot::default(), &mut notifier, 1.0);
             assert_eq!(tones(&tabs), [Tone::Working]);
 
             let answer = post(&hooks, "/hook/claude", &token, CLAUDE_PERMISSION);
@@ -664,7 +693,7 @@ mod tests {
             let message = wait_for_message(&hooks);
             assert_eq!(message.tab_id, id);
             route(&mut tabs, message, 2.0);
-            poll(&mut tabs, |_: &u32| TermSnapshot::default(), &mut notifier, false, 2.0);
+            poll(&mut tabs, |_: &u32| TermSnapshot::default(), &mut notifier, 2.0);
             assert_eq!(tones(&tabs), [Tone::Needs]);
         }
 
@@ -724,7 +753,7 @@ mod tests {
             title: Some("claude".into()),
             ..TermSnapshot::default()
         };
-        let polled = poll(&mut tabs, seen, &mut notifier, false, 1.0);
+        let polled = poll(&mut tabs, seen, &mut notifier, 1.0);
         assert_eq!(polled.seen.len(), 1);
         assert_eq!(polled.seen[0].0, id);
         assert_eq!(polled.seen[0].1.title.as_deref(), Some("claude"));
