@@ -49,12 +49,12 @@ pub(crate) fn columns(width: f32) -> Option<(f32, f32)> {
     })
 }
 
-pub(crate) fn head(ui: &mut Ui, width: f32, (title, count): (&str, usize), ink: egui::Color32) {
+pub(crate) fn head(ui: &mut Ui, width: f32, text: String, ink: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, HEAD_H), Sense::hover());
     ui.painter().text(
         pos2(rect.left(), rect.center().y - 4.0),
         egui::Align2::LEFT_CENTER,
-        format!("{title} \u{b7} {count}"),
+        text,
         heading(TEXT_SECONDARY),
         ink,
     );
