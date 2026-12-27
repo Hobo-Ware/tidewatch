@@ -197,7 +197,7 @@ impl Tidewatch {
                 time: ctx.input(|i| i.time),
                 animate: ctx.input(|i| i.viewport().focused.unwrap_or(true)),
                 first: self.new_tab_prefs.right_panel.into(),
-                shown: agent.and_then(|agent| agent.run.reported()),
+                shown: agent.and_then(|agent| agent.run.plan_state()),
                 links,
                 link_live: self.link_live.live(),
                 link_alerts: self.link_live.alerts(active_id),

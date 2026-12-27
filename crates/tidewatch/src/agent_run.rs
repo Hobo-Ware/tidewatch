@@ -531,6 +531,7 @@ impl AgentRun {
         self.reported = reported;
     }
 
+    #[cfg(test)]
     pub(crate) fn reported(&self) -> Option<State> {
         self.reported
     }
@@ -538,6 +539,11 @@ impl AgentRun {
     /// The one tone every screen shows for this tab.
     pub(crate) fn shown_tone(&self) -> Tone {
         Tone::shown(&self.status, self.reported)
+    }
+
+    /// The state the plan names: the report's, unless the agent stands at a prompt right now.
+    pub(crate) fn plan_state(&self) -> Option<State> {
+        if self.shown_tone() == Tone::Needs { Some(State::NeedsYou) } else { self.reported }
     }
 
     pub(crate) fn set_goal(&mut self, goal: Option<&str>) {
@@ -1048,6 +1054,16 @@ mod tests {
             run.report.finding,
             Some(Finding { file: "src/b.rs".into(), line: 9, blocking: false, text: "y".into() })
         );
+    }
+
+    #[test]
+    fn the_plan_says_needs_you_while_the_agent_stands_at_a_prompt_and_its_report_says_working() {
+        let mut run = running(0.0);
+        run.set_reported(Some(State::Working));
+        run.status = AgentStatus::Working;
+        assert_eq!(run.plan_state(), Some(State::Working));
+        run.status = AgentStatus::NeedsYou(Reason::Permission);
+        assert_eq!(run.plan_state(), Some(State::NeedsYou));
     }
 
     #[test]
