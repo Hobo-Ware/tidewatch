@@ -288,7 +288,8 @@ mod tests {
     use tidewatch_core::status::AgentStatus;
 
     fn candidate(id: u64, status: AgentStatus) -> Candidate {
-        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status, repo: None }
+        let tone = tidewatch_core::panel_view::Tone::of(&status);
+        Candidate { id, name: format!("tab-{id}"), kind: Kind::Agent, status, tone, repo: None }
     }
 
     struct Harness {

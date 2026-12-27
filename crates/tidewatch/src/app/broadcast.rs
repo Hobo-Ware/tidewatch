@@ -8,6 +8,7 @@ use crate::broadcast_view::{self, Outcome};
 use crate::pane::Pane;
 use crate::reader_glue;
 use crate::repo::Workspace;
+use tidewatch_core::panel_view::Tone;
 
 const DEV_OPEN_AFTER_S: f64 = 4.0;
 
@@ -43,6 +44,7 @@ impl Tidewatch {
                 name: crate::tab_title::label(tab.pane.agent.as_ref(), &tab.title),
                 kind: kind_of(&tab.pane),
                 status: reader_glue::shown_status(&tab.pane),
+                tone: tab.pane.agent.as_ref().map_or(Tone::Shell, |agent| agent.run.shown_tone()),
                 repo: several
                     .then(|| self.workspaces.get(tab.group).map(Workspace::chip_label))
                     .flatten(),
