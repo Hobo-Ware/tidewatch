@@ -33,6 +33,49 @@ pub(super) struct FrameIntent {
     pub(super) settings_action: Option<settings_view::Action>,
 }
 
+/// Gives the keyboard back to the field a palette, a dialog or Settings took it from. A field that
+/// had none, so the terminal had the keys, gets none.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum KeyboardReturn {
+    Uncovered(Option<egui::Id>),
+    Covered { held: Option<egui::Id>, theirs: Option<egui::Id> },
+    Uncovering { held: Option<egui::Id>, theirs: Option<egui::Id> },
+}
+
+impl Default for KeyboardReturn {
+    fn default() -> Self {
+        Self::Uncovered(None)
+    }
+}
+
+impl KeyboardReturn {
+    /// egui lets nothing under a closed modal take focus until a frame later, hence two steps.
+    pub(super) fn end_frame(&mut self, ctx: &egui::Context, covered: bool) {
+        let focused = ctx.memory(egui::Memory::focused);
+        *self = match (*self, covered) {
+            (Self::Uncovered(_), false) => Self::Uncovered(focused),
+            (
+                Self::Uncovered(held) | Self::Covered { held, .. } | Self::Uncovering { held, .. },
+                true,
+            ) => Self::Covered { held, theirs: focused },
+            (Self::Covered { held, theirs }, false) => {
+                ctx.request_repaint();
+                Self::Uncovering { held, theirs }
+            }
+            (Self::Uncovering { held, theirs }, false) => {
+                match held.filter(|_| focused.is_none() || focused == theirs) {
+                    Some(held) => {
+                        ctx.memory_mut(|memory| memory.request_focus(held));
+                        ctx.request_repaint();
+                        Self::Uncovered(Some(held))
+                    }
+                    None => Self::Uncovered(focused),
+                }
+            }
+        };
+    }
+}
+
 /// The dialogs that can be over the tabs.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -360,6 +403,9 @@ impl Tidewatch {
 
     pub(super) fn finish_frame(&mut self, ctx: &egui::Context, now: f64) {
         crate::screen_kit::remember_focus(ctx);
+        let active_id = self.tabs.items()[self.tabs.active()].id;
+        let covered = self.key_gate(active_id, false).modal_open();
+        self.keyboard_return.end_frame(ctx, covered);
         self.subagent_chat.end_frame();
         self.dev_session.tick(ctx, &mut self.tabs, now);
         if self.dev_session.restart_due(now) {
@@ -389,6 +435,101 @@ impl Tidewatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::composer::{self, Draft, Spec};
+    use crate::palette::Palette;
+    use crate::palette_view;
+
+    struct Screen {
+        ctx: egui::Context,
+        back: KeyboardReturn,
+        reply: String,
+        palette: Option<Palette>,
+    }
+
+    impl Screen {
+        fn frame(&mut self, events: Vec<egui::Event>, focus_reply: bool) {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::pos2(0.0, 0.0),
+                    egui::vec2(900.0, 600.0),
+                )),
+                focused: true,
+                events,
+                ..egui::RawInput::default()
+            };
+            let ctx = self.ctx.clone();
+            let _ = ctx.run_ui(raw, |ui| {
+                let mut wants = focus_reply;
+                let draft = Draft { text: &mut self.reply, focus: &mut wants, recall: None };
+                let spec = Spec {
+                    id: egui::Id::new("reply-box"),
+                    hint: "Reply",
+                    enabled: true,
+                    commands: &[],
+                    ghost: None,
+                    mode: composer::Mode::Reply,
+                    stop: false,
+                    up: None,
+                    account: None,
+                    files: None,
+                };
+                composer::show(ui, draft, &spec);
+                let Some(mut open) = self.palette.take() else { return };
+                if palette_view::show(ui.ctx(), &mut open, &[], &[]).is_none() {
+                    self.palette = Some(open);
+                }
+            });
+            self.back.end_frame(&ctx, self.palette.is_some());
+        }
+
+        fn key(&mut self, key: Key) {
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            };
+            self.frame(vec![event], false);
+        }
+
+        fn palette_then_escape_then_type(&mut self) {
+            self.palette = Some(Palette::open(""));
+            self.frame(Vec::new(), false);
+            self.frame(Vec::new(), false);
+            self.key(Key::Escape);
+            assert!(self.palette.is_none(), "Esc closes the palette");
+            for _ in 0..3 {
+                self.frame(Vec::new(), false);
+            }
+            self.frame(vec![egui::Event::Text("x".to_owned())], false);
+        }
+    }
+
+    fn screen() -> Screen {
+        let ctx = crate::fonts::test_context();
+        let mut screen =
+            Screen { ctx, back: KeyboardReturn::default(), reply: String::new(), palette: None };
+        screen.frame(Vec::new(), false);
+        screen
+    }
+
+    #[test]
+    fn the_reply_box_has_the_keyboard_again_after_the_palette_closes() {
+        let mut screen = screen();
+        screen.frame(Vec::new(), true);
+        screen.frame(Vec::new(), false);
+        screen.palette_then_escape_then_type();
+        assert_eq!(screen.reply, "x");
+    }
+
+    #[test]
+    fn closing_the_palette_takes_no_keys_from_a_terminal_in_use() {
+        let mut screen = screen();
+        screen.palette_then_escape_then_type();
+        assert_eq!(screen.reply, "");
+        assert_eq!(screen.ctx.memory(egui::Memory::focused), None);
+    }
 
     #[test]
     fn the_update_fix_confirm_keeps_the_keys_from_the_tabs_behind_it() {
