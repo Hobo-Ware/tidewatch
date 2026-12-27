@@ -11,7 +11,7 @@ use egui::{
 use tidewatch_core::permission_answer::Always;
 
 use crate::brand;
-use crate::question_view::{CARD_PAD_X, card_frame, card_header};
+use crate::question_view::{card_frame, card_header, card_width};
 use crate::reader_keys::Answer;
 use crate::reader_rows::ToolKind;
 use crate::reader_turns;
@@ -117,10 +117,6 @@ pub(crate) struct Plan {
     rules: Option<TextBox>,
     rows: Vec<Vec<Button>>,
     pub(crate) height: f32,
-}
-
-fn card_width(strip_w: f32) -> f32 {
-    strip_w - 2.0 * INSET - 2.0 * f32::from(CARD_PAD_X) - 2.0
 }
 
 struct ButtonRow {

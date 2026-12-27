@@ -143,6 +143,11 @@ fn command_label() -> &'static str {
     if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }
 }
 
+/// The room for content in a card that is as wide as the reply box under it, border included.
+pub(crate) fn card_width(strip_w: f32) -> f32 {
+    strip_w - 2.0 * INSET - 2.0 * f32::from(CARD_PAD_X) - 2.0
+}
+
 pub(crate) fn card_frame(top: i8, bottom: i8) -> Frame {
     Frame::new()
         .fill(brand::card())
@@ -727,7 +732,7 @@ pub(crate) fn live_card(
     let mut drawn = Drawn { clicked: None, field: None, sent: None };
     let mut multi_click = None;
     let inner = frame.show(&mut child, |ui| {
-        ui.set_width(width - 2.0 * f32::from(CARD_PAD_X));
+        ui.set_width(card_width(dock.width()));
         header_row(ui, live, profile);
         ui.add_space(BLOCK_GAP);
         let (headline, detail) = headlines(live.card.question(), live.why.as_deref());
@@ -1225,6 +1230,15 @@ mod tests {
         assert!(screen.live.card.is_picked(1));
         screen.frame(vec![key(Key::Num1, Modifiers::NONE)]);
         assert!(screen.live.card.is_picked(0) && !screen.live.card.is_picked(1));
+    }
+
+    #[test]
+    fn the_card_ends_where_the_reply_box_under_it_ends() {
+        let mut screen = Screen::new();
+        screen.settle();
+        let fold = screen.live.fold_at.get().expect("the fold button");
+        let card_right = fold.right() + f32::from(CARD_PAD_X);
+        assert!((card_right - (screen.width - INSET)).abs() < 0.01, "{card_right}");
     }
 
     #[test]
