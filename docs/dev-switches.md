@@ -9,7 +9,7 @@ One window for the app: `tidewatch <path>` hands the path to the running window 
 Screenshot runs open in the background: no Dock icon, never take keyboard focus from the
 developer's active window. `TIDEWATCH_BACKGROUND=1` does the same for any other dev or live-check
 run. Agents must use one of the two for every window they open.
-`TIDEWATCH_SCREENSHOT_WAIT=<seconds>` waits longer before the capture (default 1.5s).
+`TIDEWATCH_SCREENSHOT_WAIT=<seconds>` waits longer before the capture (default 1.5s). `TIDEWATCH_SCREENSHOT_FRAMES=<n>` (up to 60) saves n frames drawn one after the other as `x-001.png`, `x-002.png`, to look for flicker and jumps.
 `TIDEWATCH_DEV_WORKTREE=open|ask|delete` opens one worktree tab at startup; `ask` also shows its close
 dialog (Enter in it deletes the branch), `delete` closes it with "Delete branch". Use a throwaway repo, and a temp `HOME` (with
 `ZDOTDIR` set to it) so worktrees land in a temp `~/.tidewatch`, never in the real home.
