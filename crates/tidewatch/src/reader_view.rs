@@ -39,6 +39,7 @@ use crate::long_step::LongStep;
 use crate::long_step_view;
 use crate::move_on::{self, MoveOn};
 use crate::permission_card::{self, PermissionClick};
+use crate::pictures;
 use crate::pr_card_model::CardAction;
 use crate::pr_cards_view::{self, Data as PrData, Heights as PrHeights};
 use crate::pr_timeline::{self, Place};
@@ -352,6 +353,7 @@ impl ViewState {
         actions: &mut Vec<Action>,
     ) {
         match click {
+            (BubbleAction::SendAgain | BubbleAction::EditAndSend, text, _) if text.is_empty() => {}
             (BubbleAction::SendAgain, text, forget) => {
                 actions.push(Action::SendAgain { text, forget });
             }
@@ -517,6 +519,8 @@ pub(crate) enum Action {
     Aside(AsideAction),
     /// A click on the line that says who waits next.
     MoveOn(move_on::Click),
+    /// Something the owner should know about what he just clicked.
+    Toast(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -524,6 +528,8 @@ pub(crate) enum AsideAction {
     Ask(String),
     Card(crate::aside_model::Click),
 }
+
+const PICTURE_LOST: &str = "A picture of this message could not be found. It was left out";
 
 /// The look of an inline item: a card on the window ground.
 pub(crate) fn item_frame() -> Frame {
@@ -1100,6 +1106,7 @@ fn transcript(
         rows.stamped().enumerate().filter(|(_, (row, _))| row.kind == Kind::User).last();
     let mut request_at: Option<(f32, f32)> = None;
     let mut bubbles: Vec<(BubbleAction, String, Option<u64>)> = Vec::new();
+    let mut picture_lost = false;
     let mut body_ui = ui.new_child(UiBuilder::new().max_rect(view));
     if let Some(id) = state.scroll_id.filter(|_| shift > 0.0)
         && let Some(mut saved) = egui::scroll_area::State::load(ui.ctx(), id)
@@ -1307,7 +1314,13 @@ fn transcript(
                                             scene.parent,
                                         );
                                         if let Some(click) = click {
-                                            bubbles.push((click, row.text.clone(), None));
+                                            let (text, lost) = pictures::with_picture_paths(
+                                                &row.text,
+                                                &row.pictures,
+                                                scene.pastes,
+                                            );
+                                            bubbles.push((click, text, None));
+                                            picture_lost |= lost;
                                         }
                                     }
                                     _ => {
@@ -1464,6 +1477,9 @@ fn transcript(
         });
     for click in bubbles {
         state.apply_bubble(click, actions);
+    }
+    if picture_lost {
+        actions.push(Action::Toast(PICTURE_LOST));
     }
     let max_offset = (out.content_size.y - out.inner_rect.height()).max(0.0);
     state.scroll.settle(out.state.offset.y, max_offset);
@@ -5302,6 +5318,68 @@ mod tests {
             frames.actions,
             [Action::SendAgain { text: "run the tests again".into(), forget: None }]
         );
+    }
+
+    fn pictured_rows(text: &str, images: Vec<tidewatch_core::transcript_image::Picture>) -> Rows {
+        let mut rows = Rows::default();
+        rows.push(tidewatch_core::transcript::Entry {
+            role: tidewatch_core::transcript::Role::User,
+            images,
+            ..said(text)
+        });
+        rows
+    }
+
+    fn shown_at(frames: &Frames, part: &str) -> egui::Pos2 {
+        let found = frames.shapes.iter().find(|(text, _)| text.contains(part));
+        found.unwrap_or_else(|| panic!("{part}: {:?}", frames.shapes)).1.center()
+    }
+
+    #[test]
+    fn send_again_and_edit_and_send_carry_the_picture_of_a_message_with_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let picture =
+            tidewatch_core::transcript_image::Picture::new(Some(3), "image/png", "iVBORw0KGgo=");
+        let path = dir.path().join(picture.file_name());
+        let rows = pictured_rows("why [Image #3] here", vec![picture]);
+        let seq = first_seq(&rows);
+        let mut frames = Frames::new();
+        frames.state.pastes = Some(dir.path().to_path_buf());
+        settle(&mut frames, &rows);
+        let over = shown_at(&frames, "why");
+        point_at(&mut frames, &rows, over);
+        click_tool(&mut frames, &rows, seq, Tool::SendAgain);
+        let sent = format!("why {} here", tokens::quoted(&path));
+        assert_eq!(frames.actions, [Action::SendAgain { text: sent, forget: None }]);
+        assert!(path.exists());
+        point_at(&mut frames, &rows, over);
+        click_tool(&mut frames, &rows, seq, Tool::EditAndSend);
+        assert_eq!(tokens::targets(&frames.state.reply), [tokens::Target::File(path)]);
+    }
+
+    #[test]
+    fn send_again_leaves_out_a_picture_that_is_gone_and_says_so() {
+        let cases =
+            [("look [Image #3] now", "look", Some("look now")), ("[Image #3]", "Image", None)];
+        for (text, shown, left) in cases {
+            let rows = pictured_rows(text, Vec::new());
+            let seq = first_seq(&rows);
+            let mut frames = Frames::new();
+            frames.state.reply = "my draft".into();
+            settle(&mut frames, &rows);
+            let over = shown_at(&frames, shown);
+            point_at(&mut frames, &rows, over);
+            if left.is_none() {
+                click_tool(&mut frames, &rows, seq, Tool::EditAndSend);
+                assert_eq!(frames.state.reply, "my draft", "an empty message replaces no draft");
+                assert_eq!(std::mem::take(&mut frames.actions), [Action::Toast(PICTURE_LOST)]);
+                point_at(&mut frames, &rows, over);
+            }
+            click_tool(&mut frames, &rows, seq, Tool::SendAgain);
+            let again = left.map(|text| Action::SendAgain { text: text.into(), forget: None });
+            let told = Action::Toast(PICTURE_LOST);
+            assert_eq!(frames.actions, again.into_iter().chain([told]).collect::<Vec<_>>());
+        }
     }
 
     #[test]
