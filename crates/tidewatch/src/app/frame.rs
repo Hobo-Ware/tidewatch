@@ -164,9 +164,8 @@ impl Tidewatch {
                 _ => self.run_command(command, ctx),
             }
         }
-        if gate.dialog != Dialog::TabChoice
-            && !gate.palette
-            && self.overview
+        if gate.escape_leaves_overview()
+            && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
             toggle_overview = true;

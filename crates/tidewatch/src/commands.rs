@@ -764,19 +764,23 @@ impl Gate {
         self.dialog != Dialog::None || self.settings || self.palette
     }
 
+    /// Esc leaves the Overview only when nothing sits on top of it.
+    pub(crate) fn escape_leaves_overview(self) -> bool {
+        self.overview && !self.modal_open()
+    }
+
     pub(crate) fn allows(self, command: Command) -> bool {
         if self.palette {
             return command == Command::Palette;
         }
         let modal = self.modal_open();
         match command {
-            Command::Settings
-            | Command::Shortcuts
-            | Command::Overview
-            | Command::Focus
-            | Command::ZoomIn
-            | Command::ZoomOut
-            | Command::ZoomReset => self.dialog != Dialog::TabChoice,
+            Command::Settings | Command::Shortcuts | Command::Overview => {
+                self.dialog == Dialog::None
+            }
+            Command::Focus | Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => {
+                self.dialog != Dialog::TabChoice
+            }
             Command::Reader | Command::CloseTab | Command::FileView | Command::FoldPanel => {
                 !modal && !self.overview
             }
