@@ -21,6 +21,8 @@ pub(crate) struct Candidate {
     pub(crate) name: String,
     pub(crate) kind: Kind,
     pub(crate) status: AgentStatus,
+    /// What the sidebar shows for the tab, which its report can change.
+    pub(crate) tone: Tone,
     pub(crate) repo: Option<String>,
 }
 
@@ -30,19 +32,29 @@ pub(crate) enum Live {
     Working,
     Idle,
     NeedsYou,
+    Waiting,
+    Blocked,
+    Paused,
     Failed,
     Stopped,
 }
 
 impl Live {
     fn of(candidate: &Candidate) -> Self {
-        match Tone::of(&candidate.status) {
+        match candidate.status {
+            AgentStatus::Paused => return Self::Paused,
+            AgentStatus::Stopped | AgentStatus::Shell => return Self::Stopped,
+            _ => {}
+        }
+        match candidate.tone {
             Tone::Setup => Self::Starting,
             Tone::Working => Self::Working,
             Tone::Needs => Self::NeedsYou,
+            Tone::Waiting => Self::Waiting,
+            Tone::Blocked => Self::Blocked,
             Tone::Failed => Self::Failed,
             Tone::Stopped | Tone::Shell => Self::Stopped,
-            Tone::Done | Tone::Waiting | Tone::Blocked => Self::Idle,
+            Tone::Done => Self::Idle,
         }
     }
 
@@ -58,6 +70,9 @@ impl Live {
             Self::Working => "working",
             Self::Idle => "idle",
             Self::NeedsYou => "needs you",
+            Self::Waiting => "waiting",
+            Self::Blocked => "blocked",
+            Self::Paused => "paused",
             Self::Failed => "failed",
             Self::Stopped => "stopped",
         }
@@ -152,7 +167,8 @@ mod tests {
     use super::*;
 
     fn tab(id: u64, kind: Kind, status: AgentStatus) -> Candidate {
-        Candidate { id, name: format!("tab-{id}"), kind, status, repo: None }
+        let tone = Tone::of(&status);
+        Candidate { id, name: format!("tab-{id}"), kind, status, tone, repo: None }
     }
 
     fn mixed() -> Vec<Candidate> {
@@ -181,6 +197,7 @@ mod tests {
             (AgentStatus::Done, "idle"),
             (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Quiet), "idle"),
             (AgentStatus::NeedsYou(tidewatch_core::status::Reason::Permission), "needs you"),
+            (AgentStatus::Paused, "paused"),
             (AgentStatus::SettingUp, "starting"),
             (AgentStatus::Failed("x".into()), "failed"),
             (AgentStatus::Stopped, "stopped"),
@@ -188,6 +205,23 @@ mod tests {
         for (status, word) in cases {
             let rows = Sheet::open(String::new()).rows(&[tab(1, Kind::Agent, status.clone())]);
             assert_eq!(rows[0].live.word(), word, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_reads_as_the_sidebar_shows_it_not_as_its_hooks_alone_say() {
+        let cases = [
+            (AgentStatus::Done, Tone::Needs, "needs you"),
+            (AgentStatus::Done, Tone::Waiting, "waiting"),
+            (AgentStatus::Done, Tone::Blocked, "blocked"),
+            (AgentStatus::Working, Tone::Needs, "needs you"),
+            (AgentStatus::Paused, Tone::Waiting, "paused"),
+            (AgentStatus::Stopped, Tone::Done, "stopped"),
+        ];
+        for (status, tone, word) in cases {
+            let candidate = Candidate { tone, ..tab(1, Kind::Agent, status.clone()) };
+            let rows = Sheet::open(String::new()).rows(&[candidate]);
+            assert_eq!(rows[0].live.word(), word, "{status:?} shown as {tone:?}");
         }
     }
 
