@@ -434,7 +434,7 @@ where
             ui.spacing_mut().item_spacing.y = 2.0;
             let several = inputs.sections.len() > 1;
             for section in inputs.sections {
-                let rows = section_rows(inputs.tabs, section);
+                let rows = section_rows(inputs.tabs, section, inputs.beside);
                 let head = section_head(ui, section, &rows, several);
                 if head.fold {
                     out.fold = Some(section.group);
@@ -510,7 +510,7 @@ struct SectionRows {
     done_folded: usize,
 }
 
-fn section_rows<T>(tabs: &Tabs<Pane<T>>, section: &Section) -> SectionRows {
+fn section_rows<T>(tabs: &Tabs<Pane<T>>, section: &Section, beside: &[u64]) -> SectionRows {
     let all = repo_terminal::others(tabs, section.group);
     let waiting = all.iter().filter(|&&index| needs_you(&tabs.items()[index].pane)).count();
     let done = all.iter().filter(|&&index| finished(&tabs.items()[index].pane)).count();
@@ -520,7 +520,8 @@ fn section_rows<T>(tabs: &Tabs<Pane<T>>, section: &Section) -> SectionRows {
         if section.folded {
             needs_you(pane)
         } else {
-            !(fold_done && finished(pane) && index != tabs.active())
+            let on_show = index == tabs.active() || beside.contains(&tabs.items()[index].id);
+            !(fold_done && finished(pane) && !on_show)
         }
     };
     let shown: Vec<usize> = all.iter().copied().filter(|&index| keeps(index)).collect();
