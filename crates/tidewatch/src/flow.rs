@@ -112,6 +112,9 @@ pub(crate) struct TabFlow {
     pub(crate) push: PrAsk,
     was_active: bool,
     lines_loading: bool,
+    in_turn: bool,
+    /// The pull request is to be looked up once, as soon as no other look is under way.
+    look_due: bool,
 }
 
 impl TabFlow {
@@ -146,6 +149,8 @@ impl TabFlow {
 pub(crate) fn decide(flow: &mut TabFlow, facts: &TabFacts, now: f64) -> Vec<Want> {
     let mut wants = Vec::new();
     flow.auto.observe(&facts.status, now);
+    flow.look_due |= flow.in_turn && facts.status == AgentStatus::Done && facts.gate == Gate::Open;
+    flow.in_turn = matches!(facts.status, AgentStatus::Working | AgentStatus::NeedsYou(_));
     let done = facts.deliverable && facts.gate == Gate::Open;
     let merge_news = flow.was_done && flow.probed_after != facts.merged_head;
     if done && (!flow.was_done || merge_news) && flow.pr.pr().is_none() && !flow.delivery.is_asked()
@@ -175,6 +180,13 @@ pub(crate) fn decide(flow: &mut TabFlow, facts: &TabFacts, now: f64) -> Vec<Want
         wants.push(Want::FindPr(Why::Focus));
     }
     flow.was_active = facts.active;
+    if wants.iter().any(|want| matches!(want, Want::FindPr(_))) {
+        flow.look_due = false;
+    } else if flow.look_due && flow.pr.should_find(Why::News, now) {
+        flow.look_due = false;
+        flow.pr.find_started();
+        wants.push(Want::FindPr(Why::News));
+    }
     if flow.pr.needs_lines() && !flow.lines_loading {
         flow.lines_loading = true;
         wants.push(Want::LoadPrLines);
@@ -299,6 +311,13 @@ impl Flow {
         {
             state.push = PrAsk::Spent;
             state.delivery.asked(now);
+        }
+    }
+
+    /// The watch saw the tab's pull request merge or close: what the tab shows of it is old.
+    pub(crate) fn pr_ended(&mut self, tab: u64) {
+        if let Some(state) = self.tabs.get_mut(&tab) {
+            state.look_due = true;
         }
     }
 
@@ -756,6 +775,49 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_that_ends_looks_the_pull_request_up_once_whether_or_not_the_tab_is_in_front() {
+        for active in [false, true] {
+            let at = |status| TabFacts { active, ..facts(status) };
+            let mut flow = TabFlow { was_active: active, ..flow_with(false) };
+            let finds = |wants: Vec<Want>| {
+                wants.iter().filter(|want| matches!(want, Want::FindPr(_))).count()
+            };
+            assert_eq!(finds(decide(&mut flow, &at(AgentStatus::Done), 0.0)), 0, "no turn ran");
+            assert_eq!(finds(decide(&mut flow, &at(AgentStatus::Working), 1.0)), 0);
+            assert_eq!(finds(decide(&mut flow, &at(AgentStatus::Done), 2.0)), 1);
+            flow.pr.found(Ok(None), 3.0);
+            assert_eq!(finds(decide(&mut flow, &at(AgentStatus::Done), 500.0)), 0, "no timer");
+        }
+    }
+
+    #[test]
+    fn a_turn_that_ends_during_a_look_is_looked_up_after_it() {
+        let mut flow = flow_with(false);
+        flow.pr.find_started();
+        decide(&mut flow, &facts(AgentStatus::Working), 0.0);
+        let done = facts(AgentStatus::Done);
+        assert!(!decide(&mut flow, &done, 1.0).contains(&Want::FindPr(Why::News)));
+        flow.pr.found(Ok(None), 2.0);
+        assert!(decide(&mut flow, &done, 3.0).contains(&Want::FindPr(Why::News)));
+    }
+
+    #[test]
+    fn a_pull_request_the_watch_saw_end_is_looked_up_again() {
+        let mut flow = Flow::new(Tools::default());
+        flow.tabs.insert(7, TabFlow::default());
+        let state = flow.tabs.get_mut(&7).unwrap();
+        state
+            .pr
+            .found(Ok(Some(PullRequest { number: 3, url: "u".into(), head_sha: "h".into() })), 0.0);
+        flow.pr_ended(7);
+        let state = flow.tabs.get_mut(&7).unwrap();
+        let done = facts(AgentStatus::Done);
+        assert!(decide(state, &done, 1.0).contains(&Want::FindPr(Why::News)));
+        state.pr.found(Ok(None), 2.0);
+        assert_eq!(state.pr.chip(), None);
+    }
+
+    #[test]
     fn a_review_held_for_a_busy_agent_expires_once_after_an_hour_and_sends_nothing() {
         let mut flow = flow_with(true);
         flow.held_message = "please".into();
@@ -769,7 +831,7 @@ mod tests {
         assert_eq!(flow.held_message, "");
         assert_eq!(decide(&mut flow, &busy, 11.0 + limit), []);
         let idle = TabFacts { pending: 2, ..facts(AgentStatus::Done) };
-        assert_eq!(decide(&mut flow, &idle, 12.0 + limit), [Want::Probe]);
+        assert_eq!(decide(&mut flow, &idle, 12.0 + limit), [Want::Probe, Want::FindPr(Why::News)]);
     }
 
     #[test]
@@ -778,14 +840,20 @@ mod tests {
         let busy = TabFacts { pending: 1, ..facts(AgentStatus::Working) };
         assert_eq!(decide(&mut flow, &busy, 0.0), []);
         let idle = TabFacts { pending: 1, ..facts(AgentStatus::Done) };
-        assert_eq!(decide(&mut flow, &idle, 600.0), [Want::Probe, Want::AutoSend]);
+        assert_eq!(
+            decide(&mut flow, &idle, 600.0),
+            [Want::Probe, Want::FindPr(Why::News), Want::AutoSend]
+        );
     }
 
     #[test]
     fn a_tab_that_turns_done_is_probed_once_per_idle_moment() {
         let mut flow = flow_with(false);
         assert_eq!(decide(&mut flow, &facts(AgentStatus::Working), 0.0), []);
-        assert_eq!(decide(&mut flow, &facts(AgentStatus::Done), 1.0), [Want::Probe]);
+        assert_eq!(
+            decide(&mut flow, &facts(AgentStatus::Done), 1.0),
+            [Want::Probe, Want::FindPr(Why::News)]
+        );
         assert_eq!(decide(&mut flow, &facts(AgentStatus::Done), 2.0), []);
         decide(&mut flow, &facts(AgentStatus::Working), 3.0);
         assert_eq!(decide(&mut flow, &facts(AgentStatus::Done), 4.0), [Want::Probe]);
