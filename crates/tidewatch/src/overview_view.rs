@@ -410,9 +410,19 @@ fn main_column(ui: &mut Ui, width: f32, board: &Board, out: &mut Out) {
     ui.add_space(SECTION_GAP);
 }
 
+/// Counts what the sidebar's badge counts, and the failed cards under it on their own.
+fn needs_heading(needs: usize, failed: usize) -> String {
+    match (needs, failed) {
+        (0, failed) => format!("Failed \u{b7} {failed}"),
+        (needs, 0) => format!("Needs you \u{b7} {needs}"),
+        (needs, failed) => format!("Needs you \u{b7} {needs} \u{b7} {failed} failed"),
+    }
+}
+
 fn needs_list(ui: &mut Ui, width: f32, cards: &[(&Row, Card)], repos: bool, out: &mut Out) {
     let ink = overview_cards_view::head_ink(Group::Needs);
-    overview_cards_view::head(ui, width, ("Needs you", cards.len()), ink);
+    let failed = cards.iter().filter(|(row, _)| row.tone == Tone::Failed).count();
+    overview_cards_view::head(ui, width, needs_heading(cards.len() - failed, failed), ink);
     for (row, card) in cards {
         overview_cards_view::needs_card(ui, width, (row, card), repos, out);
     }
@@ -427,7 +437,7 @@ fn rest_list(
     out: &mut Out,
 ) {
     let ink = overview_cards_view::head_ink(Group::Working);
-    overview_cards_view::head(ui, width, (title, cards.len()), ink);
+    overview_cards_view::head(ui, width, format!("{title} \u{b7} {}", cards.len()), ink);
     for (index, (row, card)) in cards.iter().enumerate() {
         let last = index + 1 == cards.len();
         overview_cards_view::line(ui, width, (row, card), (repos, last), out);

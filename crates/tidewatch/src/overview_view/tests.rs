@@ -439,9 +439,18 @@ fn a_failed_agent_is_a_needs_you_card_that_opens_its_chat() {
     let failed = row(3, "importer", "acme-web", AgentStatus::Failed("exit 1".into()));
     let mut screen = Screen::new(overview(vec![failed]));
     let texts = screen.texts();
-    assert!(has(&texts, "Needs you \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"), "{texts:?}");
+    assert!(has(&texts, "Failed \u{b7} 1") && has(&texts, "Failed \u{b7} exit 1"), "{texts:?}");
     assert!(!texts.iter().any(|text| text.starts_with("Everyone else")), "{texts:?}");
     assert_eq!(screen.click("Open").chat, Some(3));
+}
+
+#[test]
+fn the_needs_you_count_leaves_out_failed_agents_and_names_them_on_their_own() {
+    let failed = row(3, "importer", "acme-web", AgentStatus::Failed("exit 1".into()));
+    let asks = row(2, "web-asks", "acme-web", AgentStatus::NeedsYou(Reason::Question));
+    let mut screen = Screen::new(overview(vec![asks, failed]));
+    let texts = screen.texts();
+    assert!(has(&texts, "Needs you \u{b7} 1 \u{b7} 1 failed"), "{texts:?}");
 }
 
 fn steps(done: usize, total: usize, you: bool) -> Vec<serde_json::Value> {
