@@ -345,6 +345,15 @@ pub(crate) fn apply_outs(
     toasts
 }
 
+/// Puts the message of each review that will not be sent back in its tab's review field.
+pub(crate) fn return_reviews(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow) {
+    for (tab, message) in flow.take_returned() {
+        if let Some(agent) = tabs.agent_mut(tab) {
+            agent.reader.view.return_review_message(&message);
+        }
+    }
+}
+
 /// Does what the Diff pane asked. Returns a toast when something cannot go.
 pub(crate) fn pane_actions(
     flow: &mut Flow,
@@ -480,6 +489,21 @@ mod tests {
             gate: Gate::Open,
             profile: "Builder".into(),
             workflow: Workflow::default(),
+        }
+    }
+
+    #[test]
+    fn a_cancelled_review_puts_its_message_back_without_losing_what_was_typed_since() {
+        let (mut tabs, id) = lone_agent_tab();
+        let mut flow = Flow::new(Tools::default());
+        flow.ready_for_ask(&done_facts(id), 0);
+        for (typed, want) in [("", "mind the tests"), ("and docs", "mind the tests\n\nand docs")] {
+            let view = &mut tabs.agent_mut(id).unwrap().reader.view;
+            view.type_review(typed);
+            flow.hold_review(id, "mind the tests".into());
+            flow.release_review(id);
+            return_reviews(&mut tabs, &mut flow);
+            assert_eq!(tabs.agent(id).unwrap().reader.view.review_message(), want);
         }
     }
 

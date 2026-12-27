@@ -103,6 +103,8 @@ pub(crate) struct TabFlow {
     /// Enabled while a review the user sent waits for the agent to be idle.
     pub(crate) auto: AutoDelivery,
     held_message: String,
+    /// The message of a held review that will not be sent, until it is back in its field.
+    returned_message: String,
     pub(crate) delivery: Delivery,
     base: Option<String>,
     pub(crate) pr: PrState,
@@ -195,7 +197,7 @@ pub(crate) fn decide(flow: &mut TabFlow, facts: &TabFacts, now: f64) -> Vec<Want
         flow.auto.enabled = false;
     }
     if flow.auto.expire(now) {
-        flow.held_message.clear();
+        flow.returned_message = std::mem::take(&mut flow.held_message);
         wants.push(Want::ReviewExpired);
     }
     if facts.notes_file.is_some() && flow.auto.should_send(&facts.status, facts.pending, now) {
@@ -475,8 +477,17 @@ impl Flow {
     pub(crate) fn release_review(&mut self, tab: u64) {
         if let Some(state) = self.tabs.get_mut(&tab) {
             state.auto.enabled = false;
-            state.held_message.clear();
+            state.returned_message = std::mem::take(&mut state.held_message);
         }
+    }
+
+    /// The messages of held reviews that will not be sent, each handed out once.
+    pub(crate) fn take_returned(&mut self) -> Vec<(u64, String)> {
+        self.tabs
+            .iter_mut()
+            .filter(|(_, state)| !state.returned_message.is_empty())
+            .map(|(tab, state)| (*tab, std::mem::take(&mut state.returned_message)))
+            .collect()
     }
 
     pub(crate) fn pull_comments(&mut self, tab: u64, ctx: &egui::Context) {
@@ -772,6 +783,24 @@ mod tests {
         let mut flow = TabFlow::default();
         flow.auto.enabled = auto;
         flow
+    }
+
+    #[test]
+    fn a_held_review_that_is_cancelled_or_expires_hands_its_message_back_once() {
+        let mut flow = Flow::new(Tools::default());
+        flow.tabs.insert(7, TabFlow::default());
+        flow.hold_review(7, "mind the tests".into());
+        assert_eq!(flow.take_returned(), [], "still held");
+        flow.release_review(7);
+        assert_eq!(flow.take_returned(), [(7, "mind the tests".to_owned())]);
+        assert_eq!(flow.take_returned(), []);
+
+        flow.hold_review(7, "again".into());
+        let busy = TabFacts { pending: 1, ..facts(AgentStatus::Working) };
+        let state = flow.tabs.get_mut(&7).unwrap();
+        decide(state, &busy, 0.0);
+        decide(state, &busy, crate::note_send::HOLD_EXPIRES_SECS);
+        assert_eq!(flow.take_returned(), [(7, "again".to_owned())]);
     }
 
     #[test]

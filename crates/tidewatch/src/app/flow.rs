@@ -87,6 +87,7 @@ impl Tidewatch {
         for text in self.flow.take_notices() {
             self.show_toast(text, ctx);
         }
+        flow_glue::return_reviews(&mut self.tabs, &mut self.flow);
         for text in flow_glue::ask_agents(&mut self.tabs, &mut self.flow, ctx, now) {
             self.show_toast(text, ctx);
         }
