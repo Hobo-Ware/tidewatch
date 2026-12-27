@@ -182,7 +182,7 @@ fn the_header_says_how_everyone_is_doing() {
     let mut screen = Screen::new(two_repos());
     let texts = screen.texts();
     assert!(has(&texts, "Overview"), "{texts:?}");
-    assert!(has(&texts, "4 agents \u{b7} 1 need you \u{b7} 2 working \u{b7} 1 idle"), "{texts:?}");
+    assert!(has(&texts, "4 agents \u{b7} 1 needs you \u{b7} 2 working \u{b7} 1 idle"), "{texts:?}");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use egui::{
 use stdusk_egui::widgets::{menu_item, style_menu};
 use tidewatch_core::avatar::Avatar;
 use tidewatch_core::panel_view::Tone;
-use tidewatch_core::status::AgentStatus;
+use tidewatch_core::status::{AgentStatus, Reason};
 
 use super::frame::FrameIntent;
 use super::repos::RepoCommand;
@@ -30,7 +30,7 @@ use crate::screen_kit::{
 };
 use crate::tabs::{Action, Step, Tabs};
 use crate::today_folds::Fold;
-use crate::{agent_status_line, overview_view, restart_agent, status_view};
+use crate::{agent_status_line, overview, overview_view, restart_agent, status_view};
 
 mod repo_menu;
 mod terminal_button;
@@ -357,6 +357,10 @@ pub(crate) fn status_words(first_prompt: FirstPrompt, status: &AgentStatus, show
         "Ready".to_owned()
     } else if shown != Tone::of(status) {
         status_view::label(shown).to_owned()
+    } else if let AgentStatus::NeedsYou(reason) = status
+        && *reason != Reason::Quiet
+    {
+        overview::capitalized(status_view::reason_label(*reason))
     } else {
         status_view::describe(status).replace(" - ", ", ")
     }
