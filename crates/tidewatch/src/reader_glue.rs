@@ -70,6 +70,8 @@ const NOT_TAKEN_BACK: &str =
     "The agent's input box is not free, so the message stays queued. Press Up again in a moment";
 const BOX_NOT_FREE: &str = "The agent's input box is not free. The message was not sent again";
 const NOT_READY_FOR_IT: &str = "The agent cannot take it yet. The message stays in line";
+const ANSWER_LINE_FULL: &str =
+    "Too many messages are waiting for the agent. The answer was not sent";
 const DEV_LONG_STEP: (f64, f64) = (860.0, 680.0);
 const MENU_GONE: &str =
     "The agent's question is no longer on its screen. Nothing was typed. Check the terminal";
@@ -707,8 +709,12 @@ pub(crate) fn apply(
             | Action::TakeBack
             | Action::Stop => {}
             Action::Ask(seq, reply) => {
+                let words = chat_words(&reply);
                 if let Some(why) = answer_question(&mut found.pane, seq, reply, now) {
                     toast = Some(why.to_owned());
+                    if let (Some(words), Some(agent)) = (words, found.pane.agent.as_mut()) {
+                        agent.reader.view.give_back(&words);
+                    }
                 }
             }
             Action::GoWithPicks => toast = go_with_picks(&mut found.pane, now),
@@ -782,17 +788,77 @@ fn starts_up(tabs: &Tabs<Pane<PtyTerm>>, tab: u64, now: f64) -> bool {
     })
 }
 
-/// A message the owner sent. It goes at once when the agent can take it. Claude Code takes it
-/// while it works, once its input box is free; any other CLI, or a Claude whose box holds a draft
-/// or a dialog, has it held by Tidewatch in order, to be edited, deleted or sent now, and typed
-/// when the agent can take it. The first message of a tab and a slash command always go at once.
+/// What the owner typed himself in an answer: the words to chat about it.
+pub(crate) fn chat_words(reply: &Reply) -> Option<String> {
+    match reply {
+        Reply::Chat(words) => Some(words.clone()),
+        Reply::Answered(_) | Reply::Skipped => None,
+    }
+}
+
+/// Sends the answer to the report's question as a reply. `Err` says why none of it went, and then
+/// the owner's own `words` are given back to him.
+pub(crate) fn send_answer(
+    tabs: &mut Tabs<Pane<PtyTerm>>,
+    flow: &mut Flow,
+    tab: u64,
+    (text, words): (&str, Option<&str>),
+    at: (&Context, f64),
+) -> Result<Option<&'static str>, &'static str> {
+    let sent = match tabs.agent(tab).and_then(answer_blocked) {
+        Some(why) => Err(why),
+        None => match hand_over(tabs, flow, tab, text, at) {
+            Some(Handed::Typed) => Ok(None),
+            Some(Handed::Held(why)) => Ok(why),
+            Some(Handed::LineFull) => Err(ANSWER_LINE_FULL),
+            None => Err(crate::outbox::NO_AGENT),
+        },
+    };
+    if sent.is_err()
+        && let (Some(words), Some(agent)) = (words, tabs.agent_mut(tab))
+    {
+        agent.reader.view.give_back(words);
+    }
+    sent
+}
+
+/// What became of one of the owner's messages.
+enum Handed {
+    Typed,
+    Held(Option<&'static str>),
+    /// Neither typed nor held: Tidewatch's line for the tab is full.
+    LineFull,
+}
+
+/// `hand_over`, with a message the full line refused put back in the box.
 fn reply(
     tabs: &mut Tabs<Pane<PtyTerm>>,
     flow: &mut Flow,
     tab: u64,
     text: &str,
-    (ctx, now): (&Context, f64),
+    at: (&Context, f64),
 ) -> Option<String> {
+    match hand_over(tabs, flow, tab, text, at)? {
+        Handed::Typed => None,
+        Handed::Held(why) => why.map(str::to_owned),
+        Handed::LineFull => {
+            tabs.agent_mut(tab)?.reader.view.keep_in_box(text);
+            Some(LINE_FULL_TOAST.to_owned())
+        }
+    }
+}
+
+/// A message the owner sent. It goes at once when the agent can take it. Claude Code takes it
+/// while it works, once its input box is free; any other CLI, or a Claude whose box holds a draft
+/// or a dialog, has it held by Tidewatch in order, to be edited, deleted or sent now, and typed
+/// when the agent can take it. The first message of a tab and a slash command always go at once.
+fn hand_over(
+    tabs: &mut Tabs<Pane<PtyTerm>>,
+    flow: &mut Flow,
+    tab: u64,
+    text: &str,
+    (ctx, now): (&Context, f64),
+) -> Option<Handed> {
     let agent = tabs.agent_mut(tab)?;
     let first = agent.first_prompt == FirstPrompt::Awaiting;
     if first {
@@ -819,15 +885,14 @@ fn reply(
         && (blocked.is_none() || first)
         && type_reply(tabs, flow, tab, text, (ctx, now))
     {
-        return None;
+        return Some(Handed::Typed);
     }
     let agent = tabs.agent_mut(tab)?;
     ctx.request_repaint_after(Duration::from_secs_f64(0.5));
     if agent.reader.view.line.hold(text, now_ms()).is_err() {
-        agent.reader.view.keep_in_box(text);
-        return Some(LINE_FULL_TOAST.to_owned());
+        return Some(Handed::LineFull);
     }
-    blocked.map(|blocked| blocked.hint().to_owned())
+    Some(Handed::Held(blocked.map(Blocked::hint)))
 }
 
 /// The owner's one message to each of `targets`, each copy through `reply` exactly as if typed in
@@ -1891,6 +1956,63 @@ mod tests {
         let refused = answer_question(&mut pane, seq, Reply::Chat(String::new()), 100.0);
         assert_eq!(refused, Some(MENU_GONE));
         assert_eq!(typed(&mut pane), Vec::new());
+    }
+
+    #[test]
+    fn words_a_question_card_refuses_go_back_in_the_box() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::NeedsYou(Reason::Question));
+        let (mut asked, seq) = pane(Origin::Claude);
+        let agent = tabs.agent_mut(id).unwrap();
+        agent.reader.rows = std::mem::take(&mut asked.agent.as_mut().unwrap().reader.rows);
+        let term = pty_running("printf '%s\\n' '> ' 'Where?'; sleep 20");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !ShowsScreen::rows(&term).iter().any(|row| row.contains("Where?")) {
+            assert!(std::time::Instant::now() < deadline, "the screen never drew");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        show_screen(&mut tabs, id, term);
+        let words = Reply::Chat("which one is cheaper?".into());
+        let chat = vec![Action::Ask(seq, words)];
+        let said = apply(chat, &mut tabs, id, &mut flow, &Context::default(), 10.0);
+        assert_eq!(said.as_deref(), Some(MENU_GONE));
+        assert_eq!(tabs.agent_mut(id).unwrap().reader.view.reply, "which one is cheaper?");
+    }
+
+    #[test]
+    fn an_answer_to_the_reports_question_that_cannot_go_is_not_sent_and_keeps_the_words() {
+        let composed = "About your question: go with Run? which one is cheaper?";
+        let words = "which one is cheaper?";
+        let cases = [
+            (AgentStatus::Stopped, 0, "Resume first"),
+            (AgentStatus::Failed("x".into()), 0, Blocked::Failed.hint()),
+            (AgentStatus::NeedsYou(Reason::Permission), 0, reader_view::REPLY_BLOCKED),
+            (AgentStatus::Working, crate::send_line::MAX_HELD, ANSWER_LINE_FULL),
+        ];
+        for (status, waiting, why) in cases {
+            for typed in [Some(words), None] {
+                let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+                for n in 0..waiting {
+                    say(&mut tabs, &mut flow, id, &format!("m{n}"), 1.0);
+                }
+                set_status(&mut tabs, id, status.clone());
+                let ctx = Context::default();
+                let sent = send_answer(&mut tabs, &mut flow, id, (composed, typed), (&ctx, 2.0));
+                assert_eq!(sent, Err(why), "{status:?}");
+                assert_eq!(held(&mut tabs, id).len(), waiting, "{status:?}");
+                let box_holds = &tabs.agent_mut(id).unwrap().reader.view.reply;
+                assert_eq!(box_holds, typed.unwrap_or_default(), "{status:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_to_the_reports_question_that_waits_in_line_counts_as_sent() {
+        let (mut tabs, id, mut flow) = agent_in(AgentStatus::Working);
+        let ctx = Context::default();
+        let sent = send_answer(&mut tabs, &mut flow, id, ("Run it", Some("Run it")), (&ctx, 2.0));
+        assert_eq!(sent, Ok(None));
+        assert_eq!(held(&mut tabs, id), ["Run it"]);
+        assert_eq!(tabs.agent_mut(id).unwrap().reader.view.reply, "");
     }
 
     fn with_screen(pane: &mut Pane<Fake>, rows: &[&str]) {
