@@ -81,6 +81,18 @@ impl Harness {
         None
     }
 
+    fn painted_at(&mut self, wanted: &str) -> Pos2 {
+        let editor = &mut self.editor;
+        let out = self.ctx.run_ui(input(Vec::new()), |ui| {
+            page(ui, editor, "worktree-setup.toml");
+        });
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            crate::test_support::painted_text_rects(&clipped.shape, &mut texts);
+        }
+        texts.iter().find(|(text, _)| text == wanted).expect(wanted).1.center()
+    }
+
     fn until_offered(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while self.editor.offered().is_empty() {
@@ -125,4 +137,28 @@ fn a_remove_button_drops_that_entry_only() {
         panic!("no Remove button answered")
     };
     assert_eq!(recipe.copy, [".env"], "the first row went");
+}
+
+#[test]
+fn a_command_typed_and_then_another_repo_clicked_is_saved_for_the_repo_it_was_typed_in() {
+    let mut harness = Harness::new(true);
+    let web = harness.editor.repos()[0].dir.clone();
+    let api = web.with_file_name("acme-api");
+    std::fs::create_dir_all(&api).unwrap();
+    let repos = vec![
+        RepoEntry { name: "acme-web".into(), dir: web.clone() },
+        RepoEntry { name: "acme-api".into(), dir: api },
+    ];
+    harness.editor = Editor::new(repos, Some(TidewatchPaths::new(web.parent().unwrap())), &web);
+    harness.frame(vec![]);
+    let field = harness.painted_at("npm run prepare");
+    let other = harness.painted_at("acme-api");
+    assert!(harness.click(field).is_none());
+    harness.frame(vec![Event::Text("make setup".into())]);
+    let Some(Action::WorktreeSetup { repo, recipe }) = harness.click(other) else {
+        panic!("nothing to save")
+    };
+    assert_eq!((repo, recipe.generator.as_str()), (web, "make setup"));
+    assert_eq!(harness.editor.selected(), 1);
+    assert_eq!(harness.editor.generator, "");
 }

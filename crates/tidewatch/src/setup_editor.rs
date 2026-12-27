@@ -65,7 +65,18 @@ impl Editor {
         self.has_cargo
     }
 
-    pub(crate) fn select(&mut self, index: usize) {
+    /// Picks another repo, and returns what a command still being typed must save for this one.
+    pub(crate) fn switch(&mut self, index: usize) -> Option<(PathBuf, Recipe)> {
+        if index == self.selected {
+            return None;
+        }
+        let dir = self.repo()?.dir.clone();
+        let left = self.commit_generator().map(|recipe| (dir, recipe));
+        self.select(index);
+        left
+    }
+
+    fn select(&mut self, index: usize) {
         self.selected = index;
         self.suggestions.clear();
         self.scan = Scan::Idle;
