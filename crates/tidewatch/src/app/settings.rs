@@ -385,7 +385,15 @@ impl Tidewatch {
             }
             Some(settings_view::Action::TerminalCopyOnSelect(on)) => self.set_copy_on_select(on),
             Some(settings_view::Action::LoginItem(click)) => self.apply_login_click(click, ctx),
-            Some(settings_view::Action::Sync(change)) => self.settings_sync.apply(change, ctx),
+            Some(settings_view::Action::Sync(changes)) => {
+                for change in changes {
+                    self.settings_sync.apply(change, ctx);
+                }
+            }
+            Some(settings_view::Action::Both(first, then)) => {
+                self.apply_settings_action(Some(*first), ctx);
+                self.apply_settings_action(Some(*then), ctx);
+            }
             Some(settings_view::Action::Workflow { repo, workflow }) => {
                 self.set_workflow(&repo, workflow);
             }
