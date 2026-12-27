@@ -44,10 +44,6 @@ fn auto_because(trigger: Trigger) -> &'static str {
 
 const PAUSED: &str = "Auto sends are paused until you type in this tab";
 
-fn typed_or_in_line(offer: Offer) -> bool {
-    matches!(offer, Offer::Go | Offer::Wait)
-}
-
 fn now_ms() -> i64 {
     wall_ms() as i64
 }
@@ -101,9 +97,9 @@ impl Tidewatch {
         }
     }
 
-    fn apply_pr(&mut self, applied: Vec<Applied>, ctx: &egui::Context, now: f64) -> bool {
+    fn apply_pr(&mut self, applied: Vec<Applied>, ctx: &egui::Context, now: f64) -> Option<Offer> {
         let mut told: Option<Trigger> = None;
-        let mut took = false;
+        let mut took = None;
         for Applied { tab, out } in applied {
             match out {
                 Out::Told(trigger) => told = Some(trigger),
@@ -112,7 +108,7 @@ impl Tidewatch {
                         Some(trigger) => Send::auto(&text, Reason::AutoFix, auto_because(trigger)),
                         None => Send::untold(&text, Origin::Hand),
                     };
-                    took |= self.send_pr_text(tab, send, ctx, now);
+                    took = Some(self.send_pr_text(tab, send, ctx, now));
                 }
                 Out::Ended(text) => {
                     let send = Send::auto(&text, Reason::PullRequest, because::PR_ENDED);
@@ -137,14 +133,14 @@ impl Tidewatch {
         took
     }
 
-    fn send_pr_text(&mut self, tab: u64, send: Send, ctx: &egui::Context, now: f64) -> bool {
+    fn send_pr_text(&mut self, tab: u64, send: Send, ctx: &egui::Context, now: f64) -> Offer {
         let offer = flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now);
         match offer {
             Offer::Refuse(reason) => self.show_toast(reason, ctx),
             Offer::Paused => self.show_toast(PAUSED, ctx),
             Offer::Go | Offer::Wait | Offer::Saving => {}
         }
-        typed_or_in_line(offer)
+        offer
     }
 
     pub(super) fn apply_pr_actions(
@@ -160,8 +156,8 @@ impl Tidewatch {
             match action {
                 CardAction::Ask(card) => {
                     let outs = self.pr.ask(tab, card, now, ms);
-                    if self.apply_pr(outs, ctx, now) {
-                        self.pr.asked(tab, card);
+                    if let Some(offer) = self.apply_pr(outs, ctx, now) {
+                        self.note_asked(tab, card, offer);
                     }
                 }
                 CardAction::Open(url) => self.open_pr_page(&url, ctx),
@@ -267,8 +263,12 @@ impl Tidewatch {
         if let Offer::Refuse(reason) = offer {
             self.show_toast(reason, ctx);
         }
-        if typed_or_in_line(offer) {
-            self.pr.asked(tab, card);
+        self.note_asked(tab, card, offer);
+    }
+
+    fn note_asked(&mut self, tab: u64, card: u64, offer: Offer) {
+        if let Offer::Go | Offer::Wait = offer {
+            self.pr.asked(tab, card, offer == Offer::Go);
         }
     }
 
@@ -297,20 +297,6 @@ impl Tidewatch {
 mod tests {
     use super::*;
     use tidewatch_core::sent::Record;
-
-    #[test]
-    fn only_a_message_typed_or_waiting_in_line_counts_as_taken() {
-        let cases = [
-            (Offer::Go, true),
-            (Offer::Wait, true),
-            (Offer::Paused, false),
-            (Offer::Saving, false),
-            (Offer::Refuse("no agent"), false),
-        ];
-        for (offer, want) in cases {
-            assert_eq!(typed_or_in_line(offer), want, "{offer:?}");
-        }
-    }
 
     #[test]
     fn removing_a_merged_tab_keeps_its_session_for_resume() {

@@ -197,7 +197,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
     let current = context.cards.is_current(index);
     let hands_off = context.hands_off(index, &card.body);
     let offers = current && !hands_off;
-    let asks = offers && !card.asked;
+    let asks = offers && !card.was_asked();
     let model = |icon, ink, title: String, sub: String| Model {
         icon,
         ink,
@@ -409,7 +409,7 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 "Not on the pull request yet".to_owned(),
             );
             if current {
-                if !card.asked {
+                if !card.was_asked() {
                     m.buttons.push(Button {
                         label: format!("Ask {} to push", context.profile),
                         primary: true,

@@ -730,7 +730,7 @@ fn an_asked_card_keeps_its_other_buttons() {
     ];
     for (body, want) in cases {
         let mut cards = cards_of(vec![body.clone()]);
-        cards.mark_asked(cards.cards()[0].id);
+        cards.mark_asked(cards.cards()[0].id, true);
         let Some(Look::Card(model)) = look(0, context(&cards, PrMode::Ask)) else {
             panic!("no card")
         };
