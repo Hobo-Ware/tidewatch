@@ -30,6 +30,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::permission_answer::QUESTION_TOOL;
+
 /// Output silence after which an agent is assumed to be waiting for you (PLAN.md, Constants).
 pub const STATUS_QUIET_SECS: f64 = 8.0;
 /// A hung CLI never clears its progress bar, so the bar alone cannot hold `Working` forever.
@@ -433,6 +435,12 @@ impl HookState {
         Some(Self { status, at: now, pending })
     }
 
+    /// Claude Code asks for permission to use its question tool, which to the owner is a question.
+    fn held_reason(&self) -> Reason {
+        let asks = |key: &String| key.split('\n').next() == Some(QUESTION_TOOL);
+        if self.pending.iter().all(asks) { Reason::Question } else { Reason::Permission }
+    }
+
     fn holds_permission(&self) -> bool {
         self.status == HookStatus::NeedsYou(Reason::Permission) && !self.pending.is_empty()
     }
@@ -516,7 +524,7 @@ fn from_hook(hook: &HookState, inputs: &StatusInputs, now: f64) -> AgentStatus {
         HookStatus::Done => AgentStatus::Done,
         HookStatus::Working => AgentStatus::Working,
         HookStatus::NeedsYou(Reason::Permission) if hook.holds_permission() => {
-            AgentStatus::NeedsYou(Reason::Permission)
+            AgentStatus::NeedsYou(hook.held_reason())
         }
         HookStatus::NeedsYou(reason @ (Reason::Permission | Reason::Question)) => {
             let moved_on =
@@ -1832,7 +1840,7 @@ mod tests {
                 "message": "Claude needs your permission to use AskUserQuestion"})),
             8.0,
         );
-        assert_eq!(tracker.status(9.0), AgentStatus::NeedsYou(Reason::Permission));
+        assert_eq!(tracker.status(9.0), AgentStatus::NeedsYou(Reason::Question));
         tracker.on_hook(
             &claude_hook(&json!({"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
                 "tool_use_id": "toolu_q", "tool_response": {},
