@@ -135,7 +135,7 @@ impl Tidewatch {
             Request::Agent(agent) => self.last_agent = Some(agent.agent.id.clone()),
             Request::Shell => self.discard_staged(&form),
         }
-        self.settings = None;
+        self.close_settings();
         self.overview = false;
         if group != self.tabs.active_group() {
             self.dispatch(crate::tabs::Action::ShowGroup(group), ctx);

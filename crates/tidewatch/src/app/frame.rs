@@ -304,7 +304,10 @@ impl Tidewatch {
             Command::SplitRight => self.split_main(SplitDir::Row, ctx),
             Command::SplitDown => self.split_main(SplitDir::Column, ctx),
             Command::FocusPane(dir) => self.focus_main_pane(dir),
-            Command::Overview => self.toggle_overview(),
+            Command::Overview => {
+                self.close_settings();
+                self.toggle_overview();
+            }
             Command::Focus => self.toggle_focus(ctx),
             Command::FoldPanel => self.toggle_panel_fold(ctx),
             Command::ZoomIn => self.step_zoom(Direction::Bigger, ctx),
@@ -346,6 +349,7 @@ impl Tidewatch {
             self.open_workspace(dir, ctx);
         }
         if intent.toggle_overview {
+            self.close_settings();
             self.toggle_overview();
         }
         self.apply_settings_action(intent.settings_action, ctx);

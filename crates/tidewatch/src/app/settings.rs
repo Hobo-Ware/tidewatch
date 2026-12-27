@@ -26,8 +26,14 @@ use crate::window_settings;
 use crate::window_view;
 
 impl Tidewatch {
+    /// Leaves the Settings screen. Every way out goes through here, so unsaved edits are kept.
+    pub(super) fn close_settings(&mut self) {
+        self.parked_providers.close(&mut self.settings);
+    }
+
     pub(super) fn toggle_settings(&mut self) {
-        if self.settings.take().is_some() {
+        if self.settings.is_some() {
+            self.close_settings();
             return;
         }
         if let Some(providers) = self.catalog.defaults() {
@@ -45,6 +51,7 @@ impl Tidewatch {
                 .collect();
             settings.setup = Editor::new(repos, self.paths.clone(), self.workspace().dir());
             settings.sync = sync_view::Editor::new(self.settings_sync.repo());
+            self.parked_providers.reopen(&mut settings, providers);
             self.settings = Some(settings);
         }
     }
@@ -60,7 +67,7 @@ impl Tidewatch {
 
     pub(super) fn toggle_shortcuts_settings(&mut self) {
         if self.settings.as_ref().is_some_and(|settings| settings.section == Section::Shortcuts) {
-            self.settings = None;
+            self.close_settings();
             return;
         }
         if self.settings.is_none() {
@@ -79,7 +86,7 @@ impl Tidewatch {
         match event {
             Event::Overview => {
                 self.overview = true;
-                self.settings = None;
+                self.close_settings();
             }
             Event::Settings if self.settings.is_none() => self.toggle_settings(),
             Event::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -351,7 +358,7 @@ impl Tidewatch {
         ctx: &egui::Context,
     ) {
         match action {
-            Some(settings_view::Action::Close) => self.settings = None,
+            Some(settings_view::Action::Close) => self.close_settings(),
             Some(settings_view::Action::Save) => self.save_settings(ctx),
             Some(settings_view::Action::Trust(event)) => self.trust.send(event, ctx),
             Some(settings_view::Action::Restore(on)) => {
