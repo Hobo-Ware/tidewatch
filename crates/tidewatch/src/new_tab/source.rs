@@ -34,7 +34,7 @@ impl Side {
         }
     }
 
-    fn noun(self) -> &'static str {
+    pub(crate) fn noun(self) -> &'static str {
         match self {
             Self::Blank | Self::Pull => "pull request",
             Self::Issue => "issue",
@@ -97,6 +97,11 @@ impl Source {
 
     pub(crate) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The side whose list is open with nothing picked from it.
+    pub(crate) fn unpicked(&self) -> Option<Side> {
+        (self.open && self.filled.is_none()).then_some(self.side)
     }
 
     pub(crate) fn find(&self) -> &str {
@@ -355,6 +360,21 @@ mod tests {
         form.pick_row(&found[0]);
         assert_eq!(form.base(Some(&facts)).as_deref(), Some("totals"));
         assert_eq!(form.text(), "Work on branch totals.\n");
+    }
+
+    #[test]
+    fn an_open_list_with_nothing_picked_does_not_start_an_agent_from_main() {
+        let mut form = pulls();
+        assert_eq!(form.source.unpicked(), Some(Side::Pull));
+        let refused =
+            form.start_request(&crate::catalog::Catalog::new(std::ffi::OsString::new()), None);
+        assert_eq!(refused.unwrap_err(), "No pull request picked yet. Pick one, or choose Blank.");
+        form.source.listing = Arc::new(Listing::Ready(vec![listed(7, "Typo", None)]));
+        form.pick_row(&rows(&form)[0]);
+        form.show_side(Side::Pull);
+        assert_eq!(form.source.unpicked(), None);
+        form.show_side(Side::Blank);
+        assert_eq!(form.source.unpicked(), None);
     }
 
     #[test]

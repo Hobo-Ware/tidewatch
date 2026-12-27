@@ -802,6 +802,9 @@ impl NewTab {
         catalog: &Catalog,
         facts: Option<&RepoFacts>,
     ) -> Result<Request, String> {
+        if let Some(side) = self.source.unpicked() {
+            return Err(format!("No {} picked yet. Pick one, or choose Blank.", side.noun()));
+        }
         match self.name_check(facts) {
             NameCheck::Fine => {}
             NameCheck::Invalid(problem) => return Err(problem.message()),
