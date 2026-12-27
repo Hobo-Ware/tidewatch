@@ -530,8 +530,7 @@ fn the_needs_you_report_draws_the_board_top_to_bottom() {
     assert!(tops.windows(2).all(|pair| pair[0] <= pair[1] + 0.5), "{order:?} {tops:?}");
     assert!(panel.drawn("waits on your answer"), "{:?}", panel.texts);
     assert!(panel.drawn("claimed \u{b7} 200, people empty"), "the proof is a line under its step");
-    for text in
-        ["Let it all run now", "Something else", "Waiting for", "Waiting on you", "NEEDS YOU"]
+    for text in ["Let it all run now", "Something else", "Waiting:", "Waiting on you", "NEEDS YOU"]
     {
         assert!(!panel.drawn(text), "{text:?} drawn in {:?}", panel.texts);
     }
@@ -582,7 +581,7 @@ fn a_working_report_has_no_question_card_and_a_done_one_reads_as_a_summary_with_
     let mut done = recap_panel("done", 520.0);
     done.jobs.clear();
     done.frame(Vec::new());
-    assert!(done.drawn("Done") && !done.drawn("Waiting for"), "{:?}", done.texts);
+    assert!(done.drawn("Done") && !done.drawn("Waiting:"), "{:?}", done.texts);
     for stage in ["Backfill", "Verify"] {
         assert!(done.drawn(stage), "every finished stage is a node: {:?}", done.texts);
     }
@@ -600,7 +599,7 @@ fn a_wait_shows_what_it_waits_for_on_its_own_line_with_or_without_a_running_job(
     ledger.waiting_on = Some(tidewatch_core::progress_report::WaitingOn::Pr(2340));
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
-    assert!(panel.drawn("PR #2340") && panel.drawn("Waiting for"), "{:?}", panel.texts);
+    assert!(panel.drawn("PR #2340") && panel.drawn("Waiting:"), "{:?}", panel.texts);
     assert!(
         panel.drawn("2,246 of 58,650 rows \u{b7} 9h 46m left"),
         "the running job does not hide it"
@@ -608,7 +607,7 @@ fn a_wait_shows_what_it_waits_for_on_its_own_line_with_or_without_a_running_job(
     panel.jobs.clear();
     panel.frame(Vec::new());
     assert!(panel.drawn("PR #2340") && panel.drawn("Waiting"));
-    let label = panel.texts.iter().find(|(t, _)| t == "Waiting for").unwrap().1;
+    let label = panel.texts.iter().find(|(t, _)| t == "Waiting:").unwrap().1;
     let value = panel.texts.iter().find(|(t, _)| t == "PR #2340").unwrap().1;
     assert!(value.left() > label.right(), "beside the label on a wide panel");
 }
@@ -621,7 +620,7 @@ fn in_a_narrow_panel_a_wait_stacks_its_value_under_its_label() {
     ledger.waiting_on = Some(tidewatch_core::progress_report::WaitingOn::Pr(2340));
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
-    let label = panel.texts.iter().find(|(t, _)| t == "Waiting for").unwrap().1;
+    let label = panel.texts.iter().find(|(t, _)| t == "Waiting:").unwrap().1;
     let value = panel.texts.iter().find(|(t, _)| t == "PR #2340").unwrap().1;
     assert!(value.top() >= label.bottom() - 0.5 && value.left() == label.left());
 }
@@ -639,7 +638,7 @@ fn a_wait_ends_with_the_question_the_owner_answered() {
     panel.blocks.out_of_date = Some(Why::QuestionAnswered);
     panel.frame(Vec::new());
     assert!(!panel.drawn("WAITING ON YOU"), "{:?}", panel.texts);
-    assert!(!panel.drawn("Waiting for") && !panel.drawn("until 2026-11-02"), "{:?}", panel.texts);
+    assert!(!panel.drawn("Waiting:") && !panel.drawn("until 2026-11-02"), "{:?}", panel.texts);
     assert!(panel.drawn("Working"), "{:?}", panel.texts);
 }
 
@@ -1882,7 +1881,7 @@ fn the_wait_line_and_a_running_job_sit_under_the_lit_step_and_the_now_card_is_go
     panel.ledger = Some(TabLedger { ledger, updated_ms: Some(0) });
     panel.frame(Vec::new());
     assert!(!panel.drawn("Now"), "{:?}", panel.texts);
-    let order = [LIT_STEP, "Waiting for", "recap-people-backfill", "Watch-only-once"];
+    let order = [LIT_STEP, "Waiting:", "recap-people-backfill", "Watch-only-once"];
     let tops: Vec<f32> = order.iter().map(|text| top(&panel, text)).collect();
     assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{order:?} {tops:?}");
 }
@@ -2019,20 +2018,14 @@ fn the_card_and_its_buttons_go_once_the_owner_replied_and_the_step_says_so() {
 #[test]
 fn a_status_line_that_wraps_breaks_only_between_its_parts() {
     let ctx = crate::fonts::test_context();
-    let parts = ["3 of 3 steps done", "Plan updated 3 min ago", "1 thing happened since"]
-        .map(str::to_owned);
+    let parts = ["3 of 3 steps done", "Plan updated 3 min ago", "1 thing since"].map(str::to_owned);
     let _ = ctx.run_ui(RawInput::default(), |ui| {
-        for width in [180.0, 220.0, 260.0, 300.0, 340.0] {
-            let text = crate::progress_now_view::dotted(&parts);
-            let galley =
-                ui.painter().layout(text, body(TEXT_SECONDARY), egui::Color32::WHITE, width);
-            let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
-            for row in rows {
-                let row = row.replace('\u{a0}', " ");
-                let whole = |part: &str| parts.iter().any(|known| known == part.trim());
-                let mut shown = row.trim_end_matches(['\u{b7}', ' ']).split('\u{b7}');
-                assert!(shown.all(whole), "{width}: {row:?}");
-            }
+        for width in [180.0, 220.0, 260.0, 300.0, 340.0, 600.0] {
+            let text = crate::progress_now_view::dotted(ui.painter(), &parts, width);
+            let shown: Vec<&str> = text.lines().flat_map(|row| row.split(" \u{b7} ")).collect();
+            assert_eq!(shown, parts, "{width}: {text:?}");
         }
+        let narrow = crate::progress_now_view::dotted(ui.painter(), &parts, 260.0);
+        assert!(narrow.contains('\n'), "{narrow:?}");
     });
 }

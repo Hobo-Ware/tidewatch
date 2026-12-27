@@ -233,7 +233,7 @@ fn a_service_that_gave_up_reads_crashed_needs_no_wake_up_and_a_restart_brings_it
     fx.host.repos.get_mut(repo.as_path()).unwrap()[0].sup =
         Supervisor::from_carry(&gave_up, fx.host.now());
     assert_eq!(fx.word("flaky"), Word::Crashed);
-    assert_eq!(fx.host.rows(&repo)[0].line, "gave up after 5 crashes, Start to try again");
+    assert_eq!(fx.host.rows(&repo)[0].line, "crashed 5 times, press Start");
     assert_eq!(fx.host.drive(), None, "a crashed service needs no wake-up");
     fx.host.command(&repo, &Key::shared("flaky"), Command::Restart).unwrap();
     assert_eq!(fx.word("flaky"), Word::Running);
@@ -383,7 +383,7 @@ fn the_fake_services_are_four_stand_ins_that_spawn_and_write_nothing() {
     assert_eq!(web("/work/shop").map(|web| web.port), Some(3000), "a database proxy has no pages");
     assert_eq!(web(FAKE_TAB).map(|web| (web.name, web.port)), Some(("web".to_owned(), 5174)));
     assert_eq!(web("/fake/worktrees/other"), None, "a shared service shows the main checkout");
-    assert_eq!(rows[2].line, "gave up after 5 crashes, Start to try again");
+    assert_eq!(rows[2].line, "crashed 5 times, press Start");
     assert_eq!(rows[0].line, "up 2h 14m \u{b7} :3309");
     assert_eq!(rows[1].line, "up 12m \u{b7} :3000");
     assert!(

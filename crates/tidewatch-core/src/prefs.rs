@@ -213,7 +213,7 @@ impl NewTabPrefs {
 }
 
 /// What a tab does when GitHub reports something about its pull request: `ask` shows a card with
-/// one button, `auto` does the jobs ticked below by itself when the agent is idle, `off` stops
+/// its buttons, `auto` does the jobs ticked below by itself when the agent is idle, `off` stops
 /// looking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -444,7 +444,7 @@ pub(crate) fn waiting_line(row: &Row, note: &str) -> String {
     };
     match waiting.date {
         Some(date) => format!("Waiting until {}", day_text(date)),
-        None => format!("Waiting on {}", waiting.label),
+        None => format!("Waiting: {}", waiting.label),
     }
 }
 
@@ -485,7 +485,7 @@ pub(crate) fn capitalized(text: &str) -> String {
 pub(crate) fn ask_button(row: &Row) -> &'static str {
     match &row.status {
         AgentStatus::NeedsYou(Reason::Permission) => "Review",
-        _ if row.tone == Tone::Blocked => "Review",
+        _ if row.tone == Tone::Blocked => "Open chat",
         _ => "Answer",
     }
 }
@@ -735,7 +735,7 @@ mod tests {
             &serde_json::json!({ "waiting_on": { "pr": 2340 } }),
             "ship",
         );
-        assert_eq!(waiting_line(&pr, "note"), "Waiting on PR #2340");
+        assert_eq!(waiting_line(&pr, "note"), "Waiting: PR #2340");
         let job = reported(
             2,
             "b",
@@ -743,7 +743,7 @@ mod tests {
             &serde_json::json!({ "waiting_on": { "job": "backfill" } }),
             "ship",
         );
-        assert_eq!(waiting_line(&job, "note"), "Waiting on backfill");
+        assert_eq!(waiting_line(&job, "note"), "Waiting: backfill");
         let dated = reported(
             3,
             "c",
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(waiting_line(&dated, "note"), "Waiting until Wed 28");
         assert_eq!(waiting_line(&row(4, "d", AgentStatus::Done), "note"), "note");
         let blocked = reported(5, "e", "blocked", &serde_json::json!({}), "build");
-        assert_eq!(ask_button(&blocked), "Review");
+        assert_eq!(ask_button(&blocked), "Open chat");
         assert_eq!(card_view(&blocked).tag, "Blocked");
         assert_eq!(card_view(&blocked).tag_ink, crate::brand::blocked());
     }
@@ -1098,7 +1098,7 @@ mod tests {
                 "waiting on an event item",
                 quiet(),
                 &event,
-                ("waiting", "Waiting on the partner replies"),
+                ("waiting", "Waiting: the partner replies"),
             ),
             (
                 "waiting while the agent works",

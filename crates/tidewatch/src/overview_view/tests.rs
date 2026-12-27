@@ -235,16 +235,16 @@ fn waiting_agents_have_their_own_group_and_blocked_ones_sit_with_what_needs_you(
     let texts = screen.texts();
     for want in [
         "Everyone else \u{b7} 3",
-        "Waiting on PR #2340",
+        "Waiting: PR #2340",
         "Waiting until Wed 28",
         "Needs you \u{b7} 1",
-        "Review",
+        "Open chat",
     ] {
         assert!(texts.iter().any(|text| text.contains(want)), "{want:?} not drawn in {texts:?}");
     }
     let order = |name: &str| texts.iter().position(|text| text == name).unwrap();
     assert!(order("waits-on-date") < order("waits-on-pr"), "the dated wait is soonest");
-    assert_eq!(screen.click("Review").chat, Some(3));
+    assert_eq!(screen.click("Open chat").chat, Some(3));
 }
 
 #[test]

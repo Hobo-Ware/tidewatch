@@ -39,11 +39,22 @@ fn format(font: egui::FontId, ink: egui::Color32) -> egui::epaint::text::TextFor
     egui::epaint::text::TextFormat::simple(font, ink)
 }
 
-/// The parts of the status line with dots between them. A line that is too long breaks only after a
-/// dot, so no part is split and no row starts with a dot.
-pub(crate) fn dotted(parts: &[String]) -> String {
-    let whole: Vec<String> = parts.iter().map(|part| part.replace(' ', "\u{a0}")).collect();
-    whole.join("\u{a0}\u{b7} ")
+/// The parts of the status line with dots between them, on as many rows as `room` needs. A row
+/// breaks between two parts, and the dot there goes.
+pub(crate) fn dotted(painter: &egui::Painter, parts: &[String], room: f32) -> String {
+    let fits = |row: &str| {
+        let font = body(TEXT_SECONDARY);
+        painter.layout_no_wrap(row.to_owned(), font, brand::muted()).size().x <= room
+    };
+    let mut rows: Vec<String> = Vec::new();
+    for part in parts {
+        let longer = rows.last().map(|row| format!("{row} \u{b7} {part}"));
+        match (longer.filter(|row| fits(row)), rows.last_mut()) {
+            (Some(longer), Some(row)) => *row = longer,
+            _ => rows.push(part.clone()),
+        }
+    }
+    rows.join("\n")
 }
 
 /// One line: the state word in its color, a dot, then `parts` (`5 of 8 steps done · 4m ago`), which
@@ -58,10 +69,10 @@ pub(crate) fn status_line(ui: &mut Ui, column: Column, now: &Now, parts: &[Strin
     let lead = word.size().x + dot.size().x;
     let beside = column.width - lead >= MIN_META_W;
     let meta = (!parts.is_empty()).then(|| {
+        let room = if beside { column.width - lead } else { column.width }.max(MIN_TEXT_W);
         let mut text = Text::new();
-        text.run(&dotted(parts), &format(body(TEXT_SECONDARY), brand::muted()));
-        let room = if beside { column.width - lead } else { column.width };
-        text.wrapped(room.max(MIN_TEXT_W), usize::MAX).lay_out(&painter)
+        text.run(&dotted(&painter, parts, room), &format(body(TEXT_SECONDARY), brand::muted()));
+        text.wrapped(room, usize::MAX).lay_out(&painter)
     });
     let word_h = word.size().y;
     let height = match (&meta, beside) {
@@ -229,11 +240,11 @@ fn paragraph(
     laid.paint_selectable(ui, ui.id().with(salt), rect.left_top(), ink);
 }
 
-/// `Waiting for` and what, muted: beside each other, or the value under the label when narrow.
+/// `Waiting:` and what, muted: beside each other, or the value under the label when narrow.
 fn wait_row(ui: &mut Ui, column: Column, what: &str) {
     let painter = ui.painter().clone();
     let mut label = Text::new();
-    label.run("Waiting for", &format(body(TEXT_SECONDARY), brand::faint()));
+    label.run("Waiting:", &format(body(TEXT_SECONDARY), brand::faint()));
     let label = label.lay_out(&painter);
     let indent = if column.stack { 0.0 } else { label.size().x + 8.0 };
     let mut value = Text::new();
