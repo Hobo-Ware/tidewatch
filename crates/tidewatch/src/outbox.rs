@@ -52,14 +52,18 @@ pub(crate) struct Send {
     pub(crate) tell: Option<Tell>,
     pub(crate) mid_turn: bool,
     pub(crate) reply: bool,
+    /// Stays in line while the agent asks the owner something, where others are turned down.
+    pub(crate) patient: bool,
 }
 
+#[allow(clippy::struct_excessive_bools)] // independent facts of one send, not a mode
 #[derive(Clone, Copy, Debug)]
 struct Kind {
     origin: Origin,
     mid_turn: bool,
     reply: bool,
     command: bool,
+    patient: bool,
 }
 
 impl Kind {
@@ -80,6 +84,7 @@ impl Send {
             tell: Some(Tell { reason, because: because.to_owned() }),
             mid_turn: false,
             reply: false,
+            patient: false,
         }
     }
 
@@ -88,7 +93,8 @@ impl Send {
     }
 
     pub(crate) fn untold(text: &str, origin: Origin) -> Self {
-        Self { text: text.to_owned(), origin, tell: None, mid_turn: false, reply: false }
+        let (mid_turn, reply, patient) = (false, false, false);
+        Self { text: text.to_owned(), origin, tell: None, mid_turn, reply, patient }
     }
 
     /// A message the owner typed: it waits while the agent works and goes when the turn is over,
@@ -104,7 +110,13 @@ impl Send {
             mid_turn: self.mid_turn,
             reply: self.reply,
             command: crate::send_line::is_command(&self.text),
+            patient: self.patient,
         }
+    }
+
+    pub(crate) fn patient(mut self) -> Self {
+        self.patient = true;
+        self
     }
 
     pub(crate) fn mid_turn(mut self) -> Self {
@@ -180,7 +192,7 @@ fn decide(status: Option<&AgentStatus>, kind: Kind, held: bool) -> Offer {
         Some(AgentStatus::Working) if kind.holds() => Offer::Wait,
         Some(AgentStatus::Working) if kind.origin == Origin::Hand || kind.mid_turn => Offer::Go,
         Some(AgentStatus::NeedsYou(_)) if kind.reply => Offer::Go,
-        Some(AgentStatus::NeedsYou(_)) if kind.origin == Origin::Hand => {
+        Some(AgentStatus::NeedsYou(_)) if kind.origin == Origin::Hand && !kind.patient => {
             Offer::Refuse(WAITING_ON_YOU)
         }
         Some(AgentStatus::Working | AgentStatus::NeedsYou(_) | AgentStatus::Paused) => Offer::Wait,
@@ -315,6 +327,14 @@ impl Outbox {
         Ok(())
     }
 
+    /// Takes what was sent for `reason` out of the tab's line. True when anything was there.
+    pub(crate) fn withdraw(&mut self, tab: u64, reason: Reason) -> bool {
+        let Some(lane) = self.lanes.get_mut(&tab) else { return false };
+        let before = lane.queue.len();
+        lane.queue.retain(|send| send.tell.as_ref().is_none_or(|tell| tell.reason != reason));
+        lane.queue.len() != before
+    }
+
     pub(crate) fn next_ready(
         &mut self,
         tab: u64,
@@ -412,6 +432,31 @@ mod tests {
             let got = Outbox::default().offer(TAB, &send, status.as_ref(), Screen::Free, 0.0);
             assert_eq!(got, want, "{status:?} {origin:?}");
         }
+    }
+
+    #[test]
+    fn a_patient_message_waits_out_a_prompt_and_goes_when_the_turn_is_over() {
+        let mut outbox = Outbox::default();
+        let send = Send::by_hand("I am away.", Reason::Away, "away is on").patient();
+        let asks = AgentStatus::NeedsYou(Why::Permission);
+        assert_eq!(offer(&mut outbox, &send, &asks, 0.0), Offer::Wait);
+        assert_eq!(outbox.enqueue(TAB, send.clone()), Ok(()));
+        assert_eq!(outbox.next_ready(TAB, Some(&asks), Screen::Free, 1.0), Ready::Nothing);
+        let ready = outbox.next_ready(TAB, Some(&AgentStatus::Done), Screen::Free, 2.0);
+        assert_eq!(ready, Ready::Send(send));
+    }
+
+    #[test]
+    fn a_withdrawn_message_leaves_the_rest_of_the_line() {
+        let mut outbox = Outbox::default();
+        let away = Send::by_hand("I am away.", Reason::Away, "away is on").patient();
+        let reply = Send::reply("use the second one");
+        assert_eq!(outbox.enqueue(TAB, away), Ok(()));
+        assert_eq!(outbox.enqueue(TAB, reply.clone()), Ok(()));
+        assert!(outbox.withdraw(TAB, Reason::Away));
+        assert!(!outbox.withdraw(TAB, Reason::Away));
+        let ready = outbox.next_ready(TAB, Some(&AgentStatus::Done), Screen::Free, 1.0);
+        assert_eq!(ready, Ready::Send(reply));
     }
 
     #[test]
