@@ -764,6 +764,18 @@ impl Gate {
         self.dialog != Dialog::None || self.settings || self.palette
     }
 
+    /// Whether the palette over this screen may list `command`: what its chord may run here, plus
+    /// the commands without one. Find commit brings up the History card it needs.
+    pub(crate) fn offers(self, command: Command) -> bool {
+        let screen = Self { palette: false, ..self };
+        let in_the_chat = !screen.modal_open() && !screen.overview;
+        match command {
+            Command::Amphetamine | Command::Away => true,
+            Command::RestartAgent | Command::FindCommit => in_the_chat,
+            _ => screen.allows(command),
+        }
+    }
+
     /// Esc leaves the Overview only when nothing sits on top of it.
     pub(crate) fn escape_leaves_overview(self) -> bool {
         self.overview && !self.modal_open()

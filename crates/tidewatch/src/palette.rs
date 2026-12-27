@@ -5,7 +5,7 @@
 
 use tidewatch_core::panel_view::Tone;
 
-use crate::commands::{Chord, Command, Group, Platform, TABLE};
+use crate::commands::{Chord, Command, Gate, Group, Platform, TABLE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Match {
@@ -168,6 +168,16 @@ fn group_kind(group: Group) -> &'static str {
         Group::App => "app",
         Group::Dialogs => "dialogs",
     }
+}
+
+/// `items` without what would act on a tab the screen hides.
+pub(crate) fn offered(mut items: Vec<Item>, screen: Gate) -> Vec<Item> {
+    items.retain(|item| match item.target {
+        Target::Command(command) => screen.offers(command),
+        Target::CloseRepo => !screen.settings && !screen.overview,
+        _ => true,
+    });
+    items
 }
 
 pub(crate) fn items(sources: &Sources, platform: Platform) -> Vec<Item> {
@@ -413,6 +423,33 @@ mod tests {
         assert_eq!(m.positions, [0, 4, 8]);
         assert_eq!(fuzzy("xyz", "Settings"), None);
         assert_eq!(fuzzy("  ", "Settings").unwrap().positions, Vec::<usize>::new());
+    }
+
+    #[test]
+    fn the_palette_offers_nothing_that_would_act_on_a_hidden_tab() {
+        let two = Sources { repos: vec!["web".into(), "api".into()], shells: true, ..sources() };
+        let on = |screen: Gate| -> Vec<String> {
+            offered(items(&two, Platform::Mac), Gate { palette: true, ..screen })
+                .into_iter()
+                .map(|item| item.label)
+                .collect()
+        };
+        let chat = on(Gate { shells: true, ..Gate::default() });
+        assert_eq!(chat.len(), items(&two, Platform::Mac).len(), "the chat screen keeps them all");
+        let kept = |labels: &[String], label: &str| labels.iter().any(|known| known == label);
+        for label in ["Close tab", "Close repo", "Split pane right", "Find a commit", "Settings"] {
+            assert!(kept(&chat, label), "{label} in {chat:?}");
+        }
+        let overview = on(Gate { overview: true, ..Gate::default() });
+        for label in ["Close tab", "Close repo", "Split pane right", "Reader or raw terminal"] {
+            assert!(!kept(&overview, label), "{label} on the Overview");
+        }
+        assert!(kept(&overview, "New tab") && kept(&overview, "New tab: Builder"), "{overview:?}");
+        let settings = on(Gate { settings: true, ..Gate::default() });
+        for label in ["Close tab", "Close repo", "New tab", "Next agent that needs you"] {
+            assert!(!kept(&settings, label), "{label} on Settings");
+        }
+        assert!(kept(&settings, "Settings") && kept(&settings, "New tab: Builder"));
     }
 
     #[test]
