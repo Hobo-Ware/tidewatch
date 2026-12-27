@@ -395,8 +395,8 @@ fn button_row(ui: &mut Ui, buttons: &[Button], note: Option<&str>) -> Option<Car
             if width > ui.available_size_before_wrap().x {
                 ui.end_row();
             }
-            let (rect, _) =
-                ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+            let (rect, _) = ui
+                .allocate_exact_size(vec2(ui.available_size_before_wrap().x, 22.0), Sense::hover());
             let galley = ellipsized(ui.painter(), note, body(12.0), brand::faint(), rect.width());
             let x = (rect.right() - galley.size().x).max(rect.left());
             ui.painter().galley(

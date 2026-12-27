@@ -356,3 +356,22 @@ fn two_cards_with_a_table_each_do_not_share_widget_ids() {
     assert!(!all.contains("Second use"), "{all}");
     assert!(all.contains("Counter"), "{all}");
 }
+
+#[test]
+fn the_note_sits_beside_the_buttons_when_there_is_room() {
+    let ctx = crate::fonts::test_context();
+    let buttons = [Button {
+        label: "Full log".into(),
+        primary: false,
+        action: CardAction::Open("https://github.com/acme/web/actions".into()),
+    }];
+    for (width, same_row) in [(600.0, true), (150.0, false)] {
+        let mut height = 0.0;
+        let _ = ctx.run_ui(RawInput::default(), |ui| {
+            ui.set_max_width(width);
+            button_row(ui, &buttons, Some("Auto is off for this tab"));
+            height = ui.min_rect().height();
+        });
+        assert_eq!(height < 40.0, same_row, "{height} high at {width} wide");
+    }
+}
