@@ -114,7 +114,14 @@ mod tests {
     use tidewatch_core::transcript::{Entry, Role};
 
     fn card(id: u64, at_ms: i64) -> Card {
-        Card { id, at_ms, body: Body::Closed { number: 1 }, handled: false, asked: false }
+        Card {
+            id,
+            at_ms,
+            body: Body::Closed { number: 1 },
+            handled: false,
+            asked: false,
+            asking: false,
+        }
     }
 
     fn sent(id: u64, at_ms: i64, text: &str) -> Card {
@@ -130,6 +137,7 @@ mod tests {
             },
             handled: false,
             asked: false,
+            asking: false,
         }
     }
 

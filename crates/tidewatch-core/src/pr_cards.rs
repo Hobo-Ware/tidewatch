@@ -23,6 +23,16 @@ pub struct Card {
     /// The owner sent this card's news to the agent from its button.
     #[serde(default)]
     pub asked: bool,
+    /// The same, for a message that still waits in the tab's line, which a restart drops.
+    #[serde(skip)]
+    pub asking: bool,
+}
+
+impl Card {
+    #[must_use]
+    pub fn was_asked(&self) -> bool {
+        self.asked || self.asking
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,7 +148,8 @@ impl Cards {
             _ => {}
         }
         self.next_id += 1;
-        let card = Card { id: self.next_id, at_ms, body, handled: false, asked: false };
+        let card =
+            Card { id: self.next_id, at_ms, body, handled: false, asked: false, asking: false };
         let at = self.items.iter().rposition(|c| c.at_ms <= at_ms).map_or(0, |i| i + 1);
         self.items.insert(at, card);
         if self.items.len() > MAX_CARDS {
@@ -170,9 +181,11 @@ impl Cards {
         }
     }
 
-    pub fn mark_asked(&mut self, id: u64) {
+    /// `typed` is false while the message waits in line.
+    pub fn mark_asked(&mut self, id: u64, typed: bool) {
         if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
-            card.asked = true;
+            card.asked |= typed;
+            card.asking |= !typed;
         }
     }
 

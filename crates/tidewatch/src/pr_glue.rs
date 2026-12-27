@@ -342,9 +342,9 @@ impl Host {
         self.finish(tab, outs)
     }
 
-    pub(crate) fn asked(&mut self, tab: u64, card: u64) {
+    pub(crate) fn asked(&mut self, tab: u64, card: u64, typed: bool) {
         let Some(watch) = self.tabs.get_mut(&tab) else { return };
-        watch.asked(card);
+        watch.asked(card, typed);
         self.saver.save(&watch.file, watch.cards.clone());
     }
 

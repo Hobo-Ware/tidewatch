@@ -1392,7 +1392,7 @@ fn a_card_that_was_asked_offers_no_second_ask_even_after_newer_news() {
         assert_eq!(header_label(&watch), label);
         let id = card_id(&watch, of);
         watch.ask(id, 6.0, 10_000).unwrap();
-        watch.asked(id);
+        watch.asked(id, true);
         watch.observe(&AgentStatus::Working);
         watch.observe(&AgentStatus::Done);
         watch.committed(None, 11_000);
@@ -1409,6 +1409,15 @@ fn an_offer_to_push_that_was_asked_is_gone_from_the_header() {
     watch.committed(Some(("abc".into(), 2)), 7_000);
     assert_eq!(header_label(&watch), "Ask to push");
     let id = card_id(&watch, |body| matches!(body, Body::PushFix { .. }));
-    watch.asked(id);
+    watch.asked(id, true);
     assert_eq!(header_label(&watch), "");
+}
+
+#[test]
+fn an_ask_that_a_restart_dropped_from_the_line_is_offered_again() {
+    let mut watch = with_news(failed());
+    let id = card_id(&watch, |body| matches!(body, Body::ChecksFailed { .. }));
+    watch.asked(id, false);
+    assert_eq!(header_label(&watch), "");
+    assert_eq!(header_label(&reloaded(&watch)), "Ask to fix checks");
 }
