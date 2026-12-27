@@ -586,6 +586,31 @@ mod gate {
     }
 
     #[test]
+    fn a_dialog_keeps_the_screen_under_it() {
+        let got = allowed(Gate { dialog: Dialog::Other, ..NONE });
+        for command in [Command::Settings, Command::Shortcuts, Command::Overview] {
+            assert!(!got.contains(&command), "{command:?}");
+        }
+        assert!(got.contains(&Command::ZoomIn));
+    }
+
+    #[test]
+    fn escape_closes_the_top_layer_before_the_overview() {
+        let overview = Gate { overview: true, ..NONE };
+        assert!(overview.escape_leaves_overview());
+        let covered = [
+            Gate { dialog: Dialog::Other, ..overview },
+            Gate { dialog: Dialog::TabChoice, ..overview },
+            Gate { settings: true, ..overview },
+            Gate { palette: true, ..overview },
+            NONE,
+        ];
+        for gate in covered {
+            assert!(!gate.escape_leaves_overview(), "{gate:?}");
+        }
+    }
+
+    #[test]
     fn a_dialog_keeps_the_palette_closed() {
         let got = allowed(Gate { dialog: Dialog::Other, ..NONE });
         assert!(!got.contains(&Command::Palette));
