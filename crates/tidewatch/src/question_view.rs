@@ -693,7 +693,8 @@ fn footer(ui: &mut Ui, live: &mut Live, profile: &str) -> Effect {
 }
 
 /// Draws the live card above the reply box: its bottom is the bottom of `dock`. Returns what the
-/// user did. `grab` asks for the keyboard the first time the card shows.
+/// user did. `grab` asks for the keyboard the first time the card shows; on the folded line it says
+/// Enter is free to open it.
 pub(crate) fn live_card(
     ui: &mut Ui,
     dock: Rect,
@@ -869,7 +870,7 @@ fn folded_line(
     dock: Rect,
     live: &mut Live,
     profile: &str,
-    reply_empty: bool,
+    takes_enter: bool,
 ) -> Effect {
     let region = Rect::from_min_size(
         pos2(dock.left() + INSET, dock.bottom() - FOLDED_H),
@@ -942,10 +943,7 @@ fn folded_line(
     });
     let mut child = ui.new_child(UiBuilder::new().max_rect(button_at(answer_left, button_w)));
     let answer = primary_button(&mut child, "Answer", true, Size::Compact).clicked();
-    let enter = reply_empty
-        && (ui.ctx().memory(egui::Memory::focused).is_none()
-            || ui.ctx().egui_wants_keyboard_input())
-        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+    let enter = takes_enter && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
     if took_picks {
         return Effect::GoWithPicks;
     }

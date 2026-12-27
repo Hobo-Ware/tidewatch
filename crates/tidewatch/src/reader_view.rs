@@ -858,8 +858,9 @@ pub(crate) fn show(
         None,
         &mut actions,
     );
+    let enter_free = enter_is_free(ui, state, facts);
     if let Some(live) = state.live.as_mut() {
-        let grab = facts.seat.leads() && (card_open || state.reply.trim().is_empty());
+        let grab = if card_open { facts.seat.leads() } else { enter_free };
         live.picks = match live.route {
             Route::Chat => usize::from(live.card.question().pick_given().is_some()),
             Route::ClaudeMenu | Route::HeldCall => question_bulk::plan(rows).count(),
@@ -878,10 +879,7 @@ pub(crate) fn show(
             permission_keys(state.permission_at, facts, ui.input(|input| input.time)),
         ));
     } else if let Some(line) = facts.move_on {
-        let keyboard_free = ui.memory(|memory| memory.focused().is_none_or(|id| id == box_id));
-        let enter =
-            facts.seat.leads() && facts.keys_free && keyboard_free && state.reply.trim().is_empty();
-        actions.extend(move_on::show(ui, strip, line, enter).map(Action::MoveOn));
+        actions.extend(move_on::show(ui, strip, line, enter_free).map(Action::MoveOn));
     }
     let mut input_ui =
         ui.new_child(UiBuilder::new().max_rect(input.shrink2(vec2(INSET, composer::GAP_Y))));
@@ -1785,6 +1783,14 @@ fn take_permission_keys(ui: &Ui, state: &mut ViewState, facts: &Facts<'_>) {
         let sentence = format!("{}{text}|", state.reply);
         state.set_sentence(ui.ctx(), &sentence);
     }
+}
+
+/// Whether Enter is the chat's to take: the leading chat, no dialog over it, and nothing but its
+/// own empty reply box holding the keyboard.
+fn enter_is_free(ui: &Ui, state: &ViewState, facts: &Facts<'_>) -> bool {
+    let box_id = state.box_id();
+    let keyboard_free = ui.memory(|memory| memory.focused().is_none_or(|id| id == box_id));
+    facts.seat.leads() && facts.keys_free && keyboard_free && state.reply.trim().is_empty()
 }
 
 pub(crate) const REPLY_BLOCKED: &str = "Answer the prompt above first";
@@ -2897,6 +2903,46 @@ mod tests {
             "{:?}",
             frames.actions
         );
+    }
+
+    #[test]
+    fn a_folded_question_card_leaves_enter_to_a_popup_field_and_to_an_open_dialog() {
+        let mut rows = Rows::default();
+        rows.push(question_entry(tidewatch_core::transcript::ToolPhase::Call));
+        let ctx = crate::fonts::test_context();
+        let mut state = ViewState { focus_reply: false, ..ViewState::default() };
+        let palette = Id::new("palette-field");
+        let mut typed = String::new();
+        let mut run = |events: Vec<Event>, keys_free: bool, popup: bool| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 700.0))),
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut entered = false;
+            let _ = ctx.run_ui(raw, |ui| {
+                let running = facts(Some(Prompt::Question), Turn::Running);
+                let facts = Facts { keys_free, ..running };
+                let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
+                show(ui, rect, &rows, &mut state, &facts);
+                if popup {
+                    let at = Rect::from_min_size(pos2(0.0, 640.0), vec2(300.0, 24.0));
+                    ui.put(at, TextEdit::singleline(&mut typed).id(palette)).request_focus();
+                    entered = ui.input(|input| input.key_pressed(Key::Enter))
+                        && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+                }
+            });
+            (state.live.as_ref().is_some_and(Live::is_folded), entered)
+        };
+        for _ in 0..3 {
+            run(vec![], true, true);
+        }
+        assert_eq!(run(vec![enter()], true, true), (true, true), "the popup gets its Enter");
+        ctx.memory_mut(|memory| memory.surrender_focus(palette));
+        run(vec![], false, false);
+        assert!(run(vec![enter()], false, false).0, "a dialog is open");
+        assert!(!run(vec![enter()], true, false).0, "nothing else wants Enter");
     }
 
     #[test]
