@@ -196,7 +196,8 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
     let card = context.cards.cards().get(index)?;
     let current = context.cards.is_current(index);
     let hands_off = context.hands_off(&card.body);
-    let asks = current && !hands_off;
+    let offers = current && !hands_off;
+    let asks = offers && !card.asked;
     let model = |icon, ink, title: String, sub: String| Model {
         icon,
         ink,
@@ -320,6 +321,8 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
             }
             if asks {
                 m.buttons.push(ask("address"));
+            }
+            if offers {
                 m.buttons.push(quiet("Open as notes", CardAction::OpenNotes));
             }
             if current {
@@ -338,10 +341,12 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
             m.body = vec![Block::Markdown(text.trim().to_owned())];
             if asks {
                 m.buttons.push(ask("answer"));
+            }
+            if offers {
                 let page = if url.is_empty() { context.url } else { url };
                 m.buttons.push(open("Reply myself", page));
             }
-            if current && (hands_off || (asks && withheld(&context, &card.body))) {
+            if current && (hands_off || (offers && withheld(&context, &card.body))) {
                 m.note = Some(note_of(&context, &card.body));
             }
             Look::Card(m)
@@ -404,11 +409,13 @@ pub(crate) fn look(index: usize, context: Context<'_>) -> Option<Look> {
                 "Not on the pull request yet".to_owned(),
             );
             if current {
-                m.buttons.push(Button {
-                    label: format!("Ask {} to push", context.profile),
-                    primary: true,
-                    action: CardAction::PushFix(card.id),
-                });
+                if !card.asked {
+                    m.buttons.push(Button {
+                        label: format!("Ask {} to push", context.profile),
+                        primary: true,
+                        action: CardAction::PushFix(card.id),
+                    });
+                }
                 m.buttons.push(quiet("Not now", CardAction::NotNow(card.id)));
             }
             Look::Card(m)

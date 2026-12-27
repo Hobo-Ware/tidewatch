@@ -20,6 +20,9 @@ pub struct Card {
     pub body: Body,
     #[serde(default)]
     pub handled: bool,
+    /// The owner sent this card's news to the agent from its button.
+    #[serde(default)]
+    pub asked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,7 +138,7 @@ impl Cards {
             _ => {}
         }
         self.next_id += 1;
-        let card = Card { id: self.next_id, at_ms, body, handled: false };
+        let card = Card { id: self.next_id, at_ms, body, handled: false, asked: false };
         let at = self.items.iter().rposition(|c| c.at_ms <= at_ms).map_or(0, |i| i + 1);
         self.items.insert(at, card);
         if self.items.len() > MAX_CARDS {
@@ -164,6 +167,12 @@ impl Cards {
     pub fn handle(&mut self, id: u64) {
         if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
             card.handled = true;
+        }
+    }
+
+    pub fn mark_asked(&mut self, id: u64) {
+        if let Some(card) = self.items.iter_mut().find(|card| card.id == id) {
+            card.asked = true;
         }
     }
 

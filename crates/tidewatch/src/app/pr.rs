@@ -35,6 +35,11 @@ fn auto_because(trigger: Trigger) -> &'static str {
 
 const PAUSED: &str = "Auto sends are paused until you type in this tab";
 
+/// Whether the message was typed or waits in the tab's line to be.
+fn taken(offer: Offer) -> bool {
+    matches!(offer, Offer::Go | Offer::Wait)
+}
+
 fn now_ms() -> i64 {
     wall_ms() as i64
 }
@@ -88,8 +93,10 @@ impl Tidewatch {
         }
     }
 
-    fn apply_pr(&mut self, applied: Vec<Applied>, ctx: &egui::Context, now: f64) {
+    /// Returns whether a message was taken for an agent.
+    fn apply_pr(&mut self, applied: Vec<Applied>, ctx: &egui::Context, now: f64) -> bool {
         let mut told: Option<Trigger> = None;
+        let mut took = false;
         for Applied { tab, out } in applied {
             match out {
                 Out::Told(trigger) => told = Some(trigger),
@@ -98,7 +105,7 @@ impl Tidewatch {
                         Some(trigger) => Send::auto(&text, Reason::AutoFix, auto_because(trigger)),
                         None => Send::untold(&text, Origin::Hand),
                     };
-                    self.send_pr_text(tab, send, ctx, now);
+                    took |= self.send_pr_text(tab, send, ctx, now);
                 }
                 Out::Ended(text) => {
                     let send = Send::auto(&text, Reason::PullRequest, because::PR_ENDED);
@@ -116,14 +123,17 @@ impl Tidewatch {
                 Out::Remove => self.remove_merged(tab, ctx),
             }
         }
+        took
     }
 
-    fn send_pr_text(&mut self, tab: u64, send: Send, ctx: &egui::Context, now: f64) {
-        match flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now) {
+    fn send_pr_text(&mut self, tab: u64, send: Send, ctx: &egui::Context, now: f64) -> bool {
+        let offer = flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now);
+        match offer {
             Offer::Refuse(reason) => self.show_toast(reason, ctx),
             Offer::Paused => self.show_toast(PAUSED, ctx),
             Offer::Go | Offer::Wait | Offer::Saving => {}
         }
+        taken(offer)
     }
 
     pub(super) fn apply_pr_actions(
@@ -137,7 +147,12 @@ impl Tidewatch {
         let mut applied = Vec::new();
         for action in actions {
             match action {
-                CardAction::Ask(card) => applied.extend(self.pr.ask(tab, card, now, ms)),
+                CardAction::Ask(card) => {
+                    let outs = self.pr.ask(tab, card, now, ms);
+                    if self.apply_pr(outs, ctx, now) {
+                        self.pr.asked(tab, card);
+                    }
+                }
                 CardAction::Open(url) => self.open_pr_page(&url, ctx),
                 CardAction::Rerun(run) => applied.extend(self.pr.rerun(tab, run, ctx)),
                 CardAction::OpenNotes => self.flow.pull_comments(tab, ctx),
@@ -238,10 +253,12 @@ impl Tidewatch {
         let number = self.pr.watch(tab).and_then(|watch| watch.cards.number);
         let text = pr_ask::push_commits(number, commits, self.workflow.profile(&repo));
         let send = Send::by_hand(&text, Reason::PullRequest, because::ASK_PUSH_CLICK);
-        if let Offer::Refuse(reason) =
-            flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now)
-        {
+        let offer = flow_glue::send_or_queue(&mut self.tabs, &mut self.flow, tab, send, ctx, now);
+        if let Offer::Refuse(reason) = offer {
             self.show_toast(reason, ctx);
+        }
+        if taken(offer) {
+            self.pr.asked(tab, card);
         }
     }
 
@@ -270,6 +287,20 @@ impl Tidewatch {
 mod tests {
     use super::*;
     use tidewatch_core::sent::Record;
+
+    #[test]
+    fn only_a_message_typed_or_waiting_in_line_counts_as_taken() {
+        let cases = [
+            (Offer::Go, true),
+            (Offer::Wait, true),
+            (Offer::Paused, false),
+            (Offer::Saving, false),
+            (Offer::Refuse("no agent"), false),
+        ];
+        for (offer, want) in cases {
+            assert_eq!(taken(offer), want, "{offer:?}");
+        }
+    }
 
     #[test]
     fn every_kind_of_auto_fix_is_told_with_the_switch_of_its_own_job() {

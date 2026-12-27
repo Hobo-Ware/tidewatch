@@ -716,3 +716,20 @@ fn commits_left_unpushed_are_offered_to_the_owner_whoever_drives_the_tab() {
         );
     }
 }
+
+#[test]
+fn an_asked_card_keeps_its_other_buttons() {
+    let cases = [
+        (failed(), vec![("Full log", false), ("Re-run", false)]),
+        (commented(), vec![("Reply myself", false)]),
+        (changes_requested(), vec![("Open as notes", false)]),
+    ];
+    for (body, want) in cases {
+        let mut cards = cards_of(vec![body.clone()]);
+        cards.mark_asked(cards.cards()[0].id);
+        let Some(Look::Card(model)) = look(0, context(&cards, PrMode::Ask)) else {
+            panic!("no card")
+        };
+        assert_eq!(labels(&model), want, "{body:?}");
+    }
+}

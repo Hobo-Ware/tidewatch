@@ -718,6 +718,11 @@ impl Watch {
         self.manual(&message, now, now_ms)
     }
 
+    /// The message of card `id` was taken for the agent: the card stops offering it.
+    pub(crate) fn asked(&mut self, id: u64) {
+        self.cards.mark_asked(id);
+    }
+
     /// `Send now` on a waiting row.
     pub(crate) fn send_now(
         &mut self,

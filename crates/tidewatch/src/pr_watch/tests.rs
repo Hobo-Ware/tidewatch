@@ -1374,3 +1374,41 @@ fn news_that_the_pull_request_ended_is_no_ask_so_the_header_offers_clean_up() {
     watch.cleanup = Cleanup::Checked(safe_report());
     assert_eq!(header_label(&watch), "Clean up");
 }
+
+#[test]
+fn a_card_that_was_asked_offers_no_second_ask_even_after_newer_news() {
+    type Case = (Body, fn(&Body) -> bool, &'static str);
+    let bodies: [Case; 3] = [
+        (commented(), |body| matches!(body, Body::Commented { .. }), "Ask to answer"),
+        (
+            changes_requested(),
+            |body| matches!(body, Body::ChangesRequested { .. }),
+            "Ask to fix review",
+        ),
+        (failed(), |body| matches!(body, Body::ChecksFailed { .. }), "Ask to fix checks"),
+    ];
+    for (body, of, label) in bodies {
+        let mut watch = with_news(body);
+        assert_eq!(header_label(&watch), label);
+        let id = card_id(&watch, of);
+        watch.ask(id, 6.0, 10_000).unwrap();
+        watch.asked(id);
+        watch.observe(&AgentStatus::Working);
+        watch.observe(&AgentStatus::Done);
+        watch.committed(None, 11_000);
+        watch.cards.add(12_000, Body::ChecksPassed { total: 1, secs: None });
+        assert_eq!(header_label(&watch), "", "{label}");
+        assert_eq!(header_label(&reloaded(&watch)), "", "{label} after a restart");
+    }
+}
+
+#[test]
+fn an_offer_to_push_that_was_asked_is_gone_from_the_header() {
+    let mut watch = ready(Some(42));
+    watch.cards.seen = Some(Seen { opened: true, ..Seen::default() });
+    watch.committed(Some(("abc".into(), 2)), 7_000);
+    assert_eq!(header_label(&watch), "Ask to push");
+    let id = card_id(&watch, |body| matches!(body, Body::PushFix { .. }));
+    watch.asked(id);
+    assert_eq!(header_label(&watch), "");
+}
