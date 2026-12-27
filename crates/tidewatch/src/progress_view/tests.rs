@@ -2015,3 +2015,24 @@ fn the_card_and_its_buttons_go_once_the_owner_replied_and_the_step_says_so() {
     }
     assert!(panel.drawn(LISTS) && panel.drawn("you replied"), "{:?}", panel.texts);
 }
+
+#[test]
+fn a_status_line_that_wraps_breaks_only_between_its_parts() {
+    let ctx = crate::fonts::test_context();
+    let parts = ["3 of 3 steps done", "Plan updated 3 min ago", "1 thing happened since"]
+        .map(str::to_owned);
+    let _ = ctx.run_ui(RawInput::default(), |ui| {
+        for width in [180.0, 220.0, 260.0, 300.0, 340.0] {
+            let text = crate::progress_now_view::dotted(&parts);
+            let galley =
+                ui.painter().layout(text, body(TEXT_SECONDARY), egui::Color32::WHITE, width);
+            let rows: Vec<String> = galley.rows.iter().map(|row| row.text()).collect();
+            for row in rows {
+                let row = row.replace('\u{a0}', " ");
+                let whole = |part: &str| parts.iter().any(|known| known == part.trim());
+                let mut shown = row.trim_end_matches(['\u{b7}', ' ']).split('\u{b7}');
+                assert!(shown.all(whole), "{width}: {row:?}");
+            }
+        }
+    });
+}
