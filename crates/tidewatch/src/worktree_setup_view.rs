@@ -2,6 +2,8 @@
 //! folders linked to it, the shared Rust build folder and the generator command. Saved as you
 //! change them (`worktree-setup.toml`, never a file in the repo).
 
+use std::path::PathBuf;
+
 use egui::{Key, Margin, RichText, Ui, vec2};
 use tidewatch_core::setup_recipe::Recipe;
 
@@ -26,17 +28,18 @@ pub(crate) fn page(ui: &mut Ui, editor: &mut Editor, file: &str) -> Option<Actio
         footer_note(ui, file);
         return None;
     }
-    repo_card(ui, editor);
+    let left = repo_card(ui, editor);
     let mut saved = copy_card(ui, editor);
     saved = saved.or_else(|| link_card(ui, editor));
     saved = saved.or_else(|| build_card(ui, editor));
     saved = saved.or_else(|| generator_card(ui, editor));
     footer_note(ui, file);
     let repo = editor.repo()?.dir.clone();
-    saved.map(|recipe| Action::WorktreeSetup { repo, recipe })
+    left.or(saved.map(|recipe| (repo, recipe)))
+        .map(|(repo, recipe)| Action::WorktreeSetup { repo, recipe })
 }
 
-fn repo_card(ui: &mut Ui, editor: &mut Editor) {
+fn repo_card(ui: &mut Ui, editor: &mut Editor) -> Option<(PathBuf, Recipe)> {
     let names: Vec<&str> = editor.repos().iter().map(|repo| repo.name.as_str()).collect();
     let mut picked = None;
     section(ui, "Repo", |ui| {
@@ -47,9 +50,7 @@ fn repo_card(ui: &mut Ui, editor: &mut Editor) {
             row(ui, &repo.name, &repo.dir.display().to_string(), Control::NONE, |_| {});
         }
     });
-    if let Some(index) = picked {
-        editor.select(index);
-    }
+    editor.switch(picked?)
 }
 
 fn pick_row(ui: &mut Ui, names: &[&str], active: usize) -> Option<usize> {
