@@ -1,5 +1,8 @@
 //! Settings: the page, saving profiles, window preferences and shell events.
 
+use std::time::Instant;
+
+use stdusk_core::config::TerminalConfig;
 use tidewatch_core::house_style;
 use tidewatch_core::prefs::{KeepAwakePrefs, NewTabPrefs, Prefs, TabsPrefs, WindowPrefs};
 use tidewatch_core::setup_recipe::{Recipe, Store};
@@ -7,6 +10,7 @@ use tidewatch_core::ui_zoom::{self, Direction};
 
 use super::{Tidewatch, wall_ms};
 use crate::agent_jobs;
+use crate::autofetch_glue;
 use crate::font_view;
 use crate::general_view::{BudgetState, General};
 use crate::login_item;
@@ -24,6 +28,18 @@ use crate::sync_view;
 use crate::updates;
 use crate::window_settings;
 use crate::window_view;
+
+/// The pulled preferences that live outside the app's own fields.
+fn apply_pulled_live(
+    ctx: &egui::Context,
+    prefs: &Prefs,
+    terminal: &mut TerminalConfig,
+    autofetch: &mut autofetch_glue::Host,
+) {
+    ctx.set_zoom_factor(ui_zoom::render_factor(prefs.window.ui_zoom));
+    terminal.copy_on_select = prefs.terminal.copy_on_select;
+    autofetch.set_prefs(prefs.git, Instant::now());
+}
 
 impl Tidewatch {
     /// Leaves the Settings screen. Every way out goes through here, so unsaved edits are kept.
@@ -126,7 +142,7 @@ impl Tidewatch {
     }
 
     fn apply_pulled_prefs(&mut self, prefs: Prefs, ctx: &egui::Context) {
-        ctx.set_zoom_factor(prefs.window.ui_zoom);
+        apply_pulled_live(ctx, &prefs, &mut self.terminal_config, &mut self.autofetch);
         if let Some(settings) = &mut self.settings {
             settings.window = window_settings::Editor::new(&prefs.window);
         }
@@ -426,4 +442,27 @@ pub(super) fn open_in_editor(file: std::path::PathBuf) {
             eprintln!("tidewatch: cannot open {}: {e}", file.display());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use tidewatch_core::prefs::GitPrefs;
+
+    use super::*;
+
+    #[test]
+    fn pulled_settings_keep_the_interface_size_and_take_effect_at_once() {
+        let ctx = egui::Context::default();
+        let mut prefs = Prefs::default();
+        prefs.window.ui_zoom = 1.1;
+        prefs.terminal.copy_on_select = true;
+        prefs.git = GitPrefs { background_fetch: false, fetch_minutes: 15 };
+        let mut terminal = TerminalConfig { copy_on_select: false, ..TerminalConfig::default() };
+        let mut autofetch = autofetch_glue::Host::new(GitPrefs::default(), false);
+        apply_pulled_live(&ctx, &prefs, &mut terminal, &mut autofetch);
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        assert!((ctx.zoom_factor() - ui_zoom::render_factor(1.1)).abs() < 1e-6);
+        assert!(terminal.copy_on_select);
+        assert_eq!(autofetch.prefs(), prefs.git);
+    }
 }
