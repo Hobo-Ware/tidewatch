@@ -212,6 +212,19 @@ pub(crate) fn cursor_screen() -> Option<Rect> {
     None
 }
 
+/// The mouse, in the space `OuterPosition` takes. `None` off the main thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn mouse_position() -> Option<egui::Pos2> {
+    let mtm = objc2::MainThreadMarker::new()?;
+    let primary = screen_frames(mtm).first()?.height();
+    let mouse = objc2_app_kit::NSEvent::mouseLocation();
+    Some(egui::pos2(mouse.x as f32, primary - mouse.y as f32))
+}
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn mouse_position() -> Option<egui::Pos2> {
+    None
+}
+
 /// The primary screen: the last resort, so the hidden sliver still lands on a live screen.
 #[cfg(target_os = "macos")]
 pub(crate) fn primary_screen() -> Option<Rect> {

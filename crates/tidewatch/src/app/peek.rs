@@ -1,7 +1,9 @@
 //! Peek: the chat of another agent in a small window beside the list, so the owner reads its last
 //! message, answers it or replies without leaving the chat on show.
 
-use egui::{Align, Area, Id, Key, Layout, Modifiers, Order, Rect, UiBuilder, pos2, vec2};
+use egui::{
+    Align, Area, Id, Key, LayerId, Layout, Modifiers, Order, Pos2, Rect, UiBuilder, pos2, vec2,
+};
 
 use super::Tidewatch;
 use super::chat_list::LIST_W;
@@ -41,6 +43,16 @@ fn place(window: Rect, top: f32) -> Rect {
     Rect::from_min_size(pos2(left, top), vec2(width, height))
 }
 
+/// The layer the peek is drawn in, so a field with the keyboard can be told from one beneath it.
+pub(super) fn layer() -> LayerId {
+    LayerId::new(Order::Middle, Id::new("chat-peek"))
+}
+
+/// The peeked tab when `at` is on its peek.
+fn under(peek: Option<Peek>, window: Rect, at: Pos2) -> Option<u64> {
+    peek.filter(|peek| place(window, peek.top).contains(at)).map(|peek| peek.tab)
+}
+
 /// Where a press landed outside the peek and right of the list. `Context::input` holds egui's lock
 /// while its closure runs, so the window is read first: asking for it inside would wait forever.
 fn pressed_outside(ctx: &egui::Context, peek: Rect) -> Option<egui::Pos2> {
@@ -63,9 +75,15 @@ impl Tidewatch {
 
     /// The peeked tab while the pointer is over the peek, so what a click there opens lands in it.
     pub(super) fn pointed_peek(&self, ctx: &egui::Context) -> Option<u64> {
-        let peek = self.peek?;
-        let at = ctx.input(|i| i.pointer.latest_pos())?;
-        place(ctx.content_rect(), peek.top).contains(at).then_some(peek.tab)
+        self.peek_at(ctx, ctx.input(|i| i.pointer.latest_pos())?)
+    }
+
+    pub(super) fn peek_at(&self, ctx: &egui::Context, at: Pos2) -> Option<u64> {
+        under(self.peek, ctx.content_rect(), at)
+    }
+
+    pub(super) fn peeked(&self) -> Option<u64> {
+        self.peek.map(|peek| peek.tab)
     }
 
     /// Space peeks at the hovered row while no text is being written, and Esc closes the peek.
@@ -107,35 +125,32 @@ impl Tidewatch {
             return;
         }
         let rect = place(ctx.content_rect(), top);
-        let layer = Id::new("chat-peek");
+        let LayerId { order, id: layer } = layer();
         let now = ctx.input(|i| i.time);
         let mut open = false;
         let mut close = false;
-        Area::new(layer).order(Order::Middle).fixed_pos(rect.min).constrain(false).show(
-            ctx,
-            |ui| {
-                ui.set_min_size(rect.size());
-                ui.interact(rect, layer.with("ground"), egui::Sense::click_and_drag());
-                let look = (brand::card(), brand::card_line());
-                light::raised(ui.painter(), rect, RADIUS, look, Lift::Sheet);
-                let (head, chat) = rect.split_top_bottom_at_y(rect.top() + HEAD_H);
-                (open, close) = self.peek_head(ui, head, tab, now);
-                let Some(found) = self.tabs.get_mut(tab) else { return };
-                let shown = reader_glue::shown(&found.pane);
-                if shown == Some(Shown::Reader) {
-                    let keys_free = !modal_open;
-                    let max = pos2(chat.right() - SCROLL_ROOM, chat.bottom() - 4.0);
-                    let chat = Rect::from_min_max(chat.min, max);
-                    let at = ReaderAt { area: chat, tab, seat: Seat::Peek, keys_free };
-                    self.show_reader(ui, at, shown, ctx, now);
-                } else {
-                    let words = "This agent shows its terminal. Open it to see what it says.";
-                    let font = body(TEXT_SECONDARY);
-                    let center = egui::Align2::CENTER_CENTER;
-                    ui.painter().text(chat.center(), center, words, font, brand::muted());
-                }
-            },
-        );
+        Area::new(layer).order(order).fixed_pos(rect.min).constrain(false).show(ctx, |ui| {
+            ui.set_min_size(rect.size());
+            ui.interact(rect, layer.with("ground"), egui::Sense::click_and_drag());
+            let look = (brand::card(), brand::card_line());
+            light::raised(ui.painter(), rect, RADIUS, look, Lift::Sheet);
+            let (head, chat) = rect.split_top_bottom_at_y(rect.top() + HEAD_H);
+            (open, close) = self.peek_head(ui, head, tab, now);
+            let Some(found) = self.tabs.get_mut(tab) else { return };
+            let shown = reader_glue::shown(&found.pane);
+            if shown == Some(Shown::Reader) {
+                let keys_free = !modal_open;
+                let max = pos2(chat.right() - SCROLL_ROOM, chat.bottom() - 4.0);
+                let chat = Rect::from_min_max(chat.min, max);
+                let at = ReaderAt { area: chat, tab, seat: Seat::Peek, keys_free };
+                self.show_reader(ui, at, shown, ctx, now);
+            } else {
+                let words = "This agent shows its terminal. Open it to see what it says.";
+                let font = body(TEXT_SECONDARY);
+                let center = egui::Align2::CENTER_CENTER;
+                ui.painter().text(chat.center(), center, words, font, brand::muted());
+            }
+        });
         let outside = pressed_outside(ctx, rect);
         let on_top = outside
             .and_then(|at| ctx.layer_id_at(at))
@@ -233,6 +248,22 @@ mod tests {
             let _ = done.send(seen);
         });
         answer.recv_timeout(std::time::Duration::from_secs(10))
+    }
+
+    #[test]
+    fn only_a_point_on_the_peek_belongs_to_the_peeked_tab() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));
+        let open = Some(Peek { tab: 7, top: 120.0 });
+        let inside = place(window, 120.0).center();
+        let cases = [
+            (open, inside, Some(7)),
+            (open, pos2(LIST_W / 2.0, inside.y), None),
+            (open, pos2(1270.0, inside.y), None),
+            (None, inside, None),
+        ];
+        for (peek, at, want) in cases {
+            assert_eq!(under(peek, window, at), want, "{peek:?} at {at:?}");
+        }
     }
 
     #[test]

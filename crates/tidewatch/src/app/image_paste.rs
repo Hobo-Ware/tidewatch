@@ -1,5 +1,6 @@
 //! The window's side of a picture on the clipboard: a Cmd+V the key monitor took from egui becomes
-//! a job, and what it resolves to goes to the tab that was in front.
+//! a job, and what it resolves to goes to the tab whose box has the keyboard. A dropped file goes to
+//! the chat it was dropped on.
 
 use std::path::PathBuf;
 
@@ -22,6 +23,29 @@ fn composer_focused(ctx: &egui::Context) -> bool {
     crate::reader_view::reply_has_focus(ctx)
         || crate::reader_view::composer_has_focus(ctx)
         || ctx.memory(|memory| memory.has_focus(crate::new_tab_fields::text_id()))
+}
+
+/// The peek's tab while a field in the peek has the keyboard, else the tab in front.
+fn keyboard_tab(ctx: &egui::Context, peek: Option<u64>, active: u64) -> u64 {
+    let in_peek = ctx
+        .memory(egui::Memory::focused)
+        .and_then(|field| ctx.read_response(field))
+        .is_some_and(|field| field.layer_id == super::peek::layer());
+    peek.filter(|_| in_peek).unwrap_or(active)
+}
+
+/// The screen point `mouse` in the window's own points, which the interface size scales.
+fn in_window(mouse: egui::Pos2, zoom: f32, window: egui::Rect) -> egui::Pos2 {
+    (mouse.to_vec2() / zoom - window.min.to_vec2()).to_pos2()
+}
+
+/// Where a drop landed. A drag from another app sends no pointer events, so the system is asked.
+fn drop_point(ctx: &egui::Context) -> Option<egui::Pos2> {
+    let window = ctx.input(|i| i.viewport().inner_rect);
+    window
+        .zip(crate::macos::mouse_position())
+        .map(|(window, mouse)| in_window(mouse, ctx.zoom_factor(), window))
+        .or_else(|| ctx.input(|i| i.pointer.latest_pos()))
 }
 
 /// The id files for the New agent sheet travel under, which no tab has.
@@ -85,11 +109,15 @@ impl Tidewatch {
             return;
         }
         let screen_free = !self.overview && self.settings.is_none() && self.welcome.is_none();
-        if intent.keys.modal_open || !screen_free {
+        let dropped_at = (!paths.is_empty()).then(|| drop_point(ctx)).flatten();
+        let peeked = dropped_at.and_then(|at| self.peek_at(ctx, at));
+        if intent.keys.modal_open || (!screen_free && peeked.is_none()) {
             return;
         }
-        let held = self.main_is_being_typed_into(intent.active_id);
-        let pane = self.tabs.active_pane_mut();
+        let tab = peeked.unwrap_or(intent.active_id);
+        let held = self.main_is_being_typed_into(tab);
+        let Some(found) = self.tabs.get_mut(tab) else { return };
+        let pane = &mut found.pane;
         let reader =
             matches!(reader_glue::shown(pane), Some(Shown::Reader)) && pane.agent.is_some();
         if reader && paths.is_empty() {
@@ -99,11 +127,13 @@ impl Tidewatch {
             return;
         }
         if reader {
-            self.attach_files(ctx, intent.active_id, paths);
+            self.attach_files(ctx, tab, paths);
+        } else if peeked.is_some() {
+            self.show_toast("Open this agent's chat to add files to it", ctx);
         } else if let Body::Shell(term) = &mut pane.body {
             if held {
                 for text in dropped_text(&paths) {
-                    self.held_keys.paste(intent.active_id, text);
+                    self.held_keys.paste(tab, text);
                 }
             } else {
                 type_dropped(term, &paths);
@@ -118,8 +148,9 @@ impl Tidewatch {
         intent: &FrameIntent,
     ) {
         self.image_paste.tick_dev(now, ctx);
+        let typed_in = keyboard_tab(ctx, self.peeked(), intent.active_id);
         for done in self.image_paste.drain() {
-            self.deliver_picture(done, ctx, intent.active_id);
+            self.deliver_picture(done, ctx, typed_in);
         }
         if self.image_paste.take_requests() > 0 {
             self.start_picture_paste(ctx, intent);
@@ -138,7 +169,9 @@ impl Tidewatch {
         if !typing && (intent.keys.modal_open || !screen_free) {
             return;
         }
-        let pane = self.tabs.active_pane_mut();
+        let tab = keyboard_tab(ctx, self.peeked(), intent.active_id);
+        let Some(found) = self.tabs.get_mut(tab) else { return };
+        let pane = &mut found.pane;
         let reader_shown = matches!(reader_glue::shown(pane), Some(Shown::Reader));
         let agent_id = pane.agent.as_ref().map(|agent| agent.run.agent_id.clone());
         let tab_dir = staging_dir(pane);
@@ -155,7 +188,7 @@ impl Tidewatch {
             self.show_toast("No place to save the picture", ctx);
             return;
         };
-        self.image_paste.start(ctx, (intent.active_id, target), dir, wall_ms());
+        self.image_paste.start(ctx, (tab, target), dir, wall_ms());
     }
 
     fn pastes_dir(&self, tab_dir: Option<PathBuf>) -> Option<PathBuf> {
@@ -191,7 +224,7 @@ impl Tidewatch {
         }
     }
 
-    fn deliver_picture(&mut self, done: Done, ctx: &egui::Context, active_id: u64) {
+    fn deliver_picture(&mut self, done: Done, ctx: &egui::Context, typed_in: u64) {
         let Done { tab, target, delivery } = done;
         match delivery {
             Delivery::Nothing => {}
@@ -215,9 +248,9 @@ impl Tidewatch {
                         paste_into(term, &text);
                     }
                 }
-                Target::TextField => self.insert_into_field(ctx, tab, active_id, text),
+                Target::TextField => self.insert_into_field(ctx, tab, typed_in, text),
             },
-            Delivery::Pictures(paths) => self.attach_pictures(ctx, tab, active_id, paths),
+            Delivery::Pictures(paths) => self.attach_pictures(ctx, tab, typed_in, paths),
             Delivery::Files(staged) => {
                 if !staged.notes.is_empty() {
                     self.show_toast(staged.notes.join(". "), ctx);
@@ -227,8 +260,8 @@ impl Tidewatch {
         }
     }
 
-    fn insert_into_field(&mut self, ctx: &egui::Context, tab: u64, active_id: u64, text: String) {
-        if (tab == active_id || tab == SHEET) && ctx.text_edit_focused() {
+    fn insert_into_field(&mut self, ctx: &egui::Context, tab: u64, typed_in: u64, text: String) {
+        if (tab == typed_in || tab == SHEET) && ctx.text_edit_focused() {
             crate::image_paste::inject_paste(ctx, text);
             return;
         }
@@ -244,11 +277,11 @@ impl Tidewatch {
         &mut self,
         ctx: &egui::Context,
         tab: u64,
-        active_id: u64,
+        typed_in: u64,
         paths: Vec<std::path::PathBuf>,
     ) {
         let other_field_focused =
-            (tab == active_id || tab == SHEET) && ctx.text_edit_focused() && !composer_focused(ctx);
+            (tab == typed_in || tab == SHEET) && ctx.text_edit_focused() && !composer_focused(ctx);
         if other_field_focused {
             let text = if crate::composer::any_has_focus(ctx) {
                 let mut chips = String::new();
@@ -436,6 +469,69 @@ mod tests {
         let want =
             [pastes.join("notes.txt"), pastes.join("a b.md"), PathBuf::from("/work/shot.png")];
         assert_eq!(crate::tokens::targets(&window.reply), want.map(crate::tokens::Target::File));
+    }
+
+    #[test]
+    fn a_paste_goes_to_the_peek_only_while_a_field_in_the_peek_has_the_keyboard() {
+        let ctx = crate::fonts::test_context();
+        let boxes =
+            [("reply-box", egui::Order::Background), ("reply-box-peek", egui::Order::Middle)];
+        let mut texts = [String::new(), String::new()];
+        let mut frame = |focus: Option<usize>| {
+            let raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0))),
+                focused: true,
+                ..RawInput::default()
+            };
+            let _ = ctx.run_ui(raw, |ui| {
+                for (at, (id, order)) in boxes.iter().enumerate() {
+                    let mut wants = focus == Some(at);
+                    let draft = Draft { text: &mut texts[at], focus: &mut wants, recall: None };
+                    let spec = Spec {
+                        id: egui::Id::new(*id),
+                        hint: "Reply",
+                        enabled: true,
+                        commands: &[],
+                        ghost: None,
+                        mode: composer::Mode::Reply,
+                        stop: false,
+                        up: None,
+                        account: None,
+                        files: None,
+                    };
+                    let layer = match order {
+                        egui::Order::Middle => super::super::peek::layer().id,
+                        _ => egui::Id::new("main-chat"),
+                    };
+                    egui::Area::new(layer)
+                        .order(*order)
+                        .fixed_pos(pos2(20.0, 40.0 + 260.0 * at as f32))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_width(500.0);
+                            composer::show(ui, draft, &spec);
+                        });
+                }
+            });
+            keyboard_tab(&ctx, Some(7), 1)
+        };
+        frame(None);
+        assert_eq!(frame(None), 1, "no box has the keyboard");
+        frame(Some(1));
+        assert_eq!(frame(None), 7, "the peek's box has it");
+        frame(Some(0));
+        assert_eq!(frame(None), 1, "the main box has it");
+    }
+
+    #[test]
+    fn a_drop_on_the_screen_is_placed_in_the_window_at_any_interface_size() {
+        let window = Rect::from_min_size(pos2(100.0, 50.0), vec2(1000.0, 700.0));
+        for (mouse, zoom, want) in [
+            (pos2(400.0, 300.0), 1.0, pos2(300.0, 250.0)),
+            (pos2(360.0, 270.0), 0.9, pos2(300.0, 250.0)),
+        ] {
+            let got = in_window(mouse, zoom, window);
+            assert!((got - want).length() < 0.01, "{mouse:?} at {zoom}: {got:?}");
+        }
     }
 
     #[test]
