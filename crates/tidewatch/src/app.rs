@@ -305,6 +305,7 @@ impl Tidewatch {
         slow::start_dev();
         let prefs = paths.as_ref().map_or_default(Prefs::load);
         let terminal_prefs = prefs.terminal.clone();
+        cc.egui_ctx.add_plugin(crate::accessibility::FocusGuard);
         cc.egui_ctx.options_mut(|options| options.zoom_with_keyboard = false);
         cc.egui_ctx.set_zoom_factor(tidewatch_core::ui_zoom::render_factor(prefs.window.ui_zoom));
         let terminal_font = terminal_font::Host::start(&cc.egui_ctx, prefs.terminal.font);
