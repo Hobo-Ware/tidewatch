@@ -398,6 +398,7 @@ impl Tidewatch {
                 if seat.leads() {
                     self.chat_on_screen = Some(active_id);
                 }
+                crate::wake::keep_ages_fresh(ctx);
                 self.offer_slash_commands(ctx, active_id);
                 self.feed_finds(ctx, active_id);
                 let move_on = self.move_on_line(active_id, ctx, now);

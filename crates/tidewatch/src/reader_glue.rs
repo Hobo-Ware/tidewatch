@@ -138,7 +138,9 @@ pub(crate) fn drain(tabs: &mut Tabs<Pane<PtyTerm>>, flow: &mut Flow, ctx: &Conte
             close_ended_asks(agent);
             keep_reply_box(agent, ctx, now);
         }
-        close_gone_menu(&mut tab.pane, now);
+        if let Some(left) = close_gone_menu(&mut tab.pane, now) {
+            request_wake(ctx, left);
+        }
         if let Some(agent) = tab.pane.agent.as_mut() {
             if agent.first_prompt != FirstPrompt::NotNeeded && agent.reader.rows.len() > 0 {
                 agent.first_prompt = FirstPrompt::NotNeeded;
@@ -198,8 +200,10 @@ fn drop_keys_for_a_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
 
 /// Closes the card of a Claude question when its menu has been gone from the agent's screen for a
 /// while: it was answered or closed in the terminal, and the card would wait for ever.
-fn close_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
-    let (Body::Shell(term), Some(agent)) = (&pane.body, pane.agent.as_mut()) else { return };
+fn close_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) -> Option<f64> {
+    let (Body::Shell(term), Some(agent)) = (&pane.body, pane.agent.as_mut()) else {
+        return None;
+    };
     let held = agent.reader.held_permission();
     let waiting = agent.reader.rows.pending_question().and_then(|row| match &row.kind {
         Kind::Question(q)
@@ -212,7 +216,7 @@ fn close_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
     });
     let Some((seq, look)) = waiting else {
         agent.reader.menu_watch = MenuWatch::Unseen;
-        return;
+        return None;
     };
     let watch = match (look, agent.reader.menu_watch) {
         (Look::Open, _) => MenuWatch::Seen(seq),
@@ -228,12 +232,17 @@ fn close_gone_menu<T: ShowsScreen>(pane: &mut Pane<T>, now: f64) {
         _ => MenuWatch::Unseen,
     };
     agent.reader.menu_watch = watch;
-    let MenuWatch::GoneSince(_, since) = watch else { return };
-    if now - since >= MENU_GONE_AFTER_S && agent.reader.rows.set_asked(seq, Asked::Closed) {
+    let MenuWatch::GoneSince(_, since) = watch else { return None };
+    let left = since + MENU_GONE_AFTER_S - now;
+    if left > 0.0 {
+        return Some(left);
+    }
+    if agent.reader.rows.set_asked(seq, Asked::Closed) {
         agent.reader.menu_watch = MenuWatch::Unseen;
         agent.reader.mark_answered();
         refresh_asking(agent);
     }
+    None
 }
 
 /// The Reader chord on the active tab. `None` for a tab that is not an agent's.
@@ -3232,11 +3241,12 @@ mod tests {
         let (mut pane, seq) = claude_menu_pane(&["Where?", "\u{276f} 1. Stage", "  2. Run"]);
         close_gone_menu(&mut pane, 9.0);
         with_screen(&mut pane, &["> ", "Where? is what I asked"]);
-        close_gone_menu(&mut pane, 10.0);
+        let left = close_gone_menu(&mut pane, 10.0);
+        assert_eq!(left, Some(MENU_GONE_AFTER_S), "nothing else redraws a quiet window");
         assert_eq!(asked_of(&pane, seq), Asked::Pending, "a screen can lag for a moment");
         close_gone_menu(&mut pane, 10.0 + MENU_GONE_AFTER_S - 0.1);
         assert_eq!(asked_of(&pane, seq), Asked::Pending);
-        close_gone_menu(&mut pane, 10.0 + MENU_GONE_AFTER_S);
+        assert_eq!(close_gone_menu(&mut pane, 10.0 + MENU_GONE_AFTER_S), None);
         assert_eq!(asked_of(&pane, seq), Asked::Closed);
     }
 

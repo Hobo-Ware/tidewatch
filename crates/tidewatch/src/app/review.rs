@@ -78,6 +78,7 @@ impl Tidewatch {
         active_id: u64,
         ctx: &egui::Context,
     ) {
+        redraw_after(&actions, ctx);
         let side = self.side_layout();
         for action in actions {
             match action {
@@ -109,7 +110,6 @@ impl Tidewatch {
                 }
             }
         }
-        ctx.request_repaint();
     }
 
     fn edit_notes(&mut self, tab: u64, change: impl FnOnce(&mut tidewatch_core::notes::Notes)) {
@@ -117,5 +117,32 @@ impl Tidewatch {
             change(&mut view.notes);
         }
         self.save_notes(tab);
+    }
+}
+
+fn redraw_after(actions: &[ReviewAction], ctx: &egui::Context) {
+    if !actions.is_empty() {
+        ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn only_a_review_action_asks_for_another_frame() {
+        let ctx = egui::Context::default();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        redraw_after(&[], &ctx);
+        assert_eq!(asked.load(Ordering::Relaxed), 0, "an open chat with nothing clicked");
+        redraw_after(&[ReviewAction::CancelHeld], &ctx);
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
     }
 }
