@@ -2,6 +2,7 @@
 //! The `eframe::App` loop lives in `app.rs`; tabs, layout math and the repo probe are pure
 //! modules with unit tests. A folder that is not a git repo opens in the "Other" group.
 
+mod accessibility;
 mod accounts_glue;
 mod accounts_view;
 mod agent_avatar;
@@ -52,6 +53,7 @@ mod commit_files;
 mod commit_search;
 mod composer;
 mod composer_md;
+mod crash_log;
 mod delivery_card;
 mod dev_agent;
 mod dev_flow;
@@ -363,6 +365,9 @@ fn main() -> eframe::Result<()> {
     });
     if args.toggle {
         std::process::exit(single_instance::toggle_running(paths.as_ref()));
+    }
+    if let Some(paths) = &paths {
+        crash_log::install(paths.state_dir());
     }
     let prefs = paths.as_ref().map_or_default(Prefs::load);
     let socket = paths.as_ref().map(TidewatchPaths::app_socket);
